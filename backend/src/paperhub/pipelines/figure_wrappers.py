@@ -12,6 +12,11 @@ environments only (the rest of the document is left byte-identical):
   numbers those as figures, which shifts every later "Fig. N" reference.
 * ``\\resizebox{w}{h}{body}`` / ``\\scalebox{s}[t]{body}`` become ``body``.
 * ``\\rule[raise]{w}{h}`` is removed.
+
+Before that, ``wrapfigure`` / ``wraptable`` (wrapfig package) become plain
+``figure`` / ``table`` floats: pandoc has no wrapfig support and renders
+their placement arguments as stray text ("r 0.4") while dropping the
+caption and label, so the figure got no anchor in the reader.
 """
 from __future__ import annotations
 
@@ -127,9 +132,68 @@ def _rewrite(body: str, panels: list[int] | None = None) -> str:
     return "".join(out)
 
 
+_WRAP_RE = re.compile(r"\\(begin|end)\{(wrapfigure|wraptable)\}")
+_PLAIN_FLOAT = {"wrapfigure": "figure", "wraptable": "table"}
+# Chunk sentinels (``PHCHUNKANCHOR{N}END``) may sit between the arguments.
+_SENTINEL_RE = re.compile(r"PHCHUNKANCHOR\d+END")
+
+
+def _skip_ws_and_sentinels(text: str, i: int, kept: list[str]) -> int:
+    while True:
+        i = _skip_ws(text, i)
+        m = _SENTINEL_RE.match(text, i)
+        if m is None:
+            return i
+        kept.append(m.group(0))
+        i = m.end()
+
+
+def _wrap_args_end(tex: str, i: int, kept: list[str]) -> int:
+    """Index just past ``[lines]{place}[overhang]{width}`` from ``tex[i]``,
+    or -1 when ``{place}`` or ``{width}`` is missing."""
+    j = optional_arg_end(tex, _skip_ws_and_sentinels(tex, i, kept))   # [lines]
+    j = _group_end(tex, _skip_ws_and_sentinels(tex, j, kept))         # {place}
+    if j == -1:
+        return -1
+    j = optional_arg_end(tex, _skip_ws_and_sentinels(tex, j, kept))   # [overhang]
+    return _group_end(tex, _skip_ws_and_sentinels(tex, j, kept))      # {width}
+
+
+def plain_wrap_floats(tex: str) -> str:
+    """``tex`` with ``\\begin{wrapfigure}[lines]{place}[overhang]{width}``
+    (and ``wraptable``) as ``\\begin{figure}`` / ``\\begin{table}`` and the
+    matching ``\\end`` likewise; chunk sentinels between the arguments are
+    kept, and a float whose arguments do not parse is left whole. A document
+    without them is returned unchanged."""
+    out: list[str] = []
+    converted: list[bool] = []  # one per open wrap float, innermost last
+    pos = 0
+    while (m := _WRAP_RE.search(tex, pos)) is not None:
+        kind, name = m.group(1), m.group(2)
+        out.append(tex[pos:m.start()])
+        pos = m.end()
+        if kind == "end":
+            plain = converted.pop() if converted else False
+            out.append(f"\\end{{{_PLAIN_FLOAT[name]}}}" if plain else m.group(0))
+            continue
+        kept: list[str] = []
+        end = _wrap_args_end(tex, m.end(), kept)
+        converted.append(end != -1)
+        if end == -1:
+            out.append(m.group(0))
+            continue
+        out.append(f"\\begin{{{_PLAIN_FLOAT[name]}}}" + "".join(kept))
+        pos = end
+    out.append(tex[pos:])
+    return "".join(out)
+
+
 def unwrap_figure_wrappers(tex: str) -> str:
-    """``tex`` with the wrappers above rewritten inside figure environments;
-    a document without them is returned unchanged."""
+    """``tex`` with wrap floats made plain and the wrappers above rewritten
+    inside figure environments; a document without them is returned
+    unchanged."""
+    tex = plain_wrap_floats(tex)
+
     def fix(m: re.Match[str]) -> str:
         body = m.group(2)
         new = _rewrite(body)

@@ -61,6 +61,66 @@ def test_nested_wrappers_unwrap_fully() -> None:
         r"\begin{figure}\includegraphics{a.png} (a) A \end{figure}")
 
 
+def test_wrapfigure_and_wraptable_become_plain_floats() -> None:
+    """Paper 99 (RoboTTT): pandoc has no wrapfig support, so
+    ``\\begin{wrapfigure}[13]{r}{0.4\\textwidth}`` rendered its arguments as
+    stray "r 0.4" text and dropped the caption and label (no figure anchor,
+    no mark button). Every argument form becomes a plain figure / table."""
+    tex = ("\\begin{wrapfigure}[13]{r}{0.4\\textwidth}\n\\includegraphics{g.png}"
+           "\\caption{Gate.}\\label{fig:g}\n\\end{wrapfigure}\n"
+           "\\begin{wrapfigure}{R}[2pt]{0.5\\linewidth}\\includegraphics{h.png}"
+           "\\end{wrapfigure}\n"
+           "\\begin{wraptable}[7]{r}{0.4\\textwidth}\\caption{T.}"
+           "\\begin{tabular}{c}x\\end{tabular}\\end{wraptable}")
+    assert unwrap_figure_wrappers(tex) == (
+        "\\begin{figure}\n\\includegraphics{g.png}"
+        "\\caption{Gate.}\\label{fig:g}\n\\end{figure}\n"
+        "\\begin{figure}\\includegraphics{h.png}"
+        "\\end{figure}\n"
+        "\\begin{table}\\caption{T.}"
+        "\\begin{tabular}{c}x\\end{tabular}\\end{table}")
+
+
+def test_wrap_float_keeps_a_chunk_anchor_between_its_arguments() -> None:
+    """Paper 99: a chunk sentinel landed between ``\\begin{wraptable}`` and
+    its ``[9]``; the begin was left while its end was converted, so pandoc
+    saw an unclosed environment and the paper fell back to pylatexenc."""
+    tex = (r"\begin{wraptable}PHCHUNKANCHOR15END[9]{r}{0.4\textwidth}"
+           r"\caption{T.}\end{wraptable}")
+    assert unwrap_figure_wrappers(tex) == (
+        r"\begin{table}PHCHUNKANCHOR15END\caption{T.}\end{table}")
+
+
+def test_a_malformed_wrap_float_is_left_whole() -> None:
+    tex = (r"\begin{wrapfigure}{r}x\end{wrapfigure}"
+           r"\begin{wraptable}{r}{2cm}y\end{wraptable}")
+    assert unwrap_figure_wrappers(tex) == (
+        r"\begin{wrapfigure}{r}x\end{wrapfigure}"
+        r"\begin{table}y\end{table}")
+
+
+def test_wrapfigure_wrappers_inside_are_unwrapped_too() -> None:
+    tex = (r"\begin{wrapfigure}{r}{0.4\textwidth}"
+           r"\resizebox{\linewidth}{!}{\includegraphics{a.png}}\end{wrapfigure}")
+    assert unwrap_figure_wrappers(tex) == (
+        r"\begin{figure}\includegraphics{a.png}\end{figure}")
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc not installed")
+def test_pandoc_keeps_a_wrapfigure_caption_and_label(tmp_path: Path) -> None:
+    doc = ("\\begin{wrapfigure}[13]{r}{0.4\\textwidth}\n\\includegraphics{g.png}\n"
+           "\\caption{Gate flow.}\\label{fig:gating}\n\\end{wrapfigure}\n"
+           "See Fig.~\\ref{fig:gating}.")
+    f = tmp_path / "w.tex"
+    f.write_text("\\documentclass{article}\n\\begin{document}\n"
+                 + unwrap_figure_wrappers(doc) + "\n\\end{document}\n", encoding="utf-8")
+    out = subprocess.run(["pandoc", "-f", "latex", "-t", "html5", str(f)],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    assert "<figure" in out and "Gate flow." in out
+    assert 'id="fig:gating"' in out
+    assert "<span>r</span>" not in out
+
+
 @pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc not installed")
 def test_unwrapping_keeps_every_figure_number(tmp_path: Path) -> None:
     """Paper 80: sub-environments made pandoc number each panel as a figure,
