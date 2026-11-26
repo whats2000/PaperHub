@@ -50,3 +50,61 @@ def test_only_figure_references_are_renumbered() -> None:
     assert 'data-reference="fig:two">2</a>' in out
     assert 'data-reference="tab:t">1</a>' in out          # tables untouched
     assert 'data-reference="fig:sub">2(a)</a>' in out      # a panel: N(a)
+
+
+AUX = r"""\relax
+\providecommand\hyper@newdestlabel[2]{}
+\newlabel{fig:pa}{{1a}{1}{p}{figure.caption.1}{}}
+\newlabel{sub@fig:pa}{{a}{1}{p}{figure.caption.1}{}}
+\newlabel{fig:f}{{1}{1}{F}{figure.caption.1}{}}
+\newlabel{tab:t}{{3}{1}{T \textbf {x}}{table.caption.2}{}}
+\newlabel{sec:i}{{2.1}{1}{Intro}{subsection.2.1}{}}
+\newlabel{eq:a}{{4}{1}{Intro}{equation.4}{}}
+\newlabel{app:m}{{A}{1}{More}{appendix.A}{}}
+\newlabel{plain}{{7}{2}}
+\newlabel{tab:t@cref}{{[table][3][]3}{[1][1][]1}}
+\newlabel{odd}{{\relax 5}{2}}
+\newlabel{macro}{{\thefoo }{2}}
+"""
+
+
+def test_aux_labels_give_latex_own_numbers() -> None:
+    from paperhub.pipelines.figure_numbers import aux_label_numbers
+    assert aux_label_numbers(AUX) == {
+        "fig:pa": ("1a", "figure"), "fig:f": ("1", "figure"),
+        "tab:t": ("3", "table"), "sec:i": ("2.1", "subsection"),
+        "eq:a": ("4", "equation"), "app:m": ("A", "appendix"),
+        "plain": ("7", ""), "odd": ("5", ""),
+    }
+
+
+def test_aux_numbers_fill_every_reference_style() -> None:
+    """Pandoc leaves unresolved labels as ``[label]`` (ref, eqref, autoref)
+    and numbers tables on its own count; LaTeX's .aux settles all of them."""
+    from paperhub.pipelines.figure_numbers import renumber_from_source
+    html = ('<a data-reference-type="ref" data-reference="tab:t">5</a> '
+            '<a data-reference-type="ref" data-reference="sec:i">[sec:i]</a> '
+            '<a data-reference-type="eqref" data-reference="eq:a">[eq:a]</a> '
+            '<a data-reference-type="autoref" data-reference="tab:t">[tab:t]</a> '
+            '<a data-reference-type="autoref" data-reference="sec:i">[sec:i]</a> '
+            '<a data-reference-type="autoref" data-reference="plain">[plain]</a> '
+            '<a data-reference-type="ref" data-reference="fig:f">9</a> '
+            '<a data-reference-type="ref" data-reference="nowhere">[nowhere]</a>')
+    out = renumber_from_source(html, "", aux=AUX)
+    assert 'data-reference="tab:t">3</a>' in out
+    assert 'data-reference="sec:i">2.1</a>' in out
+    assert 'data-reference="eq:a">(4)</a>' in out
+    assert 'data-reference-type="autoref" data-reference="tab:t">Table 3</a>' in out
+    assert 'data-reference-type="autoref" data-reference="sec:i">Section 2.1</a>' in out
+    assert 'data-reference-type="autoref" data-reference="plain">7</a>' in out
+    assert 'data-reference="fig:f">1</a>' in out
+    assert 'data-reference="nowhere">[nowhere]</a>' in out   # unknown: as pandoc left it
+
+
+def test_without_aux_only_figures_are_renumbered_from_source() -> None:
+    from paperhub.pipelines.figure_numbers import renumber_from_source
+    html = ('<a data-reference-type="ref" data-reference="fig:two">5</a> '
+            '<a data-reference-type="ref" data-reference="tab:t">1</a>')
+    out = renumber_from_source(html, TEX)
+    assert 'data-reference="fig:two">2</a>' in out
+    assert 'data-reference="tab:t">1</a>' in out

@@ -38,6 +38,7 @@ from paperhub.pipelines.figures import (
 )
 from paperhub.pipelines.latex_to_asset import anchor_asset_figures
 from paperhub.pipelines.mathjax_macros import MacroValue, extract_macros_from_dir
+from paperhub.pipelines.page_pdf import compiled_aux
 from paperhub.pipelines.renderer import (
     expand_preamble_macros,
     render_html,
@@ -177,7 +178,7 @@ async def _rerender_one(
     new_html, dom_map = postprocess_sentinels(raw_html)
     new_html, figures_in_html = postprocess_figure_sentinels(new_html)
     new_html = renumber_from_source(
-        new_html, full_text)
+        new_html, full_text, aux=compiled_aux(source_dir))
     if figures_anchored - figures_in_html:
         _LOG.warning("pcid=%d: figure anchors lost in rendering: %s", pcid,
                      sorted(figures_anchored - figures_in_html))

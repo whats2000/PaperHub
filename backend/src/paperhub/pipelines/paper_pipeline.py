@@ -72,7 +72,7 @@ from paperhub.pipelines.marker_client import (
 from paperhub.pipelines.marker_health import marker_available
 from paperhub.pipelines.marker_to_asset import marker_doc_to_asset
 from paperhub.pipelines.mathjax_macros import extract_macros_from_dir
-from paperhub.pipelines.page_pdf import ensure_page_pdf
+from paperhub.pipelines.page_pdf import compiled_aux, ensure_page_pdf
 from paperhub.pipelines.paper_asset import write_paper_asset
 from paperhub.pipelines.pymupdf_to_asset import pymupdf_to_asset
 from paperhub.pipelines.renderer import (
@@ -415,13 +415,14 @@ class PaperPipeline:
         _raw_html = html_path.read_text(encoding="utf-8")
         _new_html, _dom_map = postprocess_sentinels(_raw_html)
         _new_html, _ = postprocess_figure_sentinels(_new_html)
+        # The page PDF the agent views and region citations open (§III-10.4);
+        # made first so its compile's label numbers (.aux) fill the references.
+        await asyncio.to_thread(_ensure_page_pdf_logged, source_path, arxiv_id, cache_dir)
         _new_html = renumber_from_source(
-            _new_html, full_text)
+            _new_html, full_text, aux=compiled_aux(cache_dir))
         html_path.write_text(_new_html, encoding="utf-8")
         for i, c in enumerate(chunks):
             c.dom_id = _dom_map.get(i)
-        # The page PDF the agent views and region citations open (§III-10.4).
-        await asyncio.to_thread(_ensure_page_pdf_logged, source_path, arxiv_id, cache_dir)
 
         # Metadata: use caller-supplied override when available (avoids an
         # arXiv API round-trip when the caller already has metadata from
@@ -636,12 +637,12 @@ class PaperPipeline:
             _raw_html = html_path.read_text(encoding="utf-8")
             _new_html, _dom_map = postprocess_sentinels(_raw_html)
             _new_html, _ = postprocess_figure_sentinels(_new_html)
+            await asyncio.to_thread(_ensure_page_pdf_logged, source_path, None, cache_dir)
             _new_html = renumber_from_source(
-                _new_html, full_text)
+                _new_html, full_text, aux=compiled_aux(cache_dir))
             html_path.write_text(_new_html, encoding="utf-8")
             for i, c in enumerate(chunks):
                 c.dom_id = _dom_map.get(i)
-            await asyncio.to_thread(_ensure_page_pdf_logged, source_path, None, cache_dir)
 
             pdf_headings: list[tuple[str, int]] = []
         else:

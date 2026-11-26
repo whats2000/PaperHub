@@ -163,7 +163,91 @@ def renumber_figure_refs(html: str, numbers: dict[str, str]) -> str:
     return _REF.sub(fix, html)
 
 
-def renumber_from_source(html: str, flattened: str) -> str:
-    """``renumber_figure_refs`` with numbers from the flattened source (before
-    the render unwraps sub-figures, whose labels it needs)."""
-    return renumber_figure_refs(html, figure_label_numbers(flattened))
+def _group(text: str, i: int) -> tuple[str, int] | None:
+    """The ``{...}`` group starting at ``text[i]``: (its inside, index past
+    it), or None when ``text[i]`` is not ``{`` or the group never closes."""
+    if i >= len(text) or text[i] != "{":
+        return None
+    depth = 0
+    for k in range(i, len(text)):
+        ch = text[k]
+        if ch == "{" and (k == 0 or text[k - 1] != "\\"):
+            depth += 1
+        elif ch == "}" and text[k - 1] != "\\":
+            depth -= 1
+            if depth == 0:
+                return text[i + 1:k], k + 1
+    return None
+
+
+_NEWLABEL = re.compile(r"\\newlabel\{([^{}]+)\}")
+
+
+def aux_label_numbers(aux: str) -> dict[str, tuple[str, str]]:
+    """``{label: (number, kind)}`` from a pdflatex ``.aux``: the number LaTeX
+    printed for each ``\\label`` and its counter (``figure``, ``table``,
+    ``section``, ``equation``, … from hyperref's anchor; "" without
+    hyperref). Internal labels (``sub@``, ``@cref``) and numbers that are
+    still macros are left out."""
+    out: dict[str, tuple[str, str]] = {}
+    for m in _NEWLABEL.finditer(aux):
+        label = m.group(1)
+        if "@" in label:
+            continue
+        outer = _group(aux, m.end())
+        if outer is None:
+            continue
+        fields: list[str] = []
+        body, i = outer[0], 0
+        while (g := _group(body, i)) is not None:
+            fields.append(g[0])
+            i = g[1]
+        if not fields:
+            continue
+        number = fields[0].replace("\\relax", "").strip()
+        if not number or "\\" in number or "{" in number:
+            continue
+        kind = fields[3].split(".", 1)[0] if len(fields) > 3 else ""
+        out[label] = (number, kind)
+    return out
+
+
+_AUTOREF_NAMES = {
+    "figure": "Figure", "table": "Table", "equation": "Equation",
+    "algorithm": "Algorithm", "section": "Section", "subsection": "Section",
+    "subsubsection": "Section", "appendix": "Appendix",
+}
+_ANY_REF = re.compile(
+    r'(<a\b[^>]*data-reference-type="(ref|eqref|autoref)"[^>]*'
+    r'data-reference="([^"]+)"[^>]*>)([^<]*)(</a>)')
+
+
+def renumber_from_source(html: str, flattened: str, aux: str | None = None) -> str:
+    """References carry the paper's own numbers. With the compile's ``.aux``
+    every label LaTeX numbered is filled in — ``\\ref`` as ``N``,
+    ``\\eqref`` as ``(N)``, ``\\autoref`` as ``Table N`` — whatever pandoc
+    printed or left as ``[label]``. Without it (or for a label it lacks),
+    figure references get their numbers from the flattened source (before
+    the render unwraps sub-figures, whose labels it needs); the rest stay as
+    pandoc left them."""
+    figures = figure_label_numbers(flattened) if flattened else {}
+    labels = aux_label_numbers(aux) if aux else {}
+    if not figures and not labels:
+        return html
+
+    def fix(m: re.Match[str]) -> str:
+        style, label = m.group(2), m.group(3)
+        if label in labels:
+            number, kind = labels[label]
+            if style == "eqref":
+                text = f"({number})"
+            elif style == "autoref" and kind in _AUTOREF_NAMES:
+                text = f"{_AUTOREF_NAMES[kind]} {number}"
+            else:
+                text = number
+            return f"{m.group(1)}{text}{m.group(5)}"
+        if style == "ref" and label in figures:
+            return f"{m.group(1)}{figures[label]}{m.group(5)}"
+        return m.group(0)
+
+    return _ANY_REF.sub(fix, html)
