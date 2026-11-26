@@ -11,9 +11,12 @@ from PIL import Image
 
 from paperhub.pipelines import page_pdf
 from paperhub.pipelines.page_pdf import (
+    AUX_FAILED_MARKER,
     COMPILED_PDF,
     FAILED_MARKER,
+    compile_paper_aux,
     compile_paper_pdf,
+    compiled_aux,
     ensure_page_pdf,
     fetch_arxiv_pdf,
     page_pdf_path,
@@ -181,10 +184,66 @@ def test_pdflatex_runs_without_shell_escape_and_paranoid_file_access(
 
     src = tmp_path / "src"
     src.mkdir()
-    (src / "main.tex").write_text("\documentclass{article}", encoding="utf-8")
+    (src / "main.tex").write_text(r"\documentclass{article}", encoding="utf-8")
     monkeypatch.setattr(page_pdf.shutil, "which", lambda _name: "pdflatex")
     monkeypatch.setattr(page_pdf.subprocess, "run", run)
     assert compile_paper_pdf(src / "main.tex", tmp_path / "cache") is None
     cmd, env = seen[0]
     assert "-no-shell-escape" in cmd
     assert env["openin_any"] == "p" and env["openout_any"] == "p"
+
+
+@pytest.mark.skipif(not _HAS_PDFLATEX, reason="pdflatex not installed")
+def test_a_strict_compile_keeps_the_label_numbers(tmp_path: Path) -> None:
+    """The .aux holds LaTeX's own number for every label; the reader's
+    references are filled from it (pandoc's own numbering drifts)."""
+    sub = r"\begin{table}\caption{In a file.}\label{tab:inc}\end{table}" + "\n"
+    main = _tex_source(tmp_path, r"\begin{table}\caption{T.}\label{tab:a}\end{table}"
+                                 "\n" r"\include{part}")
+    (main.parent / "part.tex").write_text(sub, encoding="utf-8")
+    assert compile_paper_pdf(main, tmp_path) is not None
+    aux = compiled_aux(tmp_path)
+    assert aux is not None
+    assert r"\newlabel{tab:a}{{1}" in aux
+    assert r"\newlabel{tab:inc}{{2}" in aux            # an \include'd file's labels too
+
+
+@pytest.mark.skipif(not _HAS_PDFLATEX, reason="pdflatex not installed")
+def test_aux_only_compile_leaves_the_page_pdf_alone(tmp_path: Path) -> None:
+    main = _tex_source(tmp_path, r"\section{S}\label{sec:s}")
+    asset = paper_asset_dir(tmp_path)
+    asset.mkdir()
+    _pdf(asset / COMPILED_PDF, pages=3)
+    before = (asset / COMPILED_PDF).read_bytes()
+    assert compile_paper_aux(main, tmp_path) is not None
+    assert (asset / COMPILED_PDF).read_bytes() == before
+    assert r"\newlabel{sec:s}{{1}" in (compiled_aux(tmp_path) or "")
+
+
+@pytest.mark.skipif(not _HAS_PDFLATEX, reason="pdflatex not installed")
+def test_a_failed_aux_compile_is_not_retried(tmp_path: Path) -> None:
+    main = _tex_source(tmp_path, r"\undefinedcommandxyz")
+    assert compile_paper_aux(main, tmp_path) is None
+    assert (paper_asset_dir(tmp_path) / AUX_FAILED_MARKER).exists()
+    assert compiled_aux(tmp_path) is None
+
+
+def test_a_lenient_compile_keeps_no_label_numbers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Numbers from a compile that skipped errors may be wrong: none kept."""
+    main = _tex_source(tmp_path, "x")
+    seen: list[bool] = []
+
+    def fake_run(args: list[str], **kw: object) -> object:
+        seen.append("-halt-on-error" in args)
+        work = Path(str(kw["cwd"]))
+        _pdf(work / "main.pdf")
+        (work / "main.aux").write_text(r"\newlabel{x}{{1}{1}}", encoding="utf-8")
+        return type("Done", (), {"returncode": 1})()
+
+    monkeypatch.setattr(page_pdf.subprocess, "run", fake_run)
+    monkeypatch.setattr(page_pdf.shutil, "which", lambda _: "pdflatex")
+    assert compile_paper_pdf(main, tmp_path, strict=False) is not None
+    assert seen and not any(seen)
+    assert compiled_aux(tmp_path) is None

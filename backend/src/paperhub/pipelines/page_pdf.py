@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -31,7 +32,12 @@ logger = logging.getLogger(__name__)
 
 COMPILED_PDF = "paper.pdf"
 FAILED_MARKER = "paper.pdf.failed.json"
+# LaTeX's own number for every \label (the reader's references use it;
+# pandoc's numbering drifts). Kept from strict compiles only.
+COMPILED_AUX = "paper.aux"
+AUX_FAILED_MARKER = "paper.aux.failed.json"
 COMPILE_TIMEOUT_S = 300
+_INPUT_AUX = re.compile(r"\\@input\{([^{}]+\.aux)\}")
 
 
 def page_pdf_path(cache_dir: Path) -> Path | None:
@@ -88,13 +94,55 @@ def _install(produced: Path, cache_dir: Path) -> Path | None:
     return final
 
 
+def _install_aux(work: Path, stem: str, cache_dir: Path) -> Path | None:
+    """The compile's ``.aux`` (with the ``\\include``'d files' ``.aux``
+    appended) as ``asset/paper.aux``, written atomically; None if missing."""
+    main = work / f"{stem}.aux"
+    if not main.is_file():
+        return None
+    text = main.read_text(encoding="utf-8", errors="replace")
+    parts = [text]
+    for name in _INPUT_AUX.findall(text):
+        sub = (work / name).resolve()
+        if sub.is_file() and sub.is_relative_to(work.resolve()):
+            parts.append(sub.read_text(encoding="utf-8", errors="replace"))
+    asset = paper_asset_dir(cache_dir)
+    asset.mkdir(parents=True, exist_ok=True)
+    tmp = asset / f"{COMPILED_AUX}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    tmp.write_text("\n".join(parts), encoding="utf-8")
+    final = asset / COMPILED_AUX
+    os.replace(tmp, final)
+    return final
+
+
+def compiled_aux(cache_dir: Path) -> str | None:
+    """The kept ``.aux`` text (label numbers), or None."""
+    path = paper_asset_dir(cache_dir) / COMPILED_AUX
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+
+
+def compile_paper_aux(main_tex: Path, cache_dir: Path) -> Path | None:
+    """A strict compile that keeps only the ``.aux`` (for papers whose page
+    PDF predates it, which is left as it is). A failure leaves a marker so it
+    is not retried. Returns ``asset/paper.aux`` or None."""
+    out = compile_paper_pdf(main_tex, cache_dir, keep_pdf=False)
+    if out is None:
+        asset = paper_asset_dir(cache_dir)
+        asset.mkdir(parents=True, exist_ok=True)
+        (asset / AUX_FAILED_MARKER).write_text(
+            json.dumps({"main_tex": main_tex.name, "at": time.time()}), encoding="utf-8")
+    return out
+
+
 def compile_paper_pdf(
     main_tex: Path, cache_dir: Path, *, strict: bool = True,
-    timeout_s: int = COMPILE_TIMEOUT_S,
+    timeout_s: int = COMPILE_TIMEOUT_S, keep_pdf: bool = True,
 ) -> Path | None:
     """Compile ``main_tex`` (in a temp copy of its directory, so the source
     tree is untouched) twice with pdflatex; ``strict`` stops at the first
-    error. Returns ``asset/paper.pdf`` or None."""
+    error. A strict compile also keeps its ``.aux`` (``asset/paper.aux``).
+    Returns ``asset/paper.pdf`` (with ``keep_pdf=False``: only the ``.aux``
+    is kept and its path returned) or None."""
     if not main_tex.is_file() or shutil.which("pdflatex") is None:
         return None
     # Paper sources are third-party: no shell escape, and "paranoid" file
@@ -119,7 +167,15 @@ def compile_paper_pdf(
         except (subprocess.TimeoutExpired, OSError) as exc:
             logger.warning("pdflatex did not finish for %s: %s", main_tex, exc)
             return None
-        return _install(work / f"{main_tex.stem}.pdf", cache_dir)
+        produced = work / f"{main_tex.stem}.pdf"
+        if not keep_pdf:
+            if not strict or _page_count(produced) == 0:
+                return None
+            return _install_aux(work, main_tex.stem, cache_dir)
+        installed = _install(produced, cache_dir)
+        if installed is not None and strict:
+            _install_aux(work, main_tex.stem, cache_dir)
+        return installed
 
 
 def _download(url: str, target: Path) -> None:

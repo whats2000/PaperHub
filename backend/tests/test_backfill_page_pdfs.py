@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 from paperhub.cli.backfill_page_pdfs import process_paper, verify_paper
-from paperhub.pipelines.page_pdf import COMPILED_PDF
+from paperhub.pipelines.page_pdf import AUX_FAILED_MARKER, COMPILED_PDF, compiled_aux
 from paperhub.pipelines.paper_asset import (
     FigureAsset,
     PaperAsset,
@@ -47,6 +47,51 @@ def test_compiles_places_and_is_idempotent(tmp_path: Path) -> None:
     again = process_paper("arxiv", str(main), "2401.00001", tmp_path, dry_run=False)
     assert again.status == "unchanged" and again.placed == []
     assert verify_paper(tmp_path) == []
+
+
+@pytest.mark.skipif(not _HAS_PDFLATEX, reason="pdflatex not installed")
+def test_a_page_pdf_made_before_label_numbers_gets_its_aux(tmp_path: Path) -> None:
+    """Papers compiled before the .aux was kept: one strict compile keeps it,
+    the page PDF (and the figure places on it) stay as they are."""
+    main = _latex_paper(tmp_path, "The whole training pipeline of our method.")
+    asset = paper_asset_dir(tmp_path)
+    asset.mkdir(exist_ok=True)
+    pdf = pymupdf.open()
+    pdf.new_page()
+    pdf.save(asset / COMPILED_PDF)
+    before = (asset / COMPILED_PDF).read_bytes()
+    assert process_paper("arxiv", str(main), None, tmp_path, dry_run=True).aux == "would_compile"
+    first = process_paper("arxiv", str(main), None, tmp_path, dry_run=False)
+    assert first.status == "unchanged" and first.aux == "compiled"
+    assert compiled_aux(tmp_path) is not None
+    assert (asset / COMPILED_PDF).read_bytes() == before
+    again = process_paper("arxiv", str(main), None, tmp_path, dry_run=False)
+    assert again.aux == "kept"
+
+
+def test_aux_is_not_retried_after_a_failed_compile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import paperhub.cli.backfill_page_pdfs as cli
+    main = _latex_paper(tmp_path, "x")
+    asset = paper_asset_dir(tmp_path)
+    asset.mkdir(exist_ok=True)
+    pdf = pymupdf.open()
+    pdf.new_page()
+    pdf.save(asset / COMPILED_PDF)
+    (asset / AUX_FAILED_MARKER).write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(cli, "compile_paper_aux", lambda *a, **k: pytest.fail("retried"))
+    result = process_paper("arxiv", str(main), None, tmp_path, dry_run=False)
+    assert result.aux == "failed_before"
+
+
+def test_a_pdf_paper_needs_no_aux(tmp_path: Path) -> None:
+    doc = pymupdf.open()
+    doc.new_page()
+    doc.save(tmp_path / "source.pdf")
+    result = process_paper("pdf_upload", str(tmp_path / "source.pdf"), None, tmp_path,
+                           dry_run=False)
+    assert result.aux == "not_latex"
 
 
 def test_pdf_paper_with_its_own_pdf_is_unchanged(tmp_path: Path) -> None:

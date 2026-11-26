@@ -7,6 +7,12 @@ marker stops retries), else a lenient compile. Then every LaTeX figure
 (``env_index`` set) without a place gets ``page`` / ``bbox`` on that PDF.
 PDF papers already have one (their own file) and are left alone.
 
+A LaTeX paper also keeps its compile's ``.aux`` (``asset/paper.aux``: the
+number LaTeX gave every label, which the reader's references use). A paper
+whose page PDF predates that gets one strict compile that keeps only the
+``.aux``; its page PDF is left as it is. A failed compile leaves a marker and
+is not retried (references then keep the source-derived figure numbers).
+
 ``--verify`` fails (exit 1) for each paper without a page PDF; LaTeX figures
 that could not be placed are listed as warnings — their citations still open
 the figure in the HTML reader and ``view_figure`` falls back to the image.
@@ -32,8 +38,15 @@ import aiosqlite
 
 from paperhub.config import load_settings
 from paperhub.pipelines.figure_pages import place_latex_figures
-from paperhub.pipelines.page_pdf import compile_paper_pdf, fetch_arxiv_pdf, page_pdf_path
-from paperhub.pipelines.paper_asset import read_paper_asset, write_paper_asset
+from paperhub.pipelines.page_pdf import (
+    AUX_FAILED_MARKER,
+    compile_paper_aux,
+    compile_paper_pdf,
+    compiled_aux,
+    fetch_arxiv_pdf,
+    page_pdf_path,
+)
+from paperhub.pipelines.paper_asset import paper_asset_dir, read_paper_asset, write_paper_asset
 
 _LOG = logging.getLogger("paperhub.backfill_page_pdfs")
 
@@ -43,6 +56,8 @@ class PagePdfResult:
     # unchanged | compiled | fetched | failed | no_source | would_compile | would_fetch
     status: str
     placed: list[str] = field(default_factory=list)
+    # not_latex | kept | compiled | failed | failed_before | would_compile
+    aux: str = ""
 
 
 def _main_tex(source_path: str | None) -> Path | None:
@@ -96,6 +111,19 @@ def _place(cache_dir: Path, *, replace_places: bool) -> list[str]:
     return gained
 
 
+def _aux(main: Path | None, cache_dir: Path, *, dry_run: bool) -> str:
+    """Make sure a LaTeX paper keeps its compile's label numbers."""
+    if main is None:
+        return "not_latex"
+    if compiled_aux(cache_dir) is not None:
+        return "kept"
+    if (paper_asset_dir(cache_dir) / AUX_FAILED_MARKER).exists():
+        return "failed_before"
+    if dry_run:
+        return "would_compile"
+    return "compiled" if compile_paper_aux(main, cache_dir) is not None else "failed"
+
+
 def process_paper(
     kind: str | None, source_path: str | None, arxiv_id: str | None, cache_dir: Path,
     *, dry_run: bool, replace_places: bool = False, allow_fetch: bool = True,
@@ -112,9 +140,10 @@ def process_paper(
         status = _make_pdf(main, arxiv_id, cache_dir, allow_fetch=allow_fetch)
         if status == "failed":
             return PagePdfResult(status)
+    aux = _aux(main, cache_dir, dry_run=dry_run)
     if dry_run:
-        return PagePdfResult(status)
-    return PagePdfResult(status, _place(cache_dir, replace_places=replace_places))
+        return PagePdfResult(status, aux=aux)
+    return PagePdfResult(status, _place(cache_dir, replace_places=replace_places), aux=aux)
 
 
 def verify_paper(cache_dir: Path) -> list[str]:
@@ -187,6 +216,11 @@ async def _amain() -> int:
                 counts["error"] += 1
                 continue
             counts[result.status] += 1
+            if result.aux:
+                counts[f"aux_{result.aux}"] += 1
+            if result.aux == "failed":
+                _LOG.warning("pcid=%d: strict compile failed; references keep the "
+                             "source-derived figure numbers", pid)
             if result.status != "unchanged" or result.placed:
                 _LOG.info("pcid=%d: %s%s", pid, result.status,
                           f" (places set or changed: {result.placed})" if result.placed else "")

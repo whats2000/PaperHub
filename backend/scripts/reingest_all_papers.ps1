@@ -41,7 +41,9 @@
 #                                             local pdflatex into asset/paper.pdf,
 #                                             arXiv once on failure) and LaTeX
 #                                             figures placed on it afresh
-#                                             (--replace-places; writes only on change)
+#                                             (--replace-places; writes only on change);
+#                                             LaTeX papers also keep the compile's .aux
+#                                             (label numbers for step 10's references)
 # 10. paperhub-rerender-html                 re-render Citation Canvas HTML for
 #                                             LaTeX papers with figure anchors and
 #                                             the paper's figure numbers (chunks
