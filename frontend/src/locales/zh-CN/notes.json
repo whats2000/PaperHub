@@ -114,7 +114,9 @@
     "clear": "清除内容",
     "cleared_one": "已清除 {{count}} 个单元格的内容",
     "cleared_other": "已清除 {{count}} 个单元格的内容",
-    "undo": "撤销"
+    "undo": "撤销",
+    "colors": "颜色…",
+    "colorsHint": "整格的文字颜色或背景色"
   },
   "mention": {
     "sections": "这篇论文的章节",
@@ -187,7 +189,9 @@
     "linkLabel": "链接",
     "commentLabel": "评论",
     "or": "或",
-    "atLineStart": "在行首"
+    "atLineStart": "在行首",
+    "color": "文字颜色",
+    "appliesLastColor": "应用上次的颜色"
   },
   "comment": {
     "label": "评论",
@@ -276,7 +280,7 @@
       "linkThisHeading": "链接这则笔记的标题（接在名称后：那则笔记的）",
       "linkAnyHeading": "链接任何笔记中的标题",
       "linkLabel": "在 [[ 链接中：后面接显示文字",
-      "select": "工具栏：粗体…隐藏、链接、评论",
+      "select": "工具栏：粗体…隐藏、颜色、链接、评论",
       "hover": "+ 添加 · ⋮⋮ 拖动或菜单",
       "tab": "缩进到上一行下面",
       "shiftTab": "退出一层",
@@ -291,6 +295,7 @@
       "ctrlE": "行内代码",
       "ctrlShiftS": "删除线",
       "ctrlShiftM": "评论",
+      "ctrlShiftH": "应用上次的颜色（选中的文字或单元格）",
       "shiftEnter": "换行",
       "ctrlEnter": "离开代码块",
       "following": "点击，停止笔记随论文滚动",
@@ -594,5 +599,24 @@
       "taken": "已有其他颜色使用这个名称。",
       "empty": "颜色需要一个名称。"
     }
+  },
+  "textColors": {
+    "text": "文字颜色",
+    "background": "背景色",
+    "defaultText": "默认文字颜色",
+    "noBackground": "无背景",
+    "textNamed": "{{color}}色文字",
+    "backgroundNamed": "{{color}}色背景",
+    "lastUsed": "上次用的",
+    "cellTitle": "单元格颜色",
+    "noLast": "还没用过颜色：先从 A▾ 或表格的 ⋮ → 颜色… 选一个。",
+    "gray": "灰",
+    "brown": "棕",
+    "orange": "橙",
+    "green": "绿",
+    "blue": "蓝",
+    "purple": "紫",
+    "pink": "粉红",
+    "red": "红"
   }
 }

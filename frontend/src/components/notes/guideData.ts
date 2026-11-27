@@ -59,7 +59,7 @@ export const GUIDE_SECTIONS: { id: SectionId; title: string; rows: Row[] }[] = [
       { id: "linkThisHeading", keys: ["[[#"], right: "Link a heading of this note (after a name: that note's)" },
       { id: "linkAnyHeading", keys: ["[[##"], right: "Link a heading in any note" },
       { id: "linkLabel", keys: ["|"], right: "In a [[ link: the display text follows" },
-      { id: "select", plainLeft: "Select text", right: "Toolbar: bold … hide, link, comment" },
+      { id: "select", plainLeft: "Select text", right: "Toolbar: bold … hide, colour, link, comment" },
       { id: "hover", plainLeft: "Hover a block", right: "+ add · ⋮⋮ drag or menu" },
       {
         id: "tableHandles",
@@ -99,6 +99,7 @@ export const GUIDE_SECTIONS: { id: SectionId; title: string; rows: Row[] }[] = [
       { id: "ctrlE", keys: ["Ctrl+E"], right: "Inline code" },
       { id: "ctrlShiftS", keys: ["Ctrl+Shift+S"], right: "Strikethrough" },
       { id: "ctrlShiftM", keys: ["Ctrl+Shift+M"], right: "Comment" },
+      { id: "ctrlShiftH", keys: ["Ctrl+Shift+H"], right: "Apply the last colour (text or selected cells)" },
       { id: "shiftEnter", keys: ["Shift+Enter"], right: "Line break" },
       { id: "ctrlEnter", keys: ["Ctrl+Enter"], right: "Leave a code block" },
       { id: "mathDone", keys: ["Enter", "Esc"], right: "In an equation: done (Shift+Enter: new line)" },

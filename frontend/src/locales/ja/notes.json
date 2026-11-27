@@ -114,7 +114,9 @@
     "clear": "内容をクリア",
     "cleared_one": "{{count}} セルの内容をクリアしました",
     "cleared_other": "{{count}} セルの内容をクリアしました",
-    "undo": "元に戻す"
+    "undo": "元に戻す",
+    "colors": "色…",
+    "colorsHint": "セル全体の文字色または背景色"
   },
   "mention": {
     "sections": "この論文のセクション",
@@ -187,7 +189,9 @@
     "linkLabel": "リンク",
     "commentLabel": "コメント",
     "or": "または",
-    "atLineStart": "行の先頭で"
+    "atLineStart": "行の先頭で",
+    "color": "文字色",
+    "appliesLastColor": "で前回の色を適用"
   },
   "comment": {
     "label": "コメント",
@@ -276,7 +280,7 @@
       "linkThisHeading": "このノートの見出しにリンク（名前の後なら、そのノートの）",
       "linkAnyHeading": "どのノートの見出しにもリンク",
       "linkLabel": "[[ リンク内：後ろが表示テキスト",
-      "select": "ツールバー：太字…隠す、リンク、コメント",
+      "select": "ツールバー：太字…隠す、色、リンク、コメント",
       "hover": "+ 追加 · ⋮⋮ ドラッグかメニュー",
       "tab": "上の行の下にネスト",
       "shiftTab": "ひとつ外へ戻す",
@@ -291,6 +295,7 @@
       "ctrlE": "インラインコード",
       "ctrlShiftS": "取り消し線",
       "ctrlShiftM": "コメント",
+      "ctrlShiftH": "前回の色を適用（選択した文字またはセル）",
       "shiftEnter": "改行",
       "ctrlEnter": "コードブロックを抜ける",
       "following": "クリックで、ノートが論文に合わせて動くのを止める",
@@ -594,5 +599,24 @@
       "taken": "同じ名前の色がすでにあります。",
       "empty": "色には名前が必要です。"
     }
+  },
+  "textColors": {
+    "text": "文字色",
+    "background": "背景色",
+    "defaultText": "既定の文字色",
+    "noBackground": "背景なし",
+    "textNamed": "{{color}}の文字",
+    "backgroundNamed": "{{color}}の背景",
+    "lastUsed": "前回の色",
+    "cellTitle": "セルの色",
+    "noLast": "まだ色を使っていません。A▾ か表の ⋮ → 色… から選んでください。",
+    "gray": "グレー",
+    "brown": "茶",
+    "orange": "オレンジ",
+    "green": "緑",
+    "blue": "青",
+    "purple": "紫",
+    "pink": "ピンク",
+    "red": "赤"
   }
 }

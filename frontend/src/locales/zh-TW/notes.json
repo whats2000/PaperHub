@@ -114,7 +114,9 @@
     "clear": "清除內容",
     "cleared_one": "已清除 {{count}} 格內容",
     "cleared_other": "已清除 {{count}} 格內容",
-    "undo": "復原"
+    "undo": "復原",
+    "colors": "顏色…",
+    "colorsHint": "整格的文字顏色或背景色"
   },
   "mention": {
     "sections": "這篇論文的章節",
@@ -187,7 +189,9 @@
     "linkLabel": "連結",
     "commentLabel": "留言",
     "or": "或",
-    "atLineStart": "在行首"
+    "atLineStart": "在行首",
+    "color": "文字顏色",
+    "appliesLastColor": "套用上次的顏色"
   },
   "comment": {
     "label": "留言",
@@ -276,7 +280,7 @@
       "linkThisHeading": "連結這則筆記的標題（接在名稱後：那則筆記的）",
       "linkAnyHeading": "連結任何筆記中的標題",
       "linkLabel": "在 [[ 連結中：後面接顯示文字",
-      "select": "工具列：粗體…隱藏、連結、留言",
+      "select": "工具列：粗體…隱藏、顏色、連結、留言",
       "hover": "+ 新增 · ⋮⋮ 拖曳或選單",
       "tab": "縮排到上一行底下",
       "shiftTab": "退出一層",
@@ -291,6 +295,7 @@
       "ctrlE": "行內程式碼",
       "ctrlShiftS": "刪除線",
       "ctrlShiftM": "留言",
+      "ctrlShiftH": "套用上次的顏色（選取的文字或儲存格）",
       "shiftEnter": "換行",
       "ctrlEnter": "離開程式碼區塊",
       "following": "點一下，停止筆記隨論文捲動",
@@ -594,5 +599,24 @@
       "taken": "已有其他顏色使用這個名稱。",
       "empty": "顏色需要一個名稱。"
     }
+  },
+  "textColors": {
+    "text": "文字顏色",
+    "background": "背景色",
+    "defaultText": "預設文字顏色",
+    "noBackground": "無背景",
+    "textNamed": "{{color}}色文字",
+    "backgroundNamed": "{{color}}色背景",
+    "lastUsed": "上次用的",
+    "cellTitle": "儲存格顏色",
+    "noLast": "還沒用過顏色：先從 A▾ 或表格的 ⋮ → 顏色… 選一個。",
+    "gray": "灰",
+    "brown": "棕",
+    "orange": "橙",
+    "green": "綠",
+    "blue": "藍",
+    "purple": "紫",
+    "pink": "粉紅",
+    "red": "紅"
   }
 }

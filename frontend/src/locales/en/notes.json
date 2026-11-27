@@ -114,7 +114,9 @@
     "clear": "Clear contents",
     "cleared_one": "Cleared {{count}} cell",
     "cleared_other": "Cleared {{count}} cells",
-    "undo": "Undo"
+    "undo": "Undo",
+    "colors": "Colours…",
+    "colorsHint": "The whole cells' text colour or background"
   },
   "mention": {
     "sections": "Sections of this paper",
@@ -187,7 +189,9 @@
     "linkLabel": "Link",
     "commentLabel": "Comment",
     "or": "or",
-    "atLineStart": "at the line start"
+    "atLineStart": "at the line start",
+    "color": "Text colour",
+    "appliesLastColor": "applies the last colour"
   },
   "comment": {
     "label": "Comment",
@@ -276,7 +280,7 @@
       "linkThisHeading": "Link a heading of this note (after a name: that note's)",
       "linkAnyHeading": "Link a heading in any note",
       "linkLabel": "In a [[ link: the display text follows",
-      "select": "Toolbar: bold … hide, link, comment",
+      "select": "Toolbar: bold … hide, colour, link, comment",
       "hover": "+ add · ⋮⋮ drag or menu",
       "tab": "Nest under the line above",
       "shiftTab": "Step back out a level",
@@ -291,6 +295,7 @@
       "ctrlE": "Inline code",
       "ctrlShiftS": "Strikethrough",
       "ctrlShiftM": "Comment",
+      "ctrlShiftH": "Apply the last colour (text or selected cells)",
       "shiftEnter": "Line break",
       "ctrlEnter": "Leave a code block",
       "following": "Click to stop the note scrolling with the paper",
@@ -594,5 +599,24 @@
       "taken": "Another colour already has this label.",
       "empty": "A colour needs a label."
     }
+  },
+  "textColors": {
+    "text": "Text colour",
+    "background": "Background",
+    "defaultText": "Default text colour",
+    "noBackground": "No background",
+    "textNamed": "{{color}} text",
+    "backgroundNamed": "{{color}} background",
+    "lastUsed": "Last used",
+    "cellTitle": "Cell colour",
+    "noLast": "No colour used yet: pick one from A▾, or from a table's ⋮ → Colours…",
+    "gray": "Gray",
+    "brown": "Brown",
+    "orange": "Orange",
+    "green": "Green",
+    "blue": "Blue",
+    "purple": "Purple",
+    "pink": "Pink",
+    "red": "Red"
   }
 }
