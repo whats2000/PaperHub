@@ -43,7 +43,7 @@ import type { TableContent } from "@/types/notes";
 
 import type { TablePart } from "./noteFind";
 import { ColorMenu, type CloseReason } from "./ColorMenu";
-import { useColorPortal } from "./colorPortal";
+import { afterNextFrame, useColorPortal } from "./colorPortal";
 import { applyCellColor, cellColorState, type PickedColor } from "./noteColors";
 import { TableBordersPicker } from "./TableBordersPicker";
 import { TableCellHandle, type HandleBordersRequest } from "./TableCellHandle";
@@ -379,10 +379,13 @@ export function NoteTableHandles() {
           current={colors.current}
           last={lastColor}
           onPick={(kind, color) => {
-            applyCellColor(editor, kind, color);
-            if (color !== "default") setLastColor({ kind, color });
             colorsClosedBy.current = "pick";
             setColorsOpen(false);
+            // After the menu has started to shrink (see FormattingBar.tsx).
+            afterNextFrame(() => {
+              applyCellColor(editor, kind, color);
+              if (color !== "default") setLastColor({ kind, color });
+            });
           }}
           onClose={(reason) => {
             colorsClosedBy.current = reason;

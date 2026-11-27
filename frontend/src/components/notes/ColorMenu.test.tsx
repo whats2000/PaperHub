@@ -90,3 +90,16 @@ describe("the colour menu", () => {
     expect(swatches().filter((b) => b.tabIndex === 0)).toHaveLength(1);
   });
 });
+
+describe("the colour menu while it closes", () => {
+  it("keeps the last-used row it opened with (a pick must not grow it as it shrinks)", () => {
+    const anchor = document.createElement("button");
+    anchor.setAttribute("data-test-anchor", "");
+    document.body.appendChild(anchor);
+    const props = { anchor, label: "Text colour", current: null, onPick: vi.fn(), onClose: vi.fn() };
+    const { rerender } = render(<ColorMenu open last={null} {...props} />);
+    expect(screen.queryByText(/Last used/)).toBeNull();
+    rerender(<ColorMenu open={false} last={{ kind: "text", color: "blue" }} {...props} />);
+    expect(screen.queryByText(/Last used/)).toBeNull();
+  });
+});

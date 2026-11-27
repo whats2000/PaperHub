@@ -95,7 +95,15 @@ export function ColorMenu({
   const tr = (key: string, fallback: string, o?: Record<string, string>) => t(key, fallback, o);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const [name, setName] = useState("");
-  const off = last ? 1 : 0;
+  // The last-used row as it was when the menu opened: a pick sets a new
+  // last colour while the menu shrinks away, which must not grow it.
+  const [shownLast, setShownLast] = useState(last);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setShownLast(last);
+  }
+  const off = shownLast && shownLast.color !== "default" ? 1 : 0;
   const isOn = (kind: ColorKind, color: ColorValue) =>
     current ? current.kind === kind && current.color === color : kind === "text" && color === "default";
   const pressedIndex = (["text", "background"] as const).flatMap((k) => ROW.map((c) => isOn(k, c))).indexOf(true);
@@ -185,12 +193,12 @@ export function ColorMenu({
         onKeyDown={move}
         className="w-[262px] origin-(--transform-origin) px-2 pt-2 pb-1.5 duration-150 motion-reduce:animate-none"
       >
-        {last && last.color !== "default" && (
+        {off === 1 && shownLast && (
           <div className="mb-1.5 flex items-center gap-2 border-b border-border px-0.5 pb-2 text-xs text-muted-foreground">
             <span>{t("notes:textColors.lastUsed", "Last used")}</span>
-            {swatch(last.kind, last.color, true)}
+            {swatch(shownLast.kind, shownLast.color, true)}
             <span className="min-w-0 truncate">
-              {colorName(last.kind, last.color, tr)} · Ctrl+Shift+H
+              {colorName(shownLast.kind, shownLast.color, tr)} · Ctrl+Shift+H
             </span>
           </div>
         )}

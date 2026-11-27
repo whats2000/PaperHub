@@ -27,7 +27,7 @@ import { useNotesStore } from "@/store/notes";
 
 import { atomCaretKey } from "./atomCaret";
 import { ColorMenu, type CloseReason } from "./ColorMenu";
-import { useColorPortal } from "./colorPortal";
+import { afterNextFrame, useColorPortal } from "./colorPortal";
 import { applyTextColor, colorVar, selectionColor } from "./noteColors";
 import type { noteSchema } from "./schema";
 import { selectionIsQuote, toggleQuote } from "./formatActions";
@@ -157,9 +157,13 @@ function useColorMenu() {
       last={last}
       container={portal}
       onPick={(kind, color) => {
-        applyTextColor(editor, kind, color);
-        if (color !== "default") setLast({ kind, color });
         close("pick");
+        // Once the menu has started to shrink: applying re-renders and saves
+        // the note, which would hold its first exit frames back.
+        afterNextFrame(() => {
+          applyTextColor(editor, kind, color);
+          if (color !== "default") setLast({ kind, color });
+        });
       }}
       onClose={close}
       finalFocus={() => {

@@ -36,3 +36,8 @@ export function useColorPortal(editor: PortalEditor): HTMLElement {
   }, [editor, box]);
   return box;
 }
+
+/** `run` after the next frame is painted (two animation frames). */
+export function afterNextFrame(run: () => void): void {
+  requestAnimationFrame(() => requestAnimationFrame(run));
+}
