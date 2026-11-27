@@ -32,6 +32,7 @@ import {
   patchNoteTitle,
   setNoteCommentStatus,
 } from "@/lib/api";
+import { isNoteColor, type PickedColor } from "@/components/notes/noteColors";
 import { PRESETS, type Preset } from "@/components/notes/tableBorders";
 import i18n from "@/lib/i18n";
 import { applyOpsLocally, blockText } from "@/lib/notes/ops";
@@ -152,6 +153,11 @@ interface NotesStore {
    * one the viewer chose on a table (each table keeps its own lines). */
   tablePreset: Preset;
   setTablePreset: (preset: Preset) => void;
+  /** The last text / background / cell colour the viewer picked (A▾, the
+   * cell menu's Colours…): the A's underline, and what Ctrl+Shift+H applies.
+   * The viewer's, kept in this browser like `tablePreset`. */
+  lastColor: PickedColor | null;
+  setLastColor: (c: PickedColor) => void;
   /** Whether a table's edges with no line show dashed while editing. */
   tableGuides: boolean;
   setTableGuides: (on: boolean) => void;
@@ -1462,6 +1468,8 @@ export const useNotesStore = create<NotesStore>()(
         setTocOn: (on) => set({ tocOn: on }),
         tablePreset: "paper",
         setTablePreset: (preset) => set({ tablePreset: preset }),
+        lastColor: null,
+        setLastColor: (c) => set({ lastColor: c.color === "default" ? null : c }),
         tableGuides: true,
         setTableGuides: (on) => set({ tableGuides: on }),
         folded: {},
@@ -1591,6 +1599,7 @@ export const useNotesStore = create<NotesStore>()(
         followOn: s.followOn,
         tocOn: s.tocOn,
         tablePreset: s.tablePreset,
+        lastColor: s.lastColor,
         tableGuides: s.tableGuides,
         folded: s.folded,
       }),
@@ -1601,7 +1610,13 @@ export const useNotesStore = create<NotesStore>()(
         delete s.tableStyle;
         const preset = PRESETS.includes(s.tablePreset as Preset) ? s.tablePreset! : current.tablePreset;
         const guides = typeof s.tableGuides === "boolean" ? s.tableGuides : current.tableGuides;
-        return { ...current, ...s, tablePreset: preset, tableGuides: guides };
+        // A colour this build does not know (or a malformed one) is dropped.
+        const lc = s.lastColor as Partial<PickedColor> | null | undefined;
+        const lastColor =
+          lc && (lc.kind === "text" || lc.kind === "background") && isNoteColor(lc.color)
+            ? { kind: lc.kind, color: lc.color }
+            : null;
+        return { ...current, ...s, tablePreset: preset, tableGuides: guides, lastColor };
       },
     },
   ),

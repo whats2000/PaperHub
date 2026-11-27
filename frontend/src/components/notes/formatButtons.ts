@@ -7,6 +7,7 @@ export type FormatId =
   | "quote"
   | "code"
   | "hidden"
+  | "color"
   | "link"
   | "comment";
 
@@ -37,6 +38,13 @@ export const FORMAT_BUTTONS: FormatButton[] = [
   },
   { id: "code", name: "Inline code", markdown: "`text`", key: "Ctrl+E" },
   { id: "hidden", name: "Hide until clicked", markdown: "||text||", key: null },
+  {
+    id: "color",
+    name: "Text colour",
+    markdown: null,
+    suffix: { key: "appliesLastColor", en: "applies the last colour" },
+    key: "Ctrl+Shift+H",
+  },
   { id: "link", name: "Link a paper or section", markdown: "@", key: null },
   { id: "comment", name: "Comment", markdown: null, key: "Ctrl+Shift+M" },
 ];
@@ -50,5 +58,7 @@ export function formatHint(id: FormatId, tr: Translate = (_k, en) => en): string
   let md = b.markdown;
   if (md && b.markdownAlt) md += ` ${tr("notes:format.or", "or")} ${b.markdownAlt}`;
   if (md && b.suffix) md += ` ${tr(`notes:format.${b.suffix.key}`, b.suffix.en)}`;
+  // No Markdown: the words follow the key ("Ctrl+Shift+H applies …").
+  if (!md && b.key && b.suffix) return `${b.key} ${tr(`notes:format.${b.suffix.key}`, b.suffix.en)}`;
   return [md, b.key].filter(Boolean).join(" · ");
 }

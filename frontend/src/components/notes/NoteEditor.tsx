@@ -62,6 +62,7 @@ import {
   reopenLinkPicker,
   type LinkItem,
 } from "./linkPicker";
+import { colorKeys } from "./colorKeys";
 import { NoteFormattingBar } from "./FormattingBar";
 import { lostCommentBadges, useBadgeRefresh, useLostCommentBadges } from "./commentBadges";
 import { LostCommentBadges } from "./LostCommentBadges";
@@ -287,7 +288,9 @@ function LoadedNoteEditor({
       dictionary: dictionaryFor(i18n.language),
       // A pasted table keeps only what the notes store (tableKeys.ts).
       pasteHandler: notePasteHandler as never,
-      // Merged cells (the cell menu's Merge / Split); never a cell colour.
+      // Merged cells (the cell menu's Merge / Split). A cell's colour is
+      // set from the cell menu's Colours… (TableCellHandle.tsx), not from
+      // BlockNote's own menus, so its colour flags stay off.
       tables: { splitCells: true, cellBackgroundColor: false, cellTextColor: false, headers: false },
       extensions: [
         paperhubKeys,
@@ -300,6 +303,7 @@ function LoadedNoteEditor({
         foldKeyGuard,
         tabStays,
         commentKeys,
+        colorKeys,
         inlineMarks,
         codeFence,
         dividerRule,

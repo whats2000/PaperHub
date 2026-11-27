@@ -7,9 +7,9 @@ import { cleanupEditors, makeEditor } from "@/components/notes/testEditor";
 afterEach(cleanupEditors);
 
 describe("formatting bar tooltips", () => {
-  it("lists B I U S, quote, code, hide, Link and Comment in that order", () => {
+  it("lists B I U S, quote, code, hide, colour (A▾), Link and Comment in that order", () => {
     expect(FORMAT_BUTTONS.map((b) => b.id)).toEqual([
-      "bold", "italic", "underline", "strike", "quote", "code", "hidden", "link", "comment",
+      "bold", "italic", "underline", "strike", "quote", "code", "hidden", "color", "link", "comment",
     ]);
   });
 
@@ -21,6 +21,7 @@ describe("formatting bar tooltips", () => {
     ["quote", '" at the line start'],
     ["code", "`text` · Ctrl+E"],
     ["hidden", "||text||"],
+    ["color", "Ctrl+Shift+H applies the last colour"],
     ["link", "@"],
     ["comment", "Ctrl+Shift+M"],
   ] as const)("%s names its Markdown and key", (id, hint) => {
