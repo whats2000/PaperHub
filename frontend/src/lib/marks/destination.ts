@@ -41,9 +41,16 @@ export function paperTitle(paperId: number): string {
   return state?.defaultTitle || state?.note.title || "";
 }
 
+/** A paper's short name: the part before a colon ("LoRA: Low-Rank
+ * Adaptation…" → "LoRA"), else the whole title. */
+export function shortTitle(title: string): string {
+  const i = title.indexOf(":");
+  return i >= 2 && i <= 40 ? title.slice(0, i).trim() : title;
+}
+
 /** "LoRA note". */
 export function noteName(paperId: number, t: TFunction, title = paperTitle(paperId)): string {
-  return t("notes:markDest.noteName", { defaultValue: "{{title}} note", title });
+  return t("notes:markDest.noteName", { defaultValue: "{{title}} note", title: shortTitle(title) });
 }
 
 /** Where a mark would land in `notePaperId`'s note, as a short phrase;

@@ -21,6 +21,7 @@ import { usePresence } from "@/hooks/usePresence";
 import { CARD_EDGE, NOTE_MIN_SIDE_PX, placeCard, type CardPlacement } from "@/lib/cardPlacement";
 import { sameLanguage } from "@/lib/language";
 import { markInNote, noteBlockOfMark } from "@/lib/marks/cites";
+import { sectionOf, shortTitle } from "@/lib/marks/destination";
 import { prefersReducedMotion } from "@/lib/motion";
 import { readerTrackSliding } from "@/lib/readerTrack";
 import { truncatedTitle } from "@/lib/truncatedTitle";
@@ -381,7 +382,7 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
   const count = section?.parts.length ?? 0;
   // A section named like the paper (a PDF's one section) is not said twice.
   const sameAsTitle = !!section?.sectionKey && sameName(section.sectionKey, paperTitle);
-  const where = !section?.sectionKey
+  const ownWhere = !section?.sectionKey
     ? ""
     : sameAsTitle
       ? count > 1
@@ -399,7 +400,11 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
   // which note holds it, and opens that note.
   const holder = mark?.note_paper_id;
   const elsewhere = holder !== undefined && holder !== paperId;
-  const noteName = t("markDest.noteName", { defaultValue: "{{title}} note", title: paperTitle });
+  // There, the heading it sits under in that note (the paper's sections are
+  // the other paper's).
+  const noteHeading = elsewhere && note && mark ? sectionOf(note.blocks, noteBlockOfMark(note.blocks, mark)) : "";
+  const where = elsewhere ? (noteHeading ? `› ${noteHeading}` : "") : ownWhere;
+  const noteName = t("markDest.noteName", { defaultValue: "{{title}} note", title: shortTitle(paperTitle) });
   const heading = elsewhere ? t("noteCard.filedIn", { defaultValue: "Filed in {{note}}", note: noteName }) : paperTitle;
   const fullTitle = [heading, where].filter(Boolean).join(" ");
 
@@ -605,12 +610,14 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
               });
             closeCard();
           }}
-          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+          className="inline-flex max-w-[70%] min-w-0 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-foreground transition-colors hover:bg-accent disabled:opacity-50"
         >
-          <PanelRightOpen className="size-3" aria-hidden />
-          {elsewhere
-            ? t("noteCard.openInNote", { defaultValue: "Open in {{note}}", note: noteName })
-            : t("noteCard.openInNotes", "Open in Notes")}
+          <PanelRightOpen className="size-3 shrink-0" aria-hidden />
+          <span className="min-w-0 truncate">
+            {elsewhere
+              ? t("noteCard.openInNote", { defaultValue: "Open in {{note}}", note: noteName })
+              : t("noteCard.openInNotes", "Open in Notes")}
+          </span>
         </button>
       </div>
     </div>,

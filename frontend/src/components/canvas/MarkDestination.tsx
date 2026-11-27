@@ -211,7 +211,7 @@ export function MarkDestination({ paperId, className }: MarkDestinationProps) {
           key={bump}
           aria-hidden
           className={cn(
-            "min-w-[3em] shrink truncate font-semibold whitespace-nowrap",
+            "max-w-[55%] min-w-[3em] shrink truncate font-semibold whitespace-nowrap",
             cross ? "text-blue-600 dark:text-blue-400" : "text-foreground",
             bump > 0 && "animate-in fade-in-0 zoom-in-95 duration-200 motion-reduce:animate-none",
           )}

@@ -900,7 +900,7 @@ describe("a mark filed in another paper's note (H5b.1 drag to note)", () => {
   it("says which note holds it: 記在 X 筆記 › §", async () => {
     seedCross();
     await openCard();
-    expect(screen.getByTestId("note-card-title")).toHaveTextContent("Filed in LoRA note› §3");
+    expect(screen.getByTestId("note-card-title")).toHaveTextContent("Filed in LoRA note› 3 Intuition");
   });
 
   it("opens that note in the notes pane (both panes switch, as shipped)", async () => {
