@@ -48,13 +48,13 @@ type Translate = (key: string, fallback: string, options?: Record<string, string
 export function colorName(kind: ColorKind, color: ColorValue, t: Translate): string {
   if (color === "default") {
     return kind === "text"
-      ? t("notes:colors.defaultText", "Default text colour")
-      : t("notes:colors.noBackground", "No background");
+      ? t("notes:textColors.defaultText", "Default text colour")
+      : t("notes:textColors.noBackground", "No background");
   }
-  const name = t(`notes:colors.${color}`, COLOR_EN[color]);
+  const name = t(`notes:textColors.${color}`, COLOR_EN[color]);
   return kind === "text"
-    ? t("notes:colors.textNamed", "{{color}} text", { color: name })
-    : t("notes:colors.backgroundNamed", "{{color}} background", { color: name });
+    ? t("notes:textColors.textNamed", "{{color}} text", { color: name })
+    : t("notes:textColors.backgroundNamed", "{{color}} background", { color: name });
 }
 
 /** The CSS colour a swatch or the A's underline draws (the theme's value). */
@@ -73,7 +73,7 @@ const viewOf = (editor: unknown) => (editor as ColorEditor)._tiptapEditor.view;
 function colorOfMarks(marks: readonly Mark[]): PickedColor | null {
   for (const kind of ["background", "text"] as const) {
     const m = marks.find((x) => x.type.name === COLOR_ATTR[kind]);
-    const v = m?.attrs.stringValue;
+    const v: unknown = m?.attrs.stringValue;
     if (isNoteColor(v)) return { kind, color: v };
   }
   return null;
@@ -109,7 +109,7 @@ export function applyTextColor(editor: unknown, kind: ColorKind, color: ColorVal
     const from = range.$from.pos;
     const to = range.$to.pos;
     if (from === to) continue;
-    for (const type of types) tr.removeMark(from, to, type!);
+    for (const type of types) tr.removeMark(from, to, type);
     if (color !== "default") {
       const type = state.schema.marks[COLOR_ATTR[kind]];
       if (type) tr.addMark(from, to, type.create({ stringValue: color }));
@@ -140,9 +140,9 @@ function selectedCells(state: EditorState): { pos: number; node: PMNode }[] {
 }
 
 function cellColor(node: PMNode): PickedColor | null {
-  const bg = node.attrs.backgroundColor;
+  const bg: unknown = node.attrs.backgroundColor;
   if (isNoteColor(bg)) return { kind: "background", color: bg };
-  const fg = node.attrs.textColor;
+  const fg: unknown = node.attrs.textColor;
   return isNoteColor(fg) ? { kind: "text", color: fg } : null;
 }
 
