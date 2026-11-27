@@ -39,10 +39,12 @@ import aiosqlite
 from paperhub.notes.mark_pieces import live_pieces
 from paperhub.notes.marks import joined_quote
 from paperhub.notes.models import (
+    NOTE_COLORS,
     Block,
     Grid,
     GridCell,
     Note,
+    color_css,
     column_aligns,
     table_grid,
     table_rows,
@@ -389,6 +391,17 @@ def _wrap(text: str, mark: str, end: str | None = None) -> str:
     return f"{lead}{mark}{core}{end if end is not None else mark}{trail}"
 
 
+def run_color(styles: dict[str, Any]) -> tuple[str, str] | None:
+    """A run's colour as ``(key, colour)``: its background, else its text
+    colour; a colour outside the palette (yellow, a pasted ``rgb(…)``) is
+    none."""
+    for key in ("backgroundColor", "textColor"):
+        v = styles.get(key)
+        if isinstance(v, str) and v in NOTE_COLORS:
+            return key, v
+    return None
+
+
 def _code_span(code: str) -> str:
     """An inline code span that holds ``code`` whole (CommonMark): fenced by
     one backtick more than its longest backtick run, padded with a space
@@ -600,6 +613,9 @@ class _Writer:
                                  ("italic", "em"), ("bold", "strong")):
                     if styles.get(key):
                         text = f"<{tag}>{text}</{tag}>"
+                color = run_color(styles)
+                if color is not None:
+                    text = f'<span style="{color_css(*color)}">{text}</span>'
                 _append(out, text)
             else:
                 written = self.release(self.inline([run]))
@@ -663,6 +679,22 @@ class _Writer:
         return _escape(alias) + self._hold(f"[^{len(self.footnotes)}]")
 
     def _styled(self, run: dict[str, Any]) -> str:
+        return self._colored(run.get("styles") or {}, self._plain_styled(run))
+
+    def _colored(self, styles: dict[str, Any], text: str) -> str:
+        """A run's colour around its written text: an HTML span for
+        Markdown viewers, a pandoc span in its own character style for
+        Word (``pandoc.color_docx_runs`` draws it)."""
+        color = run_color(styles)
+        if color is None:
+            return text
+        key, name = color
+        if self.merged_as == "grid":
+            kind = "Background" if key == "backgroundColor" else "Text"
+            return _wrap(text, "[", f']{{custom-style="PaperHub {kind} {name}"}}')
+        return _wrap(text, f'<span style="{color_css(key, name)}">', "</span>")
+
+    def _plain_styled(self, run: dict[str, Any]) -> str:
         styles = run.get("styles") or {}
         if styles.get("code"):
             # A code span cannot hold a line break: it reads as a space.
@@ -865,7 +897,7 @@ def _table(w: _Writer, b: Block) -> str:
     grid, _, width = table_grid(content)
     layout = table_layout(b.props, content)
     w.table_layouts.append(layout)
-    if layout.spans and w.merged_as == "html":
+    if (layout.spans or layout.colors) and w.merged_as == "html":
         return _html_table(w, b, content, rows, grid, layout.header_rows)
     aligns = (column_aligns(content) + [""] * width)[:width]
 
@@ -905,11 +937,13 @@ def _table_notes(w: _Writer, b: Block) -> list[str]:
 def _html_table(w: _Writer, b: Block, content: dict[str, Any],
                 rows: list[list[list[dict[str, Any]]]], grid: Grid,
                 header_rows: int) -> str:
-    """A merged table as HTML (a pipe table cannot span cells): its
-    caption, the header rows as ``<th>`` in ``<thead>``, the rest in
-    ``<tbody>``, ``rowspan`` / ``colspan`` where over 1 and each cell's
-    column alignment. The notes paragraph follows, as for a pipe table."""
+    """A merged or coloured table as HTML (a pipe table can neither span
+    nor colour cells): its caption, the header rows as ``<th>`` in
+    ``<thead>``, the rest in ``<tbody>``, ``rowspan`` / ``colspan`` where
+    over 1, each cell's column alignment and its colour. The notes
+    paragraph follows, as for a pipe table."""
     aligns = column_aligns(content)
+    colors = {(r, c): (k, v) for r, c, k, v in table_layout(b.props, content).colors}
     out = ["<table>"]
     caption = " ".join(str(b.props.get("caption") or "").split())
     if caption:
@@ -928,6 +962,8 @@ def _html_table(w: _Writer, b: Block, content: dict[str, Any],
             align = aligns[c] if c < len(aligns) else ""
             if align in ("center", "right"):
                 attrs += f' align="{align}"'
+            if (r, c) in colors:
+                attrs += f' style="{color_css(*colors[(r, c)])}"'
             text = " ".join(w.html_inline(rows[r][a.index]).split("\n")).strip()
             cells.append(f"<{tag}{attrs}>{text}</{tag}>")
         return "<tr>" + "".join(cells) + "</tr>"

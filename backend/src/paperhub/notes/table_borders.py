@@ -19,7 +19,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from paperhub.notes.models import Grid, GridCell, header_depth, table_grid
+from paperhub.notes.models import Grid, GridCell, cell_color, header_depth, table_grid
 
 Preset = Literal["paper", "notion"]
 PRESETS: tuple[Preset, ...] = ("paper", "notion")
@@ -164,13 +164,16 @@ def edge(b: Borders, grid: Grid, side: Side, anchor: GridCell) -> int:
 class TableLayout:
     """What Word needs to draw one table: its lines, its merged cells as
     ``(row, col, rowspan, colspan)``, the rows its header covers, its
-    preset (Notion tints the header) and whether it has a header."""
+    preset (Notion tints the header), whether it has a header and its
+    cells' colours as ``(row, col, key, colour)`` (``key``:
+    ``backgroundColor`` or ``textColor``)."""
 
     borders: Borders
     spans: tuple[tuple[int, int, int, int], ...]
     header_rows: int
     preset: Preset
     has_header: bool
+    colors: tuple[tuple[int, int, str, str], ...] = ()
 
 
 def table_layout(props: dict[str, Any], content: dict[str, Any]) -> TableLayout:
@@ -182,5 +185,15 @@ def table_layout(props: dict[str, Any], content: dict[str, Any]) -> TableLayout:
         if isinstance(a, GridCell) and (a.row, a.col) == (r, c)
         and (a.rowspan > 1 or a.colspan > 1))
     b = borders_of(props, content)
+    rows = content.get("rows") or []
+    colors: list[tuple[int, int, str, str]] = []
+    for r, line in enumerate(grid):
+        for c, a in enumerate(line):
+            if isinstance(a, GridCell) and (a.row, a.col) == (r, c):
+                cell = rows[r]["cells"][a.index]
+                got = cell_color(cell.get("props") if isinstance(cell, dict) else None)
+                if got is not None:
+                    colors.append((r, c, *got))
     return TableLayout(borders=b, spans=spans, header_rows=header_depth(content),
-                       preset=b.preset, has_header=bool(content.get("headerRows")))
+                       preset=b.preset, has_header=bool(content.get("headerRows")),
+                       colors=tuple(colors))

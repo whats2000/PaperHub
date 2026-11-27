@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any, Literal
 from xml.sax.saxutils import escape as xml_escape
 
+from paperhub.notes.models import BACKGROUND_HEX, TEXT_HEX
 from paperhub.notes.table_borders import TableLayout, edge_at
 
 PANDOC_TIMEOUT_S = 60
@@ -265,7 +266,8 @@ def markdown_to_docx(md: str, resources: dict[str, bytes], *,
                 "--to", "docx", "--output", "note.docx"]
         if bib.strip():
             args += ["--citeproc", "--bibliography", BIB_NAME]
-        styled = style_docx_tables(_run(root, args, "note.docx"), table_layouts)
+        colored = color_docx_runs(_run(root, args, "note.docx"))
+        styled = style_docx_tables(colored, table_layouts)
         return docx_table_captions(styled, table_label)
 
 
@@ -338,13 +340,21 @@ _TR = re.compile(r"<w:tr[ >].*?</w:tr>", re.S)
 _TC = re.compile(r"<w:tc>.*?</w:tc>", re.S)
 
 
-def _cell_xml(tc: str, children: list[str], bold: bool) -> str:
+def _cell_xml(tc: str, children: list[str], bold: bool,
+              text_color: str | None = None) -> str:
     for child in children:
         tc = _props(tc, "tcPr", child, _TCPR_ORDER)
     if bold:  # the header's text is bold, as in the editor
-        tc = re.sub(r"<w:r>.*?</w:r>",
-                    lambda r: _props(r[0], "rPr", "<w:b />", _RPR_ORDER),
-                    tc, flags=re.S)
+        tc = _RUN.sub(lambda r: _props(r[0], "rPr", "<w:b />", _RPR_ORDER), tc)
+    if text_color:
+        # The cell's text colour, on the words that have no colour of their
+        # own (a word's own colour or background is drawn as in body text).
+        def paint(r: re.Match[str]) -> str:
+            rpr = re.match(r"<w:r><w:rPr>(.*?)</w:rPr>", r[0], re.S)
+            if rpr and re.search(r"<w:(?:color|shd)[\s/>]", rpr[1]):
+                return r[0]
+            return _props(r[0], "rPr", f'<w:color w:val="{text_color}" />', _RPR_ORDER)
+        tc = _RUN.sub(paint, tc)
     return tc
 
 
@@ -360,6 +370,7 @@ def _style_row(row: str, r: int, layout: TableLayout,
     b = layout.borders
     header = r < layout.header_rows
     tint = header and layout.preset == "notion"
+    colors = {(cr, cc): (key, name) for cr, cc, key, name in layout.colors}
     out: list[str] = []
     for c, m in enumerate(cells):
         ar, ac, rs, cs = owner.get((r, c), (r, c, 1, 1))
@@ -379,10 +390,16 @@ def _style_row(row: str, r: int, layout: TableLayout,
             + _line("bottom", bottom)
             + _line("right", edge_at(b, ar, ac, rs, cs, "right"))
             + "</w:tcBorders>")
-        if tint:
+        color = colors.get((ar, ac))
+        if color and color[0] == "backgroundColor":
+            fill = BACKGROUND_HEX[color[1]].upper()
+            children.append(f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}" />')
+        elif tint:
             children.append(
                 f'<w:shd w:val="clear" w:color="auto" w:fill="{_HEADER_TINT}" />')
-        out.append(_cell_xml(m[0], children, header))
+        text_color = (TEXT_HEX[color[1]].upper()
+                      if color and color[0] == "textColor" else None)
+        out.append(_cell_xml(m[0], children, header, text_color))
     head = row[:cells[0].start()]
     if header and "<w:tblHeader" not in head:
         head = _props(head + "</w:tr>", "trPr", "<w:tblHeader />",
@@ -413,6 +430,47 @@ def _style_table(tbl: str, layout: TableLayout) -> str:
         nxt = rows[r + 1].start() if r + 1 < len(rows) else len(tbl)
         out += tbl[m.end():nxt]
     return out
+
+
+_RUN = re.compile(r"<w:r>.*?</w:r>", re.S)
+# The character styles the exporter puts coloured words in (``custom-style``
+# "PaperHub Text red" / "PaperHub Background red"; pandoc drops the spaces).
+_COLOR_STYLE = re.compile(r'<w:rStyle w:val="PaperHub(Text|Background)([a-z]+)"\s*/>')
+
+
+def color_docx_runs(docx: bytes) -> bytes:
+    """``docx`` (pandoc's) with each coloured run drawn: its text colour
+    (``w:color``) or its background (``w:shd``) as the run's own
+    formatting, BlockNote's light-mode values. A run without one of the
+    exporter's colour styles is left as it was."""
+    try:
+        src = zipfile.ZipFile(io.BytesIO(docx))
+    except zipfile.BadZipFile as exc:
+        raise PandocError(f"could not read the .docx: {exc!r}") from exc
+    with src:
+        try:
+            xml = src.read("word/document.xml").decode("utf-8")
+        except (zipfile.BadZipFile, KeyError, UnicodeDecodeError) as exc:
+            raise PandocError(f"could not read the .docx: {exc!r}") from exc
+        if "PaperHub" not in xml:
+            return docx
+
+        def paint(r: re.Match[str]) -> str:
+            m = _COLOR_STYLE.search(r[0])
+            if m is None:
+                return r[0]
+            kind, name = m[1], m[2]
+            if kind == "Text" and name in TEXT_HEX:
+                child = f'<w:color w:val="{TEXT_HEX[name].upper()}" />'
+            elif kind == "Background" and name in BACKGROUND_HEX:
+                fill = BACKGROUND_HEX[name].upper()
+                child = f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}" />'
+            else:
+                return r[0]
+            return _props(r[0], "rPr", child, _RPR_ORDER)
+
+        painted = _RUN.sub(paint, xml)
+        return docx if painted == xml else _with_document(src, painted)
 
 
 def style_docx_tables(docx: bytes, layouts: Sequence[TableLayout]) -> bytes:

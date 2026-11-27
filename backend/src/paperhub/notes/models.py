@@ -63,6 +63,21 @@ def _check_note_link(props: Any) -> None:
 # is none. Its alignment and its span may differ too.
 NOTE_COLORS = ("gray", "brown", "orange", "green", "blue", "purple", "pink", "red")
 CELL_COLOR_KEYS = ("backgroundColor", "textColor")
+# What the exports draw each colour with: BlockNote's light-mode values.
+TEXT_HEX = {"gray": "9b9a97", "brown": "64473a", "orange": "d9730d",
+            "green": "4d6461", "blue": "0b6e99", "purple": "6940a5",
+            "pink": "ad1a72", "red": "e03e3e"}
+BACKGROUND_HEX = {"gray": "ebeced", "brown": "e9e5e3", "orange": "f6e9d9",
+                  "green": "ddedea", "blue": "ddebf1", "purple": "eae4f2",
+                  "pink": "f4dfeb", "red": "fbe4e4"}
+
+
+def color_css(key: str, color: str) -> str:
+    """The inline CSS of a colour (``key``: ``textColor`` or
+    ``backgroundColor``), e.g. ``color:#e03e3e``."""
+    if key == "backgroundColor":
+        return f"background-color:#{BACKGROUND_HEX[color]}"
+    return f"color:#{TEXT_HEX[color]}"
 
 
 def cell_color(props: Any) -> tuple[str, str] | None:
