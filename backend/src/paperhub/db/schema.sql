@@ -631,7 +631,10 @@ CREATE TABLE IF NOT EXISTS note_marks (
     status TEXT NOT NULL DEFAULT 'ok'
         CHECK (status IN ('ok', 'lost', 'partly_lost', 'translation_changed')),
     created_at TEXT NOT NULL,
-    deleted_at TEXT
+    deleted_at TEXT,
+    -- H5b.1 drag to note: the note that holds the mark (a mark of one paper
+    -- can be filed in another paper's note). NULL: its paper's own note.
+    note_id INTEGER REFERENCES notes(id)
 );
 CREATE INDEX IF NOT EXISTS idx_note_marks_paper
     ON note_marks(paper_content_id, deleted_at);

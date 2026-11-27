@@ -869,6 +869,13 @@ async def apply_schema(conn: aiosqlite.Connection) -> None:
     # colours filled here; an older one is rebuilt only by the operator
     # (paperhub-migrate-mark-styles, step 1 of reingest_all_papers.ps1),
     # never by the backend starting up on the user's library.
+    # H5b.1 drag to note: the note that holds a mark (NULL: its paper's
+    # own note, filled by paperhub-backfill-mark-notes).
+    if (await has_table(conn, "note_marks")
+            and "note_id" not in await _columns(conn, "note_marks")):
+        await conn.execute("ALTER TABLE note_marks ADD COLUMN note_id "
+                           "INTEGER REFERENCES notes(id)")
+        await conn.commit()
     if await note_marks_legacy(conn):
         _LOG.warning("note_marks predates mark styles: run "
                      "`uv run paperhub-migrate-mark-styles` (backend stopped)")
@@ -963,7 +970,8 @@ NOTE_MARKS_DDL = """CREATE TABLE {name} (
     status TEXT NOT NULL DEFAULT 'ok'
         CHECK (status IN ('ok', 'lost', 'partly_lost', 'translation_changed')),
     created_at TEXT NOT NULL,
-    deleted_at TEXT
+    deleted_at TEXT,
+    note_id INTEGER REFERENCES notes(id)
 )"""
 _MARK_KEEP = ("id, owner_id, paper_content_id, block_id, color, view, "
               "pieces_json, lang, source_ref, section_key, status, created_at, "
