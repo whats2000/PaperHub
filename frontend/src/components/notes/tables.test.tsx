@@ -147,11 +147,11 @@ describe("Tab in a table", () => {
 });
 
 describe("pasting a table", () => {
-  it("keeps a pasted table's merged cells, strips its colours and keeps a header row", () => {
+  it("keeps a pasted table's merged cells, strips colours outside the palette and keeps a header row", () => {
     const editor = makeEditor([], [{ id: "p", type: "paragraph" }], { pasteHandler: notePasteHandler });
     paste(editor, {
       "text/html":
-        "<table><tr><td colspan='2' style='background-color: rgb(255, 0, 0)'><span style='color: red'>wide</span></td></tr>" +
+        "<table><tr><td colspan='2' style='background-color: rgb(255, 0, 0)'><span style='color: rgb(1, 2, 3)'>wide</span></td></tr>" +
         "<tr><td>x</td><td>y</td></tr></table>",
     });
     const t = tableOf(editor)!;
@@ -193,7 +193,7 @@ describe("pasting a table", () => {
     expect(out.columnWidths).toEqual([null, null]);
     expect(out.rows.map((r) => r.cells.length)).toEqual([2, 1, 2]);
     const first = out.rows[0]!.cells[0] as { props: Record<string, unknown> };
-    expect(first.props).toEqual({ rowspan: 2, textAlignment: "center" });
+    expect(first.props).toEqual({ rowspan: 2, textAlignment: "center", backgroundColor: "red" });
     const third = out.rows[2]!.cells as { content: unknown }[];
     expect(third[1]!.content).toEqual([]);
   });
@@ -622,7 +622,7 @@ describe("only what a GFM table holds, on every path", () => {
     for (const row of t.rows) for (const cell of row.cells) expect(cell.props.backgroundColor ?? "default").toBe("default");
   });
 
-  it("a table block inserted with a merged, coloured cell keeps the merge, loses the colour", () => {
+  it("a table block inserted with a merged cell in a colour outside the palette keeps the merge, loses the colour", () => {
     const editor = makeEditor([tableClean], [{ id: "p", type: "paragraph" }]);
     editor.insertBlocks(
       [
@@ -632,7 +632,7 @@ describe("only what a GFM table holds, on every path", () => {
           content: {
             type: "tableContent",
             rows: [
-              { cells: [{ type: "tableCell", props: { colspan: 2, textColor: "red" }, content: "wide" }] },
+              { cells: [{ type: "tableCell", props: { colspan: 2, textColor: "yellow" }, content: "wide" }] },
               { cells: ["x", "y"] },
             ],
           },
@@ -645,6 +645,45 @@ describe("only what a GFM table holds, on every path", () => {
     expect(t.rows.map((r) => r.cells.length)).toEqual([1, 2]);
     expect(t.rows[0]!.cells[0]!.props.colspan).toBe(2);
     expect(t.rows[0]!.cells.every((c) => (c.props.textColor ?? "default") === "default")).toBe(true);
+  });
+
+  it("a table keeps its palette colours: one a cell, and the words' own", () => {
+    const editor = makeEditor([tableClean], [{ id: "p", type: "paragraph" }]);
+    editor.insertBlocks(
+      [
+        {
+          id: "t3",
+          type: "table",
+          content: {
+            type: "tableContent",
+            rows: [
+              {
+                cells: [
+                  { type: "tableCell", props: { backgroundColor: "green", textColor: "red" }, content: "both" },
+                  {
+                    type: "tableCell",
+                    props: { textColor: "blue" },
+                    content: [
+                      { type: "text", text: "a", styles: { backgroundColor: "pink" } },
+                      { type: "text", text: "b", styles: { textColor: "yellow" } },
+                    ],
+                  },
+                ],
+              },
+              { cells: ["x", "y"] },
+            ],
+          },
+        },
+      ] as never,
+      "p",
+      "after",
+    );
+    const t = tableOf(editor)!;
+    const [both, words] = t.rows[0]!.cells;
+    expect(both!.props).toMatchObject({ backgroundColor: "green" });
+    expect(both!.props.textColor ?? "default").toBe("default");
+    expect(words!.props).toMatchObject({ textColor: "blue" });
+    expect(words!.content.map((r) => r.styles)).toEqual([{ backgroundColor: "pink" }, {}]);
   });
 
   it("a dragged column width is saved as a whole number", () => {
@@ -663,11 +702,11 @@ describe("only what a GFM table holds, on every path", () => {
 });
 
 describe("the note editor normalises tables", () => {
-  it("a merged, coloured table dropped into a note keeps the merge, not the colour", async () => {
+  it("a merged table dropped into a note keeps the merge, not a colour outside the palette", async () => {
     seed([blk("p0", { content: [] })]);
     const pm = mountEditor();
     act(() => {
-      pm.editor.view.pasteHTML("<table><tr><td colspan='2' style='color: red'>wide</td></tr><tr><td>x</td><td>y</td></tr></table>");
+      pm.editor.view.pasteHTML("<table><tr><td colspan='2' style='color: rgb(1, 2, 3)'>wide</td></tr><tr><td>x</td><td>y</td></tr></table>");
     });
     await waitFor(() => expect([...pm.querySelectorAll("tr")].map((r) => r.children.length)).toEqual([1, 2]));
     expect(pm.querySelector("[colspan='2']")).not.toBeNull();

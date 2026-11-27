@@ -4,7 +4,8 @@
  *   (`insertNoteTable`); BlockNote's inserts 3 × 2 with none.
  * - Tab in the last cell adds a row (`tableKeys`); BlockNote's Tab stops there.
  * - A table keeps only what the notes store, whatever brought it in
- *   (`tableClean`): merged cells yes, cell colours no, whole-pixel widths; a
+ *   (`tableClean`): merged cells yes, palette colours only (one a cell),
+ *   whole-pixel widths; a
  *   pasted one also gets a header row and its column alignment
  *   (`notePasteHandler`); a cell holds one paragraph, its lines split by
  *   line breaks (`joinCellParagraphs`).
@@ -26,6 +27,7 @@ import type { EditorView } from "@tiptap/pm/view";
 import { useNotesStore } from "@/store/notes";
 import type { TableCell, TableContent } from "@/types/notes";
 
+import { isNoteColor } from "./noteColors";
 import { dumpBorders, presetLines, tableShape } from "./tableBorders";
 import { headerDepth, isAnchor, tableGrid } from "./tableGrid";
 
@@ -81,7 +83,8 @@ export function insertNoteTable(editor: unknown) {
   } as never);
 }
 
-/** Run styles a table cell keeps: everything but colours. */
+/** Run styles a table cell keeps: everything but a colour outside the
+ * palette (a pasted `rgb(…)`, yellow), and one colour a run. */
 function stripRuns<T>(content: T): T {
   if (!Array.isArray(content)) return content;
   return content.map((run: unknown) => {
@@ -90,8 +93,9 @@ function stripRuns<T>(content: T): T {
     let out = r as Record<string, unknown>;
     if (r.styles && ("textColor" in r.styles || "backgroundColor" in r.styles)) {
       const styles = { ...r.styles };
-      delete styles.textColor;
-      delete styles.backgroundColor;
+      const bg = isNoteColor(styles.backgroundColor);
+      if (!bg) delete styles.backgroundColor;
+      if (bg || !isNoteColor(styles.textColor)) delete styles.textColor;
       out = { ...out, styles };
     }
     // A link holds its own runs.
@@ -101,7 +105,8 @@ function stripRuns<T>(content: T): T {
 }
 
 /** A table's cells as the notes keep them: merged cells kept (`colspan` /
- * `rowspan` and `textAlignment` are the only props), runs without colours,
+ * `rowspan`, `textAlignment` and one palette colour are the only props),
+ * runs with palette colours only,
  * and a row that does not reach the table's width filled with empty cells. */
 function cleanCells(content: TableContent): { rows: FullCell[][]; width: number } {
   const { grid, cols } = tableGrid(content);
@@ -116,6 +121,9 @@ function cleanCells(content: TableContent): { rows: FullCell[][]; width: number 
       }
       const align = cell.props.textAlignment;
       if (typeof align === "string" && align !== "left") props.textAlignment = align;
+      // One colour a cell: a background wins over a text colour.
+      if (isNoteColor(cell.props.backgroundColor)) props.backgroundColor = cell.props.backgroundColor;
+      else if (isNoteColor(cell.props.textColor)) props.textColor = cell.props.textColor;
       return { type: "tableCell", props, content: stripRuns(cell.content) };
     });
     // Grid places this row covers (its own cells and spans from above).
@@ -131,7 +139,7 @@ function cleanCells(content: TableContent): { rows: FullCell[][]; width: number 
   return { rows, width };
 }
 
-/** A table as the notes keep it: merged cells kept, colours stripped,
+/** A table as the notes keep it: merged cells kept, palette colours only,
  * column widths whole pixels, header rows as deep as row 0's spans, a
  * header column 0 or 1. */
 function normaliseTable(content: TableContent): TableContent {
@@ -167,22 +175,26 @@ function tables(blocks: unknown[], into: { id: string; content: TableContent }[]
 
 const COLOUR_MARKS = new Set(["textColor", "backgroundColor"]);
 
-/** True when a table node holds what the notes do not keep: a coloured
- * cell or run, a fractional column width. */
+/** True when a table node holds what the notes do not keep: a colour
+ * outside the palette, a cell or run with two colours, a fractional column
+ * width. */
 function needsNormalising(table: PMNode): boolean {
   let bad = false;
   table.descendants((node) => {
     if (bad) return false;
     const a = node.attrs as Record<string, unknown>;
     if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
-      const colour = (v: unknown) => v !== undefined && v !== null && v !== "default";
+      const set = (v: unknown) => v !== undefined && v !== null && v !== "default";
+      const odd = (v: unknown) => set(v) && !isNoteColor(v);
       const widths = Array.isArray(a.colwidth) ? (a.colwidth as unknown[]) : [];
       bad =
-        colour(a.backgroundColor) ||
-        colour(a.textColor) ||
+        odd(a.backgroundColor) ||
+        odd(a.textColor) ||
+        (set(a.backgroundColor) && set(a.textColor)) ||
         widths.some((w) => typeof w === "number" && !Number.isInteger(w));
     } else if (node.isText) {
-      bad = node.marks.some((m) => COLOUR_MARKS.has(m.type.name));
+      const colours = node.marks.filter((m) => COLOUR_MARKS.has(m.type.name));
+      bad = colours.length > 1 || colours.some((m) => !isNoteColor(m.attrs.stringValue));
     }
     return !bad;
   });
