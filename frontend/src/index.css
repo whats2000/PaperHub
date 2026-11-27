@@ -725,6 +725,115 @@
 .paperhub-notes .bn-block-outer[data-object-selected] [data-content-type="table"] :is(th, td).selectedCell {
     background-image: none;
 }
+/* Text colour, background and cell colour (noteColors.ts: the bar's A▾, the
+   cell menu's Colours…). Light mode keeps BlockNote's values; dark mode
+   puts a Notion-like dark tint behind the words (BlockNote's own dark
+   backgrounds are saturated) and keeps the text light. No yellow: yellow
+   means a citation. An inline background sits behind the words only, line
+   by line, its words in the text colour; inside a coloured cell it draws
+   the same. A cell's own background fills the cell (a header's too). */
+.bn-root.bn-root[data-color-scheme="dark"] {
+    --bn-colors-highlights-gray-background: #373737;
+    --bn-colors-highlights-brown-background: #4a3228;
+    --bn-colors-highlights-orange-background: #5c3b23;
+    --bn-colors-highlights-green-background: #243d30;
+    --bn-colors-highlights-blue-background: #143a4e;
+    --bn-colors-highlights-purple-background: #3c2d49;
+    --bn-colors-highlights-pink-background: #4e2c3c;
+    --bn-colors-highlights-red-background: #522e2a;
+}
+.paperhub-notes [data-style-type="backgroundColor"] {
+    color: var(--bn-colors-editor-text);
+    border-radius: 3px;
+    padding: 0 1px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+.paperhub-notes [data-content-type="table"] :is(th, td)[data-background-color="gray"] { background-color: var(--bn-colors-highlights-gray-background); }
+.paperhub-notes [data-content-type="table"] :is(th, td)[data-background-color="brown"] { background-color: var(--bn-colors-highlights-brown-background); }
+.paperhub-notes [data-content-type="table"] :is(th, td)[data-background-color="orange"] { background-color: var(--bn-colors-highlights-orange-background); }
+.paperhub-notes [data-content-type="table"] :is(th, td)[data-background-color="green"] { background-color: var(--bn-colors-highlights-green-background); }
+.paperhub-notes [data-content-type="table"] :is(th, td)[data-background-color="blue"] { background-color: var(--bn-colors-highlights-blue-background); }
+.paperhub-notes [data-content-type="table"] :is(th, td)[data-background-color="purple"] { background-color: var(--bn-colors-highlights-purple-background); }
+.paperhub-notes [data-content-type="table"] :is(th, td)[data-background-color="pink"] { background-color: var(--bn-colors-highlights-pink-background); }
+.paperhub-notes [data-content-type="table"] :is(th, td)[data-background-color="red"] { background-color: var(--bn-colors-highlights-red-background); }
+/* A▾'s chevron turns while the swatches are open. */
+.note-color-button {
+    gap: 2px;
+    padding-inline: 6px 6px;
+}
+.note-color-chevron {
+    color: var(--muted-foreground);
+    transition: transform 200ms ease-out;
+}
+.note-color-button[aria-expanded="true"] .note-color-chevron {
+    transform: rotate(180deg);
+}
+/* The bar wraps to a second row in a narrow pane (FormattingBar.tsx sets
+   its max-width to the editor's) instead of scrolling or being cut off. */
+.paperhub-notes .bn-formatting-toolbar {
+    flex-wrap: wrap;
+    overflow: visible;
+}
+/* The swatches (ColorMenu.tsx): rows of 9, 24 px each, the colour now
+   applied ringed in the selection blue. */
+.note-swatch-row {
+    display: grid;
+    grid-template-columns: repeat(9, 24px);
+    justify-content: space-between;
+    gap: 4px;
+    margin-bottom: 8px;
+}
+.note-swatch {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+    border: 1px solid var(--border);
+    color: var(--bn-colors-editor-text);
+    background: var(--bn-colors-editor-background);
+    transition: box-shadow 120ms ease-out;
+}
+.note-swatch:hover {
+    box-shadow: 0 0 0 2px var(--border);
+}
+.note-swatch:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+}
+.note-swatch[aria-pressed="true"] {
+    box-shadow: 0 0 0 2px var(--note-select, oklch(0.55 0.12 250));
+}
+.note-swatch[data-kind="background"]:not([data-color="default"]) {
+    border-color: transparent;
+}
+.note-swatch[data-kind="text"][data-color="gray"] { color: var(--bn-colors-highlights-gray-text); }
+.note-swatch[data-kind="background"][data-color="gray"] { background: var(--bn-colors-highlights-gray-background); }
+.note-swatch[data-kind="text"][data-color="brown"] { color: var(--bn-colors-highlights-brown-text); }
+.note-swatch[data-kind="background"][data-color="brown"] { background: var(--bn-colors-highlights-brown-background); }
+.note-swatch[data-kind="text"][data-color="orange"] { color: var(--bn-colors-highlights-orange-text); }
+.note-swatch[data-kind="background"][data-color="orange"] { background: var(--bn-colors-highlights-orange-background); }
+.note-swatch[data-kind="text"][data-color="green"] { color: var(--bn-colors-highlights-green-text); }
+.note-swatch[data-kind="background"][data-color="green"] { background: var(--bn-colors-highlights-green-background); }
+.note-swatch[data-kind="text"][data-color="blue"] { color: var(--bn-colors-highlights-blue-text); }
+.note-swatch[data-kind="background"][data-color="blue"] { background: var(--bn-colors-highlights-blue-background); }
+.note-swatch[data-kind="text"][data-color="purple"] { color: var(--bn-colors-highlights-purple-text); }
+.note-swatch[data-kind="background"][data-color="purple"] { background: var(--bn-colors-highlights-purple-background); }
+.note-swatch[data-kind="text"][data-color="pink"] { color: var(--bn-colors-highlights-pink-text); }
+.note-swatch[data-kind="background"][data-color="pink"] { background: var(--bn-colors-highlights-pink-background); }
+.note-swatch[data-kind="text"][data-color="red"] { color: var(--bn-colors-highlights-red-text); }
+.note-swatch[data-kind="background"][data-color="red"] { background: var(--bn-colors-highlights-red-background); }
+@media (prefers-reduced-motion: reduce) {
+    .note-color-chevron,
+    .note-swatch {
+        transition: none;
+    }
+}
 /* The selected cells' outline and their ⋮ handle (TableCellHandle.tsx), as
    Notion's table: a 2px selection-blue outline around the range and a 12 ×
    22 pill centred on its right border, half outside (hit area 7px / 5px
