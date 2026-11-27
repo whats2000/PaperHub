@@ -1,3 +1,7 @@
+/* While a mark is dragged, reader frames let the pointer through. */
+[data-mark-dragging] iframe {
+  pointer-events: none;
+}
 /* H5b.1 drag to note: tabs that a drag hovers, springs open or drops on. */
 [data-drag-target] {
   position: relative;

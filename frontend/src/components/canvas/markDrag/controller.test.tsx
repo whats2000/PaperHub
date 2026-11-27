@@ -149,6 +149,17 @@ describe("a drag from the reader", () => {
     expect(s.drop).toHaveBeenCalledWith({ notePaperId: 4, after: "q9" });
   });
 
+  it("while dragging, the readers' frames let the pointer through (another paper's frame never swallows the drop)", () => {
+    setUpDom();
+    const s = source();
+    start(s);
+    expect(document.documentElement.hasAttribute("data-mark-dragging")).toBe(false);
+    document.dispatchEvent(pointer("pointermove", 520, 135));
+    expect(document.documentElement.hasAttribute("data-mark-dragging")).toBe(true);
+    document.dispatchEvent(pointer("pointerup", 520, 135));
+    expect(document.documentElement.hasAttribute("data-mark-dragging")).toBe(false);
+  });
+
   it("Escape cancels: nothing saved, the ghost flies back to its source", () => {
     setUpDom();
     const s = source();

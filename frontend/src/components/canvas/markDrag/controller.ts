@@ -304,6 +304,7 @@ function finish(d: Live, how: "sink" | "fly" | "none", to: { x: number; y: numbe
   cancelAnimationFrame(d.scrollFrame);
   d.off();
   document.body.style.userSelect = "";
+  document.documentElement.removeAttribute("data-mark-dragging");
   if (live === d) live = null;
   if (how === "none" || prefersReducedMotion()) {
     useMarkDragStore.setState({ drag: null });
@@ -410,6 +411,9 @@ export function armMarkDrag(source: DragSource, e: PointerEvent, frame: HTMLIFra
       if (Math.hypot(q.x - d.x0, q.y - d.y0) < DRAG_THRESHOLD) return;
       d.started = true;
       document.body.style.userSelect = "none";
+      // Another paper's reader frame under the pointer would swallow the
+      // moves and the release (markDrag.css): the frames let them through.
+      document.documentElement.setAttribute("data-mark-dragging", "");
     }
     track(d);
   };
