@@ -588,3 +588,69 @@ async def test_a_caret_in_row_one_is_refused_with_a_reason(
     assert "row 1, column 1" in out.content
     [block] = await list_blocks(migrated_db, nid)
     assert block.content == RICH
+
+
+# ------------------------------------------------- cell colours (H5b.1 text colour)
+
+def _cell(text: str, **props: str) -> dict[str, Any]:
+    return {"type": "tableCell", "props": dict(props),
+            "content": [{"type": "text", "text": text, "styles": {}}]}
+
+
+COLOURED = {"type": "tableContent", "columnWidths": [None, None], "headerRows": 1,
+            "rows": [
+                {"cells": [_cell("k", backgroundColor="gray"), _cell("v", backgroundColor="gray")]},
+                {"cells": [_cell("A"), _cell("62%", backgroundColor="green")]},
+                {"cells": [_cell("B", textColor="red"), _cell("70%")]}]}
+
+
+def _colours(content: Any) -> list[list[str]]:
+    def one(cell: Any) -> str:
+        props = cell.get("props") or {} if isinstance(cell, dict) else {}
+        bg, fg = props.get("backgroundColor", "default"), props.get("textColor", "default")
+        return f"bg:{bg}" if bg != "default" else f"fg:{fg}" if fg != "default" else ""
+    return [[one(c) for c in row["cells"]] for row in content["rows"]]
+
+
+async def test_agent_update_keeps_cell_colours_on_the_cells_it_keeps(
+    migrated_db: aiosqlite.Connection, fake_tracer: Tracer,
+) -> None:
+    """Cell colours are stored on the table, like its lines: an agent edit
+    (GFM, no colours) leaves each cell its colour; a row it inserts has none,
+    a row moved down by it keeps its own; a changed cell keeps its place's."""
+    from paperhub.notes.ops import resolve_suggestion
+
+    nid = await _chat_note(migrated_db)
+    rev = 0
+    for actor in ("agent", "user"):  # applied at once / a suggestion, accepted
+        res = await apply_ops(migrated_db, nid, base_revision=rev, actor=actor, ops=[
+            Op(op="insert", block=BlockIn(type="table", content=COLOURED))])
+        bid = res.applied[0]
+        ctx = _ctx(migrated_db, fake_tracer)
+        read = await _call(ctx, "read_note", note="chat")
+        assert "green" not in read.content and "backgroundColor" not in read.content
+        out = await _update(ctx, bid, res.revision,
+                            "| k | v |\n|---|---|\n| C | 55% |\n| A | 62% |\n| B | 71% |")
+        assert not out.record.get("error"), out.content
+        if actor == "user":
+            [sugg] = out.record["suggested"]
+            await resolve_suggestion(migrated_db, sugg["suggestion_id"], accept=True)
+        block = next(b for b in await list_blocks(migrated_db, nid) if b.id == bid)
+        assert isinstance(block.content, dict)
+        assert _colours(block.content) == [["bg:gray", "bg:gray"], ["", ""],
+                                           ["", "bg:green"], ["fg:red", ""]], actor
+        rev = (await get_or_create_note(migrated_db, target_kind="session", target_id="1",
+                                        title="New chat", session_id=1)).revision
+
+
+async def test_agent_cannot_set_a_cell_colour(
+    migrated_db: aiosqlite.Connection, fake_tracer: Tracer,
+) -> None:
+    from paperhub.notes.inline_merge import merge_table
+    old = COLOURED
+    new = {"type": "tableContent", "rows": [
+        {"cells": ["k", "v"]},
+        {"cells": [_cell("A", backgroundColor="blue"), "62%"]},
+        {"cells": ["B", "70%"]}]}
+    merged, _ = merge_table(old, new, {})
+    assert _colours(merged) == [["bg:gray", "bg:gray"], ["", "bg:green"], ["fg:red", ""]]

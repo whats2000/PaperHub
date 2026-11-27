@@ -22,7 +22,14 @@ from typing import Any
 import aiosqlite
 
 from paperhub.notes.gfm_table import fold_cell, table_to_gfm
-from paperhub.notes.models import GridCell, header_depth, table_grid, table_rows
+from paperhub.notes.models import (
+    CELL_COLOR_KEYS,
+    GridCell,
+    cell_color,
+    header_depth,
+    table_grid,
+    table_rows,
+)
 from paperhub.notes.run_text import INLINE_NODES, node_text, read_runs
 
 # Blocks that own a ``note_marks`` row (the mark follows the block).
@@ -361,7 +368,10 @@ def merge_table(old: dict[str, Any], new: dict[str, Any],
        other cell took it; otherwise it is plain text.
 
     Cells are matched by where they start on the table's grid, so merged
-    cells (``new``'s spans are kept) line up. The header columns and the
+    cells (``new``'s spans are kept) line up. A cell's colour is the
+    user's, like the table's lines: each new cell takes the colour of the
+    old cell whose runs it took (rule 1), or of the old cell in its place
+    (rule 2); a new cell has none, whatever ``new`` says. The header columns and the
     column widths of ``old`` stay while the column count does; with a
     header, ``headerRows`` covers every row a row-0 cell spans into.
     ``(content, report)``: the inline nodes ``kept`` (in the cells
@@ -373,6 +383,11 @@ def merge_table(old: dict[str, Any], new: dict[str, Any],
                 for i, row in enumerate(old_rows) for j, c in enumerate(row)}
     old_at = {(i, old_cols[i][j]): c
               for i, row in enumerate(old_rows) for j, c in enumerate(row)}
+    old_color = {(i, old_cols[i][j]): cell_color(cell.get("props"))
+                 for i, row in enumerate(old.get("rows", []))
+                 for j, cell in enumerate(row.get("cells", []))
+                 if isinstance(cell, dict)}
+    color_from: dict[tuple[int, int], tuple[int, int]] = {}
     new_cols = _start_cols(new)
     nodes: list[list[dict[str, Any]]] = []
     texts: dict[tuple[int, int], str] = {}
@@ -398,6 +413,7 @@ def merge_table(old: dict[str, Any], new: dict[str, Any],
     report: dict[str, list[Any]] = {"kept": [], "dropped": []}
     runs_at: dict[tuple[int, int], list[dict[str, Any]]] = {}
     for pos, src in took.items():
+        color_from[pos] = src
         old_runs = old_at[src]
         runs_at[pos] = json.loads(json.dumps(old_runs))
         report["kept"] += preserve_runs(old_runs, read_runs(old_runs, quotes),
@@ -407,6 +423,7 @@ def merge_table(old: dict[str, Any], new: dict[str, Any],
             continue
         if pos in old_text and pos not in taken:
             taken.add(pos)
+            color_from[pos] = pos
             old_runs = old_at[pos]
             if is_rich(old_runs):
                 runs_at[pos], rep = preserve_runs(old_runs, text, quotes)
@@ -420,7 +437,16 @@ def merge_table(old: dict[str, Any], new: dict[str, Any],
         if pos not in taken:
             old_runs = old_at[pos]
             report["dropped"] += preserve_runs(old_runs, "", quotes)[1]["dropped"]
-    rows = [{"cells": [{**node, "content": runs_at[(r, new_cols[r][j])]}
+    def colored(node: dict[str, Any], pos: tuple[int, int]) -> dict[str, Any]:
+        props = {k: v for k, v in (node.get("props") or {}).items()
+                 if k not in CELL_COLOR_KEYS}
+        color = old_color.get(color_from[pos]) if pos in color_from else None
+        if color is not None:
+            props[color[0]] = color[1]
+        return {**node, "props": props}
+
+    rows = [{"cells": [{**colored(node, (r, new_cols[r][j])),
+                        "content": runs_at[(r, new_cols[r][j])]}
                        for j, node in enumerate(row)]}
             for r, row in enumerate(nodes)]
     out = {**new, "rows": rows}
