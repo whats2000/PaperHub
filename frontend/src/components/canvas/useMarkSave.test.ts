@@ -281,6 +281,7 @@ describe("a mark filed in another paper's note (H5b.1 drag to note)", () => {
       });
     });
     expect(sent[0]).toMatchObject({ note_paper_id: 4, hint_at_start: true, hint_block_id: null });
+    expect(sent[0]!.hint_exact).toBeUndefined();
     expect(sent[0]!.cite_at).toBeUndefined();
     expect(useNotesPaneStore.getState().request).toMatchObject({ kind: "paper", id: 4, noteId: 8 });
     expect(useMarkNavStore.getState().card).toBeNull();

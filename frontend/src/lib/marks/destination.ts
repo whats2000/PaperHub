@@ -60,7 +60,12 @@ export function placeText(notePaperId: number, t: TFunction, blockId?: string | 
   const noteId = n.byTarget[`paper:${notePaperId}`];
   const blocks = noteId === undefined ? [] : (n.notes[noteId]?.blocks ?? []);
   const id = blockId === undefined ? destinationPlace(notePaperId).blockId : blockId;
-  const at = id === null ? undefined : blocks.find((b) => b.id === id);
+  let at = id === null ? undefined : blocks.find((b) => b.id === id);
+  // An empty line says nothing: name the words above it.
+  if (at && !at.text.trim()) {
+    const i = blocks.indexOf(at);
+    at = blocks.slice(0, i).reverse().find((b) => b.text.trim()) ?? at;
+  }
   const section = at ? sectionOf(blocks, at.id) : "";
   const pos = at
     ? t("notes:markDest.after", { defaultValue: "after “{{text}}”", text: snippet(at.text) || "…" })

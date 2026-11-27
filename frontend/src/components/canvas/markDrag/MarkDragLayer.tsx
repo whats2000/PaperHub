@@ -59,6 +59,15 @@ function Ghost({ d }: { d: DragView }) {
     const id = requestAnimationFrame(() => setGo(true));
     return () => cancelAnimationFrame(id);
   }, [leaving]);
+  // Gone once the exit has played from where it started.
+  useEffect(() => {
+    if (!go) return;
+    const phase = d.phase;
+    const id = setTimeout(() => {
+      if (useMarkDragStore.getState().drag?.phase === phase) useMarkDragStore.setState({ drag: null });
+    }, phase === "sink" ? SINK_MS : FLY_MS);
+    return () => clearTimeout(id);
+  }, [go, d.phase]);
   const transform =
     leaving && go && d.to
       ? `translate(${d.to.x - 40}px, ${d.to.y - 16}px) scale(${d.phase === "sink" ? 0.4 : 0.55})`

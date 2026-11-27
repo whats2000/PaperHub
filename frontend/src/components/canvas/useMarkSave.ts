@@ -49,6 +49,8 @@ export interface MarkPlace {
   after: string | null;
   /** Above the note's first block. */
   atStart?: boolean;
+  /** Right after `after` even when it is an empty line (a drop line). */
+  exact?: boolean;
 }
 
 export interface MarkSaveRequest {
@@ -142,10 +144,19 @@ const dropped = new WeakSet<object>();
  * the chat's destination at its caret (H5b.1 drag to note). Another
  * paper's note with no caret this visit names the block shown in the
  * "放到 ▾" menu, so the mark lands where it said. */
-export function placeBody(paperId: number, place?: MarkPlace): Pick<MarkIn, "note_paper_id" | "hint_block_id" | "hint_at_start"> {
+export function placeBody(
+  paperId: number,
+  place?: MarkPlace,
+): Pick<MarkIn, "note_paper_id" | "hint_block_id" | "hint_at_start" | "hint_exact"> {
   const dest = place?.notePaperId ?? destinationPaper(paperId);
   const other = dest !== paperId ? { note_paper_id: dest } : {};
-  if (place) return { ...other, hint_block_id: place.atStart ? null : place.after, ...(place.atStart ? { hint_at_start: true } : {}) };
+  if (place) {
+    return {
+      ...other,
+      hint_block_id: place.atStart ? null : place.after,
+      ...(place.atStart ? { hint_at_start: true } : place.exact && place.after ? { hint_exact: true } : {}),
+    };
+  }
   const hint = markHint(dest) ?? (dest !== paperId ? destinationPlace(dest).blockId : null);
   return { ...other, hint_block_id: hint };
 }

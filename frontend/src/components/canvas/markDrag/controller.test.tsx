@@ -102,10 +102,10 @@ describe("a drag from the reader", () => {
     const d = useMarkDragStore.getState().drag!;
     expect(d.target).toMatchObject({ type: "note", notePaperId: 3, after: "b1", atStart: false });
     document.dispatchEvent(pointer("pointerup", 520, 135));
-    expect(s.drop).toHaveBeenCalledWith({ notePaperId: 3, after: "b1", atStart: false });
+    expect(s.drop).toHaveBeenCalledWith({ notePaperId: 3, after: "b1", atStart: false, exact: true });
     // The ghost sinks into the line, then leaves.
     expect(useMarkDragStore.getState().drag?.phase).toBe("sink");
-    act(() => void vi.advanceTimersByTime(200));
+    act(() => void vi.advanceTimersByTime(1200));
     expect(useMarkDragStore.getState().drag).toBeNull();
   });
 

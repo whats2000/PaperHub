@@ -322,6 +322,8 @@ export interface MarkIn {
   note_paper_id?: number;
   /** A drop above the note's first block. */
   hint_at_start?: boolean;
+  /** A drop: right after `hint_block_id`, even an empty line. */
+  hint_exact?: boolean;
 }
 
 export interface SavedTo {

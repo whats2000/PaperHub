@@ -18,6 +18,7 @@ import { create } from "zustand";
 
 import { prefersReducedMotion } from "@/lib/motion";
 import { destinationPlace } from "@/store/markDest";
+import { useNotesStore } from "@/store/notes";
 import { useNotesPaneStore } from "@/store/notesPane";
 import type { MarkColor } from "@/types/notes";
 
@@ -35,6 +36,8 @@ export interface DropPlace {
   notePaperId: number;
   after: string | null;
   atStart?: boolean;
+  /** Right after `after`, even an empty line (the drop line). */
+  exact?: boolean;
 }
 
 export type DropTarget =
@@ -150,6 +153,9 @@ export function hitTest(x: number, y: number): DropTarget {
   const m = tab ? /-tab-paper-(\d+)$/.exec(tab.id) : null;
   if (m) {
     const id = Number(m[1]);
+    // Its note, to say where the mark would land (looking creates none).
+    const notes = useNotesStore.getState();
+    if (notes.byTarget[`paper:${id}`] === undefined) void notes.loadTarget("paper", id).catch(() => undefined);
     return { type: "paperTab", paperId: id, current: panePaper() === id };
   }
   const panel = el.closest<HTMLElement>("[data-note-pane-panel]");
@@ -303,10 +309,12 @@ function finish(d: Live, how: "sink" | "fly" | "none", to: { x: number; y: numbe
     useMarkDragStore.setState({ drag: null });
   } else {
     view(d, { phase: how, to });
+    // The ghost clears itself once its exit has played (MarkDragLayer);
+    // this is the backstop.
     setTimeout(() => {
       const cur = useMarkDragStore.getState().drag;
       if (cur && cur.phase === how) useMarkDragStore.setState({ drag: null });
-    }, how === "sink" ? SINK_MS : FLY_MS);
+    }, (how === "sink" ? SINK_MS : FLY_MS) + 1000);
   }
   d.source.done?.(r);
 }
@@ -335,7 +343,7 @@ function drop(d: Live): void {
   const t = d.target;
   if (t?.type === "note") {
     finish(d, "sink", { x: t.line.left + 40, y: t.line.y }, { dropped: true, clicked: false });
-    void d.source.drop({ notePaperId: t.notePaperId, after: t.after, atStart: t.atStart });
+    void d.source.drop({ notePaperId: t.notePaperId, after: t.after, atStart: t.atStart, exact: true });
     return;
   }
   if (t?.type === "paperTab") {
