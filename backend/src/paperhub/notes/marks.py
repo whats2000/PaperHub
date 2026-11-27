@@ -65,11 +65,12 @@ LEGACY_KINDS = {"highlight": ("text", "highlight"),
                 "quote": ("text", "underline")}
 _VIEWS = ("html", "pdf")
 MARK_COLS = ("id, paper_content_id, block_id, kind, color, view, pieces_json, "
-         "lang, source_ref, section_key, status, created_at, deleted_at, style")
+         "lang, source_ref, section_key, status, created_at, deleted_at, style, "
+         "note_id")
 _INSERT = (
     "INSERT INTO note_marks (id, paper_content_id, block_id, kind, color, "
     "view, pieces_json, lang, source_ref, section_key, status, created_at, "
-    "style) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?)")
+    "style, note_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?)")
 
 
 class MarkInputError(ValueError):
@@ -103,10 +104,16 @@ class MarkIn(BaseModel):
     # A new text mark with a short quote lands here as an inline citation
     # instead of a reference block [user, 2026-11-21].
     cite_at: CiteAt | None = None
+    # H5b.1 drag to note: the paper whose note gets the mark (None: the
+    # marked paper's own), and a drop above the note's first block.
+    note_paper_id: int | None = None
+    hint_at_start: bool = False
 
 
 class SavedTo(BaseModel):
     note_id: int
+    #: The paper whose note holds the mark (another paper's: filed there).
+    note_paper_id: int = 0
     paper_title: str
     section: str | None
     part_index: int
@@ -125,7 +132,7 @@ def mark_from_row(row: Any) -> dict[str, Any]:
         "kind": row[3], "color": row[4], "view": row[5],
         "pieces": json.loads(row[6]), "lang": row[7], "source_ref": row[8],
         "section_key": row[9], "status": row[10], "created_at": row[11],
-        "deleted_at": row[12], "style": row[13],
+        "deleted_at": row[12], "style": row[13], "note_id": row[14],
     }
 
 
@@ -292,6 +299,9 @@ def block_props(m: dict[str, Any]) -> dict[str, Any]:
     }
     if m.get("style"):
         props["style"] = m["style"]
+    if m.get("cross"):
+        # Filed in another paper's note: its source is this paper.
+        props["paperId"] = m["paper_content_id"]
     lost = sum(1 for p in live if p.get("lost"))
     if m["status"] == "lost":
         props["anchorLost"] = True
@@ -310,7 +320,31 @@ def block_props(m: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _note_id(conn: aiosqlite.Connection, m: dict[str, Any]) -> int:
+    """The note that holds the mark: its own record (H5b.1 drag to note),
+    else (a mark made before it, NULL) its paper's own note."""
+    if m.get("note_id") is not None:
+        return int(m["note_id"])
     return (await paper_note(conn, m["paper_content_id"])).id
+
+
+async def _note_paper(conn: aiosqlite.Connection, note_id: int) -> int | None:
+    """The paper whose note this is (None: a chat's or an idea's note)."""
+    async with conn.execute(
+        "SELECT target_kind, target_id FROM notes WHERE id = ?", (note_id,),
+    ) as cur:
+        r = await cur.fetchone()
+    if r is None or r[0] != "paper" or not str(r[1]).isdigit():
+        return None
+    return int(r[1])
+
+
+async def _with_cross(conn: aiosqlite.Connection,
+                      m: dict[str, Any]) -> dict[str, Any]:
+    """``m`` told whether it is filed in another paper's note (its block
+    then names its paper)."""
+    m["cross"] = (m.get("note_id") is not None and await _note_paper(
+        conn, int(m["note_id"])) != m["paper_content_id"])
+    return m
 
 
 async def _apply(conn: aiosqlite.Connection, note_id: int, op: Op,
@@ -411,6 +445,7 @@ async def _update_block(conn: aiosqlite.Connection, m: dict[str, Any]) -> None:
     citation reads the mark itself: nothing to push)."""
     if not await _has_block(conn, m):
         return
+    await _with_cross(conn, m)
     await _apply(
         conn, await _note_id(conn, m),
         Op(op="update", block_id=m["block_id"],
@@ -427,6 +462,7 @@ async def save_pieces(conn: aiosqlite.Connection, m: dict[str, Any]) -> None:
 async def _insert_mark(conn: aiosqlite.Connection, note_id: int,
                        rec: dict[str, Any], after: str | None,
                        summary: str, *, before: str | None = None) -> None:
+    await _with_cross(conn, rec)
     await _apply(
         conn, note_id,
         Op(op="insert", block_id=rec["block_id"],
@@ -442,7 +478,7 @@ async def _insert_row(conn: aiosqlite.Connection, rec: dict[str, Any]) -> None:
         rec["id"], rec["paper_content_id"], rec["block_id"], rec["kind"],
         rec["color"], rec["view"], json.dumps(rec["pieces"]), rec["lang"],
         rec["source_ref"], rec["section_key"], rec["created_at"],
-        rec.get("style")))
+        rec.get("style"), rec.get("note_id")))
 
 
 async def _last_user_edit(conn: aiosqlite.Connection, note_id: int,
@@ -479,9 +515,10 @@ async def create_mark(conn: aiosqlite.Connection, m: MarkIn,
     m = m.model_copy(update={"pieces": await settle_pieces(
         conn, m.paper_content_id, m.pieces)})
     async with tx(conn):
+        dest = await _dest_paper(conn, m)
         if m.join_to is not None:
-            return await _join(conn, m)
-        note = await paper_note(conn, m.paper_content_id)
+            return await _join(conn, m, dest)
+        note = await paper_note(conn, dest)
         # [user, 2026-11-19 / 2026-11-22] No section heading is added: the
         # block goes right after the user's last caret block in this note
         # (the frontend's ``hint_block_id``), else right after the block
@@ -493,7 +530,10 @@ async def create_mark(conn: aiosqlite.Connection, m: MarkIn,
         after: str | None = None
         before: str | None = None
         hint = next((b for b in blocks if b.id == m.hint_block_id), None)
-        if hint is not None:
+        if m.hint_at_start:
+            # Dropped above the note's first block.
+            before = next((b.id for b in blocks if b.parent_id is None), None)
+        elif hint is not None:
             after = hint.id
             if _empty_line(hint, blocks):
                 before = hint.id
@@ -506,7 +546,7 @@ async def create_mark(conn: aiosqlite.Connection, m: MarkIn,
             "view": m.view, "pieces": _stroked(m.pieces, 0), "lang": m.lang,
             "source_ref": m.source_ref, "section_key": m.section_key,
             "status": "ok", "created_at": datetime.now(UTC).isoformat(),
-            "deleted_at": None,
+            "deleted_at": None, "note_id": note.id,
         }
         if (m.cite_at is not None and m.kind == "text"
                 and is_short_quote(joined_quote(live_pieces(rec["pieces"])))):
@@ -534,8 +574,21 @@ async def _section_block(conn: aiosqlite.Connection, note_id: int,
     return None
 
 
+async def _dest_paper(conn: aiosqlite.Connection, m: MarkIn) -> int:
+    """The paper whose note gets the mark: the one asked for (it must be a
+    paper in the library), else the marked paper."""
+    if m.note_paper_id is None or m.note_paper_id == m.paper_content_id:
+        return m.paper_content_id
+    async with conn.execute("SELECT 1 FROM paper_content WHERE id = ?",
+                            (m.note_paper_id,)) as cur:
+        if await cur.fetchone() is None:
+            raise MarkInputError(f"unknown paper {m.note_paper_id}")
+    return m.note_paper_id
+
+
 async def _saved_to(conn: aiosqlite.Connection, m: dict[str, Any]) -> SavedTo:
-    note = await paper_note(conn, m["paper_content_id"])
+    note = await get_note(conn, await _note_id(conn, m))
+    assert note is not None
     index, count = 0, 1
     sec_id = await _section_block(conn, note.id, m["section_key"])
     if sec_id is not None:
@@ -547,15 +600,21 @@ async def _saved_to(conn: aiosqlite.Connection, m: dict[str, Any]) -> SavedTo:
                       if any(b.id == at for b in p)), 0)
     return SavedTo(note_id=note.id, paper_title=await display_title(conn, note),
                    section=m["section_key"], part_index=index,
-                   part_count=count)
+                   part_count=count,
+                   note_paper_id=await _note_paper(conn, note.id)
+                   or m["paper_content_id"])
 
 
-async def _join(conn: aiosqlite.Connection, m: MarkIn,
+async def _join(conn: aiosqlite.Connection, m: MarkIn, dest_paper: int,
                 ) -> tuple[dict[str, Any], SavedTo]:
     assert m.join_to is not None
     rec = await _get(conn, m.join_to)
     if rec["deleted_at"] is not None:
         raise MarkInputError("cannot join a deleted mark")
+    held_by = await _note_paper(conn, await _note_id(conn, rec))
+    if (held_by or rec["paper_content_id"]) != dest_paper:
+        # The pen session's mark is filed in another note than this stroke.
+        raise MarkInputError("a piece can only join a mark in the same note")
     if (rec["paper_content_id"], rec["color"], rec["kind"], rec["style"],
             rec["view"]) != (m.paper_content_id, m.color, m.kind, m.style,
                              m.view):
@@ -579,12 +638,22 @@ async def list_marks(conn: aiosqlite.Connection,
         rows = await cur.fetchall()
     if not rows:
         return []
-    note = await paper_note(conn, paper_content_id)
-    blocks = await list_blocks(conn, note.id)
-    sections = {b.section_key: b.id for b in blocks if b.type == "section"}
+    own = (await paper_note(conn, paper_content_id)).id
+    # Each note holding some of the paper's marks, read once.
+    held: dict[int, tuple[list[Block], dict[str | None, str], int]] = {}
     out: list[dict[str, Any]] = []
     for r in rows:
         m = mark_from_row(r)
+        note_id = int(m["note_id"]) if m["note_id"] is not None else own
+        if note_id not in held:
+            nb = await list_blocks(conn, note_id)
+            held[note_id] = (
+                nb, {b.section_key: b.id for b in nb if b.type == "section"},
+                await _note_paper(conn, note_id) or paper_content_id)
+        blocks, sections, note_paper = held[note_id]
+        m["note_id"] = note_id
+        m["note_paper_id"] = note_paper
+        m["cross"] = note_paper != paper_content_id
         label = m["section_key"] or ""
         sec_id = sections.get(m["section_key"])
         at = _note_block_id(blocks, m)
@@ -594,7 +663,6 @@ async def list_marks(conn: aiosqlite.Connection,
                 i = next((i for i, p in enumerate(parts)
                           if any(b.id == at for b in p)), 0)
                 label = f"{label} · {i + 1}"
-        m["note_id"] = note.id
         m["part_label"] = label
         # In the note as an inline citation: the block that holds it.
         m["cite_block_id"] = _cite_block_id(blocks, m)
@@ -664,7 +732,8 @@ async def _unchanged(conn: aiosqlite.Connection,
                      m: dict[str, Any]) -> ApplyResult:
     """The answer to a delete / restore that finds the mark already so:
     what a delete / restore that just landed says, with nothing written."""
-    note = await paper_note(conn, m["paper_content_id"])
+    note = await get_note(conn, await _note_id(conn, m))
+    assert note is not None
     return ApplyResult(note_id=note.id, revision=note.revision,
                        change_set_id=None, applied=[m["block_id"]],
                        suggested=[], rejected=[])

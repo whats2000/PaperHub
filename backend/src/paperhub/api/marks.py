@@ -22,7 +22,6 @@ from paperhub.notes.marks import (
     block_props,
 )
 from paperhub.notes.ops import ApplyResult
-from paperhub.notes.papers import paper_note
 from paperhub.notes.store import list_blocks
 
 router = APIRouter(prefix="/marks", tags=["marks"])
@@ -83,10 +82,11 @@ async def create_mark(body: MarkIn) -> MarkCreated:
     async with _db() as conn:
         mark, saved = await marks_store.create_mark(conn, body)
         cite = mark.pop("cite", None)
-        note = await paper_note(conn, mark["paper_content_id"])
-        block = next((b for b in await list_blocks(conn, note.id)
+        block = next((b for b in await list_blocks(conn, saved.note_id)
                       if b.id == mark["block_id"]), None)
         mark["cite_block_id"] = cite["block_id"] if cite else None
+        mark["note_paper_id"] = saved.note_paper_id
+        mark["cross"] = saved.note_paper_id != mark["paper_content_id"]
         return MarkCreated(
             mark=_out(mark), block=block.model_dump() if block else None,
             saved_to=saved, cite=cite)

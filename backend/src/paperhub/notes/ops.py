@@ -1154,10 +1154,10 @@ async def _follow_cites(ctx: _Ctx) -> None:
     a chip of it coming back (the editor's undo, an Undo of the change)
     brings back the mark losing its chips deleted. A mark deleted in the
     reader keeps its dashed chip and stays deleted. Chips in other notes
-    are copies: they neither keep nor delete the mark."""
+    are copies: they neither keep nor delete the mark. A mark's note is
+    the one it was filed in (``note_marks.note_id``), else (NULL) its
+    paper's own note."""
     paper = await _note_paper(ctx)
-    if paper is None:
-        return
     removed: set[str] = set()
     added: set[str] = set()
     async with ctx.conn.execute(
@@ -1173,8 +1173,10 @@ async def _follow_cites(ctx: _Ctx) -> None:
         return
     marks = ",".join("?" * len(touched))
     async with ctx.conn.execute(
-        f"SELECT id, block_id, deleted_at FROM note_marks WHERE id IN ({marks}) "  # noqa: S608
-        "AND paper_content_id = ? ORDER BY id", (*touched, paper),
+        "SELECT id, block_id, deleted_at, paper_content_id FROM note_marks "
+        f"WHERE id IN ({marks}) AND (note_id = ? OR (note_id IS NULL "  # noqa: S608
+        "AND paper_content_id = ?)) ORDER BY id",
+        (*touched, ctx.note_id, paper if paper is not None else -1),
     ) as cur:
         rows = await cur.fetchall()
     if not rows:
@@ -1187,13 +1189,13 @@ async def _follow_cites(ctx: _Ctx) -> None:
     cited: set[str] = set()
     for payload in live.values():
         cited |= cite_ids(payload.get("content"))
-    for mark_id, block_id, deleted_at in rows:
+    for mark_id, block_id, deleted_at, mark_paper in rows:
         anchored = block_id in live or mark_id in cited
         if deleted_at is None and not anchored and mark_id in removed:
             await ctx.conn.execute(
                 "UPDATE note_marks SET deleted_at = ? WHERE id = ?",
                 (ctx.now, mark_id))
-            ctx.cited.append({"mark_id": mark_id, "paper_id": paper,
+            ctx.cited.append({"mark_id": mark_id, "paper_id": mark_paper,
                               "deleted": True})
         elif (deleted_at is not None and deleted_at != ctx.now
               and mark_id in added and mark_id in cited
@@ -1201,7 +1203,7 @@ async def _follow_cites(ctx: _Ctx) -> None:
             await ctx.conn.execute(
                 "UPDATE note_marks SET deleted_at = NULL WHERE id = ?",
                 (mark_id,))
-            ctx.cited.append({"mark_id": mark_id, "paper_id": paper,
+            ctx.cited.append({"mark_id": mark_id, "paper_id": mark_paper,
                               "deleted": False})
 
 

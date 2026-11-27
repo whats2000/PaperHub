@@ -43,8 +43,9 @@ async def repair(db_path: Path, *, dry_run: bool) -> dict[str, Any]:
             return out
         async with conn.execute(
             "SELECT m.id, m.paper_content_id, m.block_id, n.id "
-            "FROM note_marks m JOIN notes n ON n.target_kind = 'paper' "
-            "AND n.target_id = CAST(m.paper_content_id AS TEXT) "
+            "FROM note_marks m JOIN notes n ON (m.note_id = n.id OR "
+            "(m.note_id IS NULL AND n.target_kind = 'paper' "
+            "AND n.target_id = CAST(m.paper_content_id AS TEXT))) "
             "WHERE m.deleted_at IS NULL AND n.deleted_at IS NULL "
             "ORDER BY m.paper_content_id, m.id",
         ) as cur:
