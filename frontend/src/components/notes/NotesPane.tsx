@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { useCanvasStore, type OutsideTab } from "@/store/canvas";
 import { useChatStore } from "@/store/chat";
 import { useNotesPaneStore } from "@/store/notesPane";
+import { useMarkDestStore } from "@/store/markDest";
 import { isUnsavedNote, noteHasContent, useNotesStore } from "@/store/notes";
 
 import { NoteEditor } from "./NoteEditor";
@@ -224,6 +225,9 @@ export function NotesPane({ onClose }: Props) {
     useCanvasStore.getState().showOutside(activeSessionId, paperId);
   }, [activeSessionId, tab, paperId, enabledKey, outsideTabs, landing]);
   const selectPaperTab = (id: number) => {
+    // Another note chosen here: the next mark goes back to its paper's own
+    // note (H5b.1 drag to note).
+    if (activeSessionId !== null) useMarkDestStore.getState().reset(activeSessionId);
     setChosen("paper");
     setPaper((p) => ({ ...p, id }));
     // Both panes show the same paper: the reader follows (closed, it shows
@@ -404,7 +408,10 @@ export function NotesPane({ onClose }: Props) {
         onAddPaper={(id) => void addPaperTab(id)}
         onClosePaper={closePaperTab}
         onKeepPaper={keepPaperTab}
-        onSelectChat={() => setChosen("chat")}
+        onSelectChat={() => {
+          if (activeSessionId !== null) useMarkDestStore.getState().reset(activeSessionId);
+          setChosen("chat");
+        }}
         onClose={onClose}
         resetKey={activeSessionId}
       />

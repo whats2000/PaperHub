@@ -43,6 +43,7 @@ import { prefersReducedMotion } from "@/lib/motion";
 import { propText } from "@/lib/notes/ops";
 import { cn } from "@/lib/utils";
 import { useCanvasStore } from "@/store/canvas";
+import { useMarkDestStore } from "@/store/markDest";
 import { onKeepLine, savedNoteId, useNotesStore } from "@/store/notes";
 
 import { atomCaret, isOpeningMove } from "./atomCaret";
@@ -526,6 +527,8 @@ function LoadedNoteEditor({
     const { $from } = editor._tiptapEditor.view.state.selection;
     const inText = $from.parent.isTextblock && $from.node($from.depth - 1)?.type.name === "blockContainer";
     useNotesStore.getState().setLastCaret(noteId, blockId, inText ? $from.parentOffset : null);
+    // The next mark goes to the note the caret is in (H5b.1 drag to note).
+    useMarkDestStore.getState().caretIn(noteId);
     // The caret's part is the one you're in (a click on a faded part moves
     // Focus there). Parts are read from the editor, ahead of the sync.
     const flat: EditorBlock[] = [];
