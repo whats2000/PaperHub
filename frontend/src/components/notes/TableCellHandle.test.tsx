@@ -230,7 +230,7 @@ describe("the selected cells' outline and ⋮ handle (Notion)", () => {
 });
 
 describe("the cell menu, from the handle", () => {
-  it("lists merge, split, borders, clear; rows; alignment; delete — no colour; a second click closes it", async () => {
+  it("lists merge, split, borders, colours, clear; rows; alignment; delete; a second click closes it", async () => {
     const pm = mount();
     caretIn(pm, 1, 0);
     await waitFor(() => expect(handle()).toHaveAttribute("data-on"));
@@ -242,6 +242,7 @@ describe("the cell menu, from the handle", () => {
       "Merge cells",
       "Split cell",
       expect.stringMatching(/^Borders…/),
+      expect.stringMatching(/^Colours…/),
       "Clear contents",
       "Insert above",
       "Insert below",
@@ -250,7 +251,6 @@ describe("the cell menu, from the handle", () => {
       "Align right",
       "Delete rows",
     ]);
-    expect(within(menu).queryByText(/colou?r/i)).toBeNull();
     const off = (name: string) => item(menu, name).getAttribute("aria-disabled") === "true";
     expect(off("Merge cells")).toBe(true);
     expect(off("Split cell")).toBe(true);
@@ -311,7 +311,7 @@ describe("the cell menu, from the handle", () => {
     act(() => {
       fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
     });
-    expect(document.activeElement).toBe(item(menu, "Clear contents"));
+    expect(document.activeElement).toBe(item(menu, "Colours…"));
     act(() => {
       fireEvent.keyDown(document.activeElement!, { key: "End" });
     });
@@ -400,6 +400,60 @@ describe("the cell menu, from the handle", () => {
     await waitFor(() => expect(document.activeElement).toBe(pm));
     expect(caret(pm)).toEqual({ text: "2", offset: 0 });
     expect(handle()).toHaveAttribute("data-on");
+  });
+
+  it("Colours… opens the swatches beside ⋮: a pick colours the selected cells, Esc goes back to ⋮", async () => {
+    useNotesStore.setState({ lastColor: null });
+    const pm = mount([["a", "b"], ["1", "2"], ["3", "4"]]);
+    caretIn(pm, 1, 0);
+    act(() => {
+      selectCells({ _tiptapEditor: { view: pm.editor.view } }, [1, 0], [1, 1]);
+    });
+    await waitFor(() => expect(handle()).toHaveAttribute("data-on"));
+    act(() => {
+      fireEvent.click(handle(), { detail: 1 });
+    });
+    let menu = await screen.findByRole("menu", HIDDEN);
+    act(() => {
+      fireEvent.click(item(menu, "Colours…"));
+    });
+    const dialog = await waitFor(() => {
+      const d = document.querySelector<HTMLElement>("[data-note-color-popup]");
+      expect(d?.getAttribute("aria-label")).toBe("Cell colour");
+      return d!;
+    });
+    // The handle stays while the swatches are open.
+    expect(handle()).toHaveAttribute("data-on");
+    expect(dialog.querySelectorAll("[data-swatch]")).toHaveLength(18);
+    act(() => {
+      fireEvent.click(dialog.querySelector("[aria-label='Green background']")!);
+    });
+    const cells = () => [...pm.querySelectorAll("tr")].map((tr) => [...tr.children].map((td) => td.getAttribute("data-background-color")));
+    await waitFor(() => expect(cells()).toEqual([[null, null], ["green", "green"], [null, null]]));
+    expect(useNotesStore.getState().lastColor).toEqual({ kind: "background", color: "green" });
+    await waitFor(() => expect(document.activeElement).toBe(handle()));
+    // Esc from the swatches: back on ⋮, nothing changed.
+    act(() => {
+      fireEvent.click(handle(), { detail: 1 });
+    });
+    menu = await screen.findByRole("menu", HIDDEN);
+    act(() => {
+      fireEvent.click(item(menu, "Colours…"));
+    });
+    // The cells' colour is ringed.
+    const again = await waitFor(() => {
+      const d = [...document.querySelectorAll<HTMLElement>("[data-note-color-popup]")].find(
+        (x) => x.querySelector("[aria-label='Green background']:not([data-in-last])")?.getAttribute("aria-pressed") === "true",
+      );
+      expect(d).toBeDefined();
+      return d!;
+    });
+    await waitFor(() => expect(again.contains(document.activeElement)).toBe(true));
+    act(() => {
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    });
+    await waitFor(() => expect(document.activeElement).toBe(handle()));
+    expect(cells()[1]).toEqual(["green", "green"]);
   });
 
   it("Split is on for one merged cell, Merge off", async () => {

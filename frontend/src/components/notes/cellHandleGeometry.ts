@@ -100,6 +100,8 @@ export interface HandlePlacement {
 
 export const MENU_SIZE = { width: 224, height: 380 };
 export const PICKER_SIZE = { width: 252, height: 210 };
+/** The Colours… swatches (ColorMenu.tsx), with the last-used row. */
+export const COLOR_SIZE = { width: 262, height: 190 };
 
 /** The pane the menu should stay in (the notes scroller), within the window. */
 function boundsOf(el: Element): Box {

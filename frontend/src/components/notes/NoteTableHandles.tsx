@@ -42,6 +42,8 @@ import { useNotesStore } from "@/store/notes";
 import type { TableContent } from "@/types/notes";
 
 import type { TablePart } from "./noteFind";
+import { ColorMenu, type CloseReason } from "./ColorMenu";
+import { applyCellColor, cellColorState, type PickedColor } from "./noteColors";
 import { TableBordersPicker } from "./TableBordersPicker";
 import { TableCellHandle, type HandleBordersRequest } from "./TableCellHandle";
 import { partRequests } from "./tableCaptions";
@@ -342,11 +344,53 @@ export function NoteTableHandles() {
       setBordersOpen(true);
     }, 150);
   }, []);
+  // Colours…: the swatches beside ⋮, kept while they close (exit).
+  const [colors, setColors] = useState<(HandleBordersRequest & { current: PickedColor | null }) | null>(null);
+  const [colorsOpen, setColorsOpen] = useState(false);
+  const colorsClosedBy = useRef<CloseReason>("outside");
+  const portal = usePortalElement();
+  const lastColor = useNotesStore((s) => s.lastColor);
+  const setLastColor = useNotesStore((s) => s.setLastColor);
+  const { t } = useTranslation();
+  const openColors = useCallback(
+    (req: HandleBordersRequest) => {
+      const current = cellColorState(editor.prosemirrorState);
+      window.setTimeout(() => {
+        setColors({ ...req, current });
+        setColorsOpen(true);
+      }, 150);
+    },
+    [editor],
+  );
   return (
     <>
       <TableHandlesController tableHandle={NoteTableHandle} tableCellHandle={NoCellButton} />
       <TableMoreMenu />
-      <TableCellHandle onBorders={openBorders} pinned={bordersOpen} />
+      <TableCellHandle onBorders={openBorders} onColors={openColors} pinned={bordersOpen || colorsOpen} />
+      {colors && (
+        <ColorMenu
+          key={`${colors.blockId}:${colors.selection.r0},${colors.selection.c0},${colors.selection.r1},${colors.selection.c1}`}
+          open={colorsOpen}
+          anchor={colors.anchor}
+          placement={colors.placement}
+          label={t("notes:textColors.cellTitle", "Cell colour")}
+          container={portal}
+          current={colors.current}
+          last={lastColor}
+          onPick={(kind, color) => {
+            applyCellColor(editor, kind, color);
+            if (color !== "default") setLastColor({ kind, color });
+            colorsClosedBy.current = "pick";
+            setColorsOpen(false);
+          }}
+          onClose={(reason) => {
+            colorsClosedBy.current = reason;
+            setColorsOpen(false);
+          }}
+          // A pick or Esc: back on ⋮ (the demo's); outside: where the click went.
+          finalFocus={() => (colorsClosedBy.current !== "outside" && colors.anchor.isConnected ? colors.anchor : false)}
+        />
+      )}
       {borders && (
         <TableBordersPicker
           key={`${borders.blockId}:${borders.selection.r0},${borders.selection.c0},${borders.selection.r1},${borders.selection.c1}`}

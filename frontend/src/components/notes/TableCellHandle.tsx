@@ -5,9 +5,9 @@
  * in and out with the selection; the pill follows a table scrolled sideways
  * and hides when the selection's right edge is out of the table's box.
  *
- * The menu: Merge / Split, Borders…, Clear contents (with Undo: the text
- * would be lost), rows above / below, the columns' alignment, delete rows.
- * No colours. It opens right of the pill when the pane has room, else under
+ * The menu: Merge / Split, Borders…, Colours… (the cells' text colour or
+ * background, ColorMenu.tsx), Clear contents (with Undo: the text would be
+ * lost), rows above / below, the columns' alignment, delete rows. It opens right of the pill when the pane has room, else under
  * (or over) the selection, never on it, growing from the pill. Enter or
  * Space on the focused pill, or Ctrl/⌘ + / (also the context menu key and
  * Shift + F10) in a cell, open it from the keyboard: arrows, Home and End
@@ -31,6 +31,7 @@ import {
   Combine,
   Eraser,
   Grid2x2,
+  Palette,
   SquareSplitHorizontal,
   Trash2,
 } from "lucide-react";
@@ -47,6 +48,7 @@ import {
   cellMenuChord,
   handleSpot,
   isCellMenuKey,
+  COLOR_SIZE,
   MENU_SIZE,
   outlineClip,
   outlineMask,
@@ -122,7 +124,7 @@ function setOn(el: HTMLElement, on: boolean) {
 
 type After = "editor" | "caret" | "handle" | "stay";
 
-type Command = "merge" | "split" | "borders" | "clear" | "above" | "below" | "align-left" | "align-center" | "align-right" | "delete";
+type Command = "merge" | "split" | "borders" | "colors" | "clear" | "above" | "below" | "align-left" | "align-center" | "align-right" | "delete";
 
 interface Entry {
   key: Command;
@@ -136,10 +138,13 @@ const ICON = "size-4 shrink-0";
 
 export function TableCellHandle({
   onBorders,
+  onColors,
   pinned,
 }: {
   onBorders: (req: HandleBordersRequest) => void;
-  /** The Borders… picker is open: the handle stays, as its anchor. */
+  /** Colours…: the swatches beside the handle (NoteTableHandles.tsx). */
+  onColors?: (req: HandleBordersRequest) => void;
+  /** The Borders… or Colours… picker is open: the handle stays, as its anchor. */
   pinned: boolean;
 }) {
   const { t } = useTranslation();
@@ -353,8 +358,8 @@ export function TableCellHandle({
   /** A menu item: the menu closes, then the command runs. */
   const act = (entry: Entry) => {
     if (entry.disabled) return;
-    // Borders… hands the focus to its picker.
-    close(entry.key === "borders" ? "stay" : openedBy.current === "keyboard" ? "editor" : "stay");
+    // Borders… and Colours… hand the focus to their picker.
+    close(entry.key === "borders" || entry.key === "colors" ? "stay" : openedBy.current === "keyboard" ? "editor" : "stay");
     switch (entry.key) {
       case "merge":
         mergeSelected(editor);
@@ -371,6 +376,18 @@ export function TableCellHandle({
           blockId: sel.blockId,
           selection: sel.rect,
           placement: besideHandle(h, () => selBox.current, PICKER_SIZE),
+        });
+        return;
+      }
+      case "colors": {
+        const h = handleRef.current;
+        const sel = tableSelection(editor.prosemirrorState);
+        if (!h || !sel || !onColors) return;
+        onColors({
+          anchor: h,
+          blockId: sel.blockId,
+          selection: sel.rect,
+          placement: besideHandle(h, () => selBox.current, COLOR_SIZE),
         });
         return;
       }
@@ -434,6 +451,22 @@ export function TableCellHandle({
           </span>
         ),
       },
+      ...(onColors
+        ? [
+            {
+              key: "colors" as const,
+              icon: <Palette className={ICON} />,
+              label: (
+                <span className="flex min-w-0 flex-col">
+                  <span>{t("notes:table.colors", "Colours…")}</span>
+                  <small className="text-[11px] text-muted-foreground">
+                    {t("notes:table.colorsHint", "The whole cells' text colour or background")}
+                  </small>
+                </span>
+              ),
+            },
+          ]
+        : []),
       {
         key: "clear",
         icon: <Eraser className={ICON} />,
