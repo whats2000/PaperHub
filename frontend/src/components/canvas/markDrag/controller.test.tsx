@@ -203,4 +203,19 @@ describe("a drag from the reader", () => {
     });
     expect(screen.getByText("Drop it in a note · Esc to cancel")).toBeTruthy();
   });
+
+  it("a cancel whose source is no longer shown (another paper sprang in) flies back to the reader", () => {
+    setUpDom();
+    const body = document.createElement("div");
+    body.setAttribute("data-reader-body", "");
+    body.setAttribute("data-test-host", "");
+    body.getBoundingClientRect = () => box(100, 600, 900, 600);
+    document.body.appendChild(body);
+    const s = source({ sourceRect: () => box(0, 0, 0, 0) });
+    start(s);
+    document.dispatchEvent(pointer("pointermove", 520, 135));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(useMarkDragStore.getState().drag!.to).toEqual({ x: 1200, y: 400 });
+  });
 });
+

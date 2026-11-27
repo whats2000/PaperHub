@@ -335,7 +335,13 @@ export function cancelMarkDrag(): void {
     return;
   }
   const pane = useNotesPaneStore.getState();
-  const back = () => finish(d, "fly", centre(d.source.sourceRect()), { dropped: false, clicked: false });
+  const back = () => {
+    // Its source no longer shown (another paper sprang into the reader):
+    // back toward the reader.
+    const r = d.source.sourceRect();
+    const home = r && r.width > 0 ? r : document.querySelector("[data-reader-body]")?.getBoundingClientRect();
+    finish(d, "fly", centre(home), { dropped: false, clicked: false });
+  };
   if (pane.open && pane.activeTab === "notes" && document.getElementById("right-panel-tab-reader")?.offsetParent) {
     pane.setActiveTab("reader");
     live = null;
