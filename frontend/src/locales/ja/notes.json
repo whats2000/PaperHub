@@ -527,6 +527,26 @@
     "de": "ドイツ語",
     "es": "スペイン語"
   },
+  "markDest": {
+    "put": "入れる先",
+    "noteName": "{{title}} のノート",
+    "after": "「{{text}}」の後",
+    "end": "ノートの末尾",
+    "triggerLabel": "入れる先：{{note}}、{{where}}",
+    "triggerHint": "このマークを入れるノート（Enter か ↓ で選ぶ）",
+    "listLabel": "入れるノート",
+    "lastEdited": "最後に編集",
+    "footer": "選んだノートは、別のノートをクリックするまで次のマークにも使われます"
+  },
+  "markDrag": {
+    "toNote": "{{note}}へ · {{where}}",
+    "atTop": "いちばん上",
+    "holdToOpen": "止めて開く",
+    "holdNotes": "止めてノートを開く · 離すと：{{note}}",
+    "toNotesTab": "「ノート」タブで止めて切り替え · Esc で取消",
+    "anywhere": "ノートに置く · Esc で取消",
+    "chatNote": "マークは論文のノートへ：論文タブで止める"
+  },
   "noteCard": {
     "missing": "このマークはもうノートにありません。不要ならここで削除できます。",
     "label": "この箇所のノート",
@@ -539,6 +559,8 @@
     "close": "閉じる",
     "footer": "ここで直接編集 · 自動保存",
     "openInNotes": "ノートで開く",
+    "filedIn": "{{note}}に記録",
+    "openInNote": "{{note}}で開く",
     "show": "表示",
     "showHint": "論文でこの箇所を表示",
     "showNamed": "論文でこの箇所を表示：{{where}}",

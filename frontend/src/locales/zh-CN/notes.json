@@ -527,6 +527,26 @@
     "de": "德文",
     "es": "西班牙文"
   },
+  "markDest": {
+    "put": "放到",
+    "noteName": "{{title}} 笔记",
+    "after": "「{{text}}」之后",
+    "end": "笔记末尾",
+    "triggerLabel": "放到：{{note}}，{{where}}",
+    "triggerHint": "这个标记放到哪一条笔记（Enter 或 ↓ 打开）",
+    "listLabel": "放到哪一条笔记",
+    "lastEdited": "上次编辑",
+    "footer": "选了之后，这次和之后的标记都放那里，直到你在别的笔记里点一下"
+  },
+  "markDrag": {
+    "toNote": "放到 {{note}} · {{where}}",
+    "atTop": "最上面",
+    "holdToOpen": "停住打开",
+    "holdNotes": "停住打开笔记 · 松开：{{note}}",
+    "toNotesTab": "停在「笔记」标签切换 · Esc 取消",
+    "anywhere": "放到笔记里 · Esc 取消",
+    "chatNote": "标记放进论文的笔记：停在论文标签上"
+  },
   "noteCard": {
     "missing": "这个标记已不在你的笔记里。若不再需要，可在这里删除。",
     "label": "这段文字的笔记",
@@ -539,6 +559,8 @@
     "close": "关闭",
     "footer": "直接在这里编辑 · 自动保存",
     "openInNotes": "在笔记中打开",
+    "filedIn": "记在 {{note}}",
+    "openInNote": "在{{note}}中打开",
     "show": "显示",
     "showHint": "在论文中显示这段文字",
     "showNamed": "在论文中显示这段文字：{{where}}",
