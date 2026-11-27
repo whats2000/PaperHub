@@ -851,7 +851,9 @@ export const useMarksStore = create<MarksState>()(
           let res: MarkCreated;
           // An inline citation goes into a paragraph the user may be typing
           // in: their edits are saved first, so neither overwrites the other.
-          const citeNote = body.cite_at ? useNotesStore.getState().byTarget[`paper:${body.paper_content_id}`] : undefined;
+          const citeNote = body.cite_at
+            ? useNotesStore.getState().byTarget[`paper:${body.note_paper_id ?? body.paper_content_id}`]
+            : undefined;
           if (citeNote !== undefined && useNotesStore.getState().notes[citeNote]) {
             await useNotesStore.getState().flush(citeNote).catch(() => undefined);
           }

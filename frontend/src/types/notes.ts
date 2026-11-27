@@ -274,6 +274,9 @@ export interface Mark {
   created_at: string;
   deleted_at: string | null;
   note_id?: number;
+  /** The paper whose note holds it (H5b.1 drag to note: another paper's
+   * when it was filed there). */
+  note_paper_id?: number;
   part_label?: string;
   /** In the note as an inline citation: the block holding it (null: a
    * reference block, or in no form). */
@@ -315,10 +318,16 @@ export interface MarkIn {
   /** A short text mark lands here as an inline citation (the server checks
    * the length too). */
   cite_at?: CiteAt | null;
+  /** The paper whose note gets the mark (absent: the marked paper's own). */
+  note_paper_id?: number;
+  /** A drop above the note's first block. */
+  hint_at_start?: boolean;
 }
 
 export interface SavedTo {
   note_id: number;
+  /** The paper whose note holds it (another paper's: filed there). */
+  note_paper_id?: number;
   paper_title: string;
   section: string | null;
   part_index: number;

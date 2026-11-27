@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { shortLanguage } from "@/lib/language";
+import { useChatStore } from "@/store/chat";
 import { useNotesStore } from "@/store/notes";
 import type { MarkPiece } from "@/types/notes";
 
@@ -48,6 +49,9 @@ export const markPropSchema = {
   translationChanged: { default: false },
   anchorLost: { default: false },
   piecesLost: { default: 0 },
+  /** The marked paper, when the block sits in another paper's note (H5b.1
+   * drag to note); 0: the note's own paper. */
+  paperId: { default: 0 },
 } as const;
 
 export interface MarkProps {
@@ -67,6 +71,29 @@ export interface MarkProps {
   translationChanged: boolean;
   anchorLost: boolean;
   piecesLost: number;
+  paperId: number;
+}
+
+/** The paper a reference block quotes and its title: the note's own paper,
+ * or (a mark filed in another paper's note) the paper it names. */
+export function useRefPaper(p: Pick<MarkProps, "paperId">): { paperId: number | null; paperTitle: string | null } {
+  const ctx = useNoteEditorContext();
+  const other = p.paperId > 0 && p.paperId !== ctx.paperContentId ? p.paperId : null;
+  const noteTitle = useNotesStore((s) => {
+    if (other === null) return null;
+    const id = s.byTarget[`paper:${other}`];
+    return id === undefined ? null : (s.notes[id]?.defaultTitle ?? null);
+  });
+  const refTitle = useChatStore((s) => {
+    if (other === null) return null;
+    for (const refs of Object.values(s.referencesBySession)) {
+      const hit = refs.find((r) => r.paper_content_id === other);
+      if (hit) return hit.title;
+    }
+    return null;
+  });
+  if (other === null) return { paperId: ctx.paperContentId, paperTitle: ctx.paperTitle };
+  return { paperId: other, paperTitle: noteTitle ?? refTitle };
 }
 
 export interface MarkSource {

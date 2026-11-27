@@ -19,6 +19,7 @@ function props(over: Partial<MarkProps>): MarkProps {
     translationChanged: false,
     anchorLost: false,
     piecesLost: 0,
+    paperId: 0,
     ...over,
   };
 }
@@ -39,6 +40,16 @@ describe("paper reference blocks for whole objects", () => {
     );
     const img = screen.getByRole("img", { name: "Figure 1: Robot arm." });
     expect(img.getAttribute("src")).toContain("/papers/content/3/figures/fig-001/image");
+  });
+
+  it("a figure filed in another paper's note shows its own paper's image (H5b.1 drag to note)", () => {
+    inNote(
+      <PaperFigureView
+        id="b1"
+        props={props({ paperId: 9, quote: "Figure 1: Robot arm.", pieces: JSON.stringify([{ quote: "Figure 1: Robot arm.", figure_id: "fig-001" }]) })}
+      />,
+    );
+    expect(screen.getByRole("img", { name: "Figure 1: Robot arm." }).getAttribute("src")).toContain("/papers/content/9/figures/fig-001/image");
   });
 
   it("a PDF figure shows its page crop", () => {

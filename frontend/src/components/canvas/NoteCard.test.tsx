@@ -873,3 +873,51 @@ describe("inline citations: a form of the same mark [user, 2026-11-21]", () => {
     await waitFor(() => expect(chip()!.getAttribute("data-missing")).toBeNull());
   });
 });
+
+describe("a mark filed in another paper's note (H5b.1 drag to note)", () => {
+  function seedCross() {
+    seed([mark("mk_1", "q1", { note_id: 8, note_paper_id: 4 })]);
+    useNotesStore.setState((s) => ({
+      notes: {
+        ...s.notes,
+        8: {
+          note: { id: 8, target_kind: "paper", target_id: "4", title: "", revision: 2, updated_at: "" },
+          defaultTitle: "LoRA",
+          blocks: [
+            blk("s4", { note_id: 8, type: "section", props: { title: "3 Intuition" }, text: "3 Intuition", section_key: "3 Intuition" }),
+            ref("q1", "mk_1", "attention is all you need"),
+            para("p8", "My LoRA thoughts"),
+          ],
+          suggestions: [],
+          comments: [],
+          revision: 2,
+        },
+      },
+      byTarget: { ...s.byTarget, "paper:4": 8 },
+    }));
+  }
+
+  it("says which note holds it: 記在 X 筆記 › §", async () => {
+    seedCross();
+    await openCard();
+    expect(screen.getByTestId("note-card-title")).toHaveTextContent("Filed in LoRA note› §3");
+  });
+
+  it("opens that note in the notes pane (both panes switch, as shipped)", async () => {
+    seedCross();
+    const openAt = vi.fn();
+    useNotesPaneStore.setState({ openAt });
+    await openCard();
+    fireEvent.click(screen.getByRole("button", { name: "Open in LoRA note" }));
+    expect(openAt).toHaveBeenCalledWith({ kind: "paper", id: 4, noteId: 8, blockId: "q1" });
+  });
+
+  it("a click on the mark on the paper opens its card, even beside the notes pane", async () => {
+    seedCross();
+    useNotesPaneStore.setState({ open: true, activeTab: "notes", request: null });
+    useCanvasStore.setState({ width: 2000 });
+    act(() => activateMark(3, "mk_1"));
+    expect(useMarkNavStore.getState().card).toMatchObject({ paperId: 3, markId: "mk_1" });
+    expect(useNotesPaneStore.getState().request).toBeNull();
+  });
+});

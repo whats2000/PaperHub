@@ -395,7 +395,13 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
             count,
           })
         : t("noteCard.whereOne", { defaultValue: "› {{section}}", section: sectionLabel(section.sectionKey) });
-  const fullTitle = [paperTitle, where].filter(Boolean).join(" ");
+  // Filed in another paper's note (H5b.1 drag to note): the card says
+  // which note holds it, and opens that note.
+  const holder = mark?.note_paper_id;
+  const elsewhere = holder !== undefined && holder !== paperId;
+  const noteName = t("markDest.noteName", { defaultValue: "{{title}} note", title: paperTitle });
+  const heading = elsewhere ? t("noteCard.filedIn", { defaultValue: "Filed in {{note}}", note: noteName }) : paperTitle;
+  const fullTitle = [heading, where].filter(Boolean).join(" ");
 
   const folded = (part: Part<NoteBlock>, i: number) => {
     const n = part.blocks.filter((b) => b.type !== "section").length;
@@ -470,7 +476,7 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
           {/* Both parts truncate; the section gives way first and the paper
               title keeps a share, so neither runs under the buttons. */}
           <span data-truncate className="min-w-[4rem] shrink truncate">
-            {paperTitle}
+            {heading}
           </span>
           {where && <span className="min-w-0 shrink-[4] truncate">{where}</span>}
         </span>
@@ -593,7 +599,7 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
               .getState()
               .openAt({
                 kind: "paper",
-                id: paperId,
+                id: elsewhere && holder !== undefined ? holder : paperId,
                 noteId,
                 blockId: mark ? noteBlockOfMark(note?.blocks, mark) : null,
               });
@@ -602,7 +608,9 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
           className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-foreground transition-colors hover:bg-accent disabled:opacity-50"
         >
           <PanelRightOpen className="size-3" aria-hidden />
-          {t("noteCard.openInNotes", "Open in Notes")}
+          {elsewhere
+            ? t("noteCard.openInNote", { defaultValue: "Open in {{note}}", note: noteName })
+            : t("noteCard.openInNotes", "Open in Notes")}
         </button>
       </div>
     </div>,

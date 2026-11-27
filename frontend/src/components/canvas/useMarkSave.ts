@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { ApiError } from "@/lib/api";
 import i18n from "@/lib/i18n";
 import { joinTarget } from "@/lib/marks/pieces";
+import { destinationPaper, destinationPlace } from "@/store/markDest";
 import { notesPaneVisible, useMarkNavStore } from "@/store/markNav";
 import { isShortQuote } from "@/components/notes/blocks/markCiteText";
 import { noteBlockOfMark } from "@/lib/marks/cites";
@@ -40,8 +41,21 @@ function translationOf(g: MarkGroup): Pick<MarkIn, "lang" | "source_ref"> {
   return g.lang ? { lang: g.lang, source_ref: g.source_ref ?? null } : {};
 }
 
+/** Where a dropped mark goes (H5b.1 drag to note): a paper's note and the
+ * gap the drop line showed. */
+export interface MarkPlace {
+  notePaperId: number;
+  /** The block it goes right after (null: see `atStart`, else the end). */
+  after: string | null;
+  /** Above the note's first block. */
+  atStart?: boolean;
+}
+
 export interface MarkSaveRequest {
   kind: MarkKind;
+  /** A drop: this place, as a reference block, then shown in the notes
+   * pane. Absent: the chat's destination (`store/markDest`). */
+  place?: MarkPlace;
   /** How a text mark is drawn (null for a figure, an equation, a box). */
   style?: MarkStyle | null;
   color: MarkColor | null;
@@ -113,11 +127,27 @@ function saveMissing(
  * figure, an equation or a box is a reference block. Read when the mark is
  * saved, so marks in a row follow the caret from one chip to the next. */
 function citeOf(body: Omit<MarkIn, "pieces" | "section_key">, group: MarkGroup): Pick<MarkIn, "cite_at"> {
-  if (body.kind !== "text" || body.join_to) return {};
+  // A drop puts a reference block at the drop line.
+  if (body.kind !== "text" || body.join_to || body.hint_at_start || dropped.has(body)) return {};
   const quote = group.pieces.map((p) => (typeof p.quote === "string" ? p.quote : "")).join(" ");
   if (!isShortQuote(quote)) return {};
-  const at = inlineCiteAt(body.paper_content_id);
+  const at = inlineCiteAt(body.note_paper_id ?? body.paper_content_id);
   return at ? { cite_at: at } : {};
+}
+
+/** Bodies of dropped marks (they name their own place). */
+const dropped = new WeakSet<object>();
+
+/** The note and place a new mark of `paperId` asks for: a drop's own, else
+ * the chat's destination at its caret (H5b.1 drag to note). Another
+ * paper's note with no caret this visit names the block shown in the
+ * "放到 ▾" menu, so the mark lands where it said. */
+export function placeBody(paperId: number, place?: MarkPlace): Pick<MarkIn, "note_paper_id" | "hint_block_id" | "hint_at_start"> {
+  const dest = place?.notePaperId ?? destinationPaper(paperId);
+  const other = dest !== paperId ? { note_paper_id: dest } : {};
+  if (place) return { ...other, hint_block_id: place.atStart ? null : place.after, ...(place.atStart ? { hint_at_start: true } : {}) };
+  const hint = markHint(dest) ?? (dest !== paperId ? destinationPlace(dest).blockId : null);
+  return { ...other, hint_block_id: hint };
 }
 
 /** Opens a mark's block in the notes pane (until the note card). */
@@ -140,26 +170,24 @@ export function useMarkSave(paperId: number | null): {
   const [busy, setBusy] = useState(false);
 
   const save = useCallback(
-    async ({ kind, style = null, color, view, openCard = true, groups: getGroups }: MarkSaveRequest): Promise<boolean> => {
+    async ({ kind, style = null, color, view, openCard = true, place, groups: getGroups }: MarkSaveRequest): Promise<boolean> => {
       if (paperId === null || busyRef.current) return false;
       busyRef.current = true;
       setBusy(true);
       try {
         const groups = await getGroups();
         if (!groups?.length) return false;
-        await settleMarkPlace(paperId);
+        await settleMarkPlace(place?.notePaperId ?? destinationPaper(paperId));
         const key = progressKey(kind, style, color, view, groups);
         if (progress.current?.key !== key) progress.current = { key, saved: new Map() };
+        const body = { paper_content_id: paperId, kind, style: kind === "text" ? style : null, color, view, ...placeBody(paperId, place) };
+        if (place) dropped.add(body);
         // A retry after a failure saves only the sections still missing.
-        const results = await saveMissing(
-          create,
-          { paper_content_id: paperId, kind, style: kind === "text" ? style : null, color, view, hint_block_id: markHint(paperId) },
-          groups,
-          progress.current.saved,
-        );
+        const results = await saveMissing(create, body, groups, progress.current.saved);
         progress.current = null;
         const last = results[results.length - 1];
-        if (last && openCard) openAfterMark(paperId, last);
+        if (last && place) revealDropped(paperId, last);
+        else if (last && openCard) openAfterMark(paperId, last);
         return true;
       } catch {
         // The store said so; the selection stays to try again.
@@ -185,6 +213,15 @@ export function openAfterMark(paperId: number, saved: MarkCreated): void {
   const target = saved.cite
     ? { noteId: saved.saved_to.note_id, blockId: saved.cite.block_id, offset: saved.cite.offset, markId: saved.mark.id }
     : { noteId: saved.saved_to.note_id, blockId: saved.mark.block_id };
+  // Filed in another paper's note: opening that note would switch the
+  // reader too (the panes stay synced), so its card opens by the mark
+  // [user, 2026-11-27].
+  const holder = saved.saved_to.note_paper_id;
+  if (holder !== undefined && holder !== paperId) {
+    useNotesStore.getState().setCaretAfter({ ...target, in: "card" });
+    useMarkNavStore.getState().openCard(paperId, saved.mark.id);
+    return;
+  }
   if (notesPaneVisible()) {
     useNotesStore.getState().setCaretAfter(target);
     useNotesPaneStore.getState().openAt({ kind: "paper", id: paperId, ...target });
@@ -192,6 +229,14 @@ export function openAfterMark(paperId: number, saved: MarkCreated): void {
     useNotesStore.getState().setCaretAfter({ ...target, in: "card" });
     useMarkNavStore.getState().openCard(paperId, saved.mark.id);
   }
+}
+
+/** A dropped mark: its block in the notes pane, where it was dropped
+ * (scrolled to, flashed). */
+function revealDropped(paperId: number, saved: MarkCreated): void {
+  const holder = saved.saved_to.note_paper_id ?? paperId;
+  const blockId = saved.cite ? saved.cite.block_id : saved.mark.block_id;
+  useNotesPaneStore.getState().openAt({ kind: "paper", id: holder, noteId: saved.saved_to.note_id, blockId });
 }
 
 /** One highlighter stroke's piece: where it files and the paragraph (HTML)
@@ -360,10 +405,10 @@ export function usePenSave(paperId: number | null): (stroke: PenStroke) => void 
         const savedNow: MarkCreated[] = [];
         const opts = { silent: true, signal };
         try {
-          await settleMarkPlace(paperId);
+          await settleMarkPlace(destinationPaper(paperId));
           await saveMissing(
             create,
-            { paper_content_id: paperId, kind, style, color, view: stroke.view, hint_block_id: markHint(paperId) },
+            { paper_content_id: paperId, kind, style, color, view: stroke.view, ...placeBody(paperId) },
             plain,
             done,
             {

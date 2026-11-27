@@ -20,6 +20,7 @@ import {
   langShort,
   useColorName,
   useNoteEditorContext,
+  useRefPaper,
   whereLabel,
   type MarkProps,
 } from "./markProps";
@@ -41,7 +42,8 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
   const colorName = useColorName(props.color);
   const src = markSource(props);
   const pieces = markPieces(props);
-  const { card, paperTitle, turnIntoCite } = useNoteEditorContext();
+  const { card, turnIntoCite } = useNoteEditorContext();
+  const { paperTitle } = useRefPaper(props);
   const where = whereLabel(src, t, paperTitle);
   const tag = [label, colorName, where].filter(Boolean).join(" · ");
   const bar = props.color ? `var(--hl-${props.color})` : "var(--muted-foreground)";
@@ -146,7 +148,9 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
 
 function RefFooter({ blockId, props, where }: { blockId: string; props: MarkProps; where: string }) {
   const { t } = useTranslation();
-  const { paperContentId, paperTitle, card } = useNoteEditorContext();
+  const { card } = useNoteEditorContext();
+  // A mark filed here from another paper names that paper.
+  const { paperId: paperContentId, paperTitle } = useRefPaper(props);
   const [open, setOpen] = useState(false);
   const origId = useId();
   const label = [paperTitle, where].filter(Boolean).join(" · ") || t("notes:ref.thePaper", "The paper");

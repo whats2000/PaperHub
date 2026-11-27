@@ -53,7 +53,7 @@ export function PaperFigureView({ id, props }: ViewProps) {
       icon={<Image className="size-3 shrink-0" aria-hidden />}
       label={t("notes:ref.figure", "Figure from the paper")}
     >
-      <CropImage piece={piece} alt={props.quote} />
+      <CropImage piece={piece} alt={props.quote} paperId={props.paperId} />
       {props.quote && (
         <div className="mt-1 font-paper text-[12.5px] text-muted-foreground">{props.quote}</div>
       )}
@@ -90,7 +90,7 @@ export function PaperEquationView({ id, props }: ViewProps) {
         ) : (
           <div className="font-paper text-[13px] text-muted-foreground">{props.quote}</div>
         )}
-        <CropImage piece={piece} alt={latex || props.quote} />
+        <CropImage piece={piece} alt={latex || props.quote} paperId={props.paperId} />
       </div>
     </PaperRefFrame>
   );
@@ -118,7 +118,7 @@ export function PaperRegionView({ id, props }: ViewProps) {
         <div className="font-paper text-[13px] whitespace-pre-wrap text-muted-foreground">
           {props.quote}
         </div>
-        <CropImage piece={piece} alt={props.quote} />
+        <CropImage piece={piece} alt={props.quote} paperId={props.paperId} />
       </div>
     </PaperRefFrame>
   );

@@ -9,9 +9,11 @@ import { useNoteEditorContext } from "./markProps";
 /** The page crop of a piece with a box, else the figure image of a piece
  * with a figure id (a figure marked in the HTML reader); nothing when it
  * has neither. */
-export function CropImage({ piece, alt }: { piece: MarkPiece | undefined; alt: string }) {
+export function CropImage({ piece, alt, paperId = 0 }: { piece: MarkPiece | undefined; alt: string; paperId?: number }) {
   const { t } = useTranslation();
-  const { paperContentId } = useNoteEditorContext();
+  const ctx = useNoteEditorContext();
+  // A mark filed in another paper's note crops its own paper.
+  const paperContentId = paperId > 0 ? paperId : ctx.paperContentId;
   const [failed, setFailed] = useState(false);
   if (paperContentId === null || !piece || failed) return null;
   const crop = piece.box && typeof piece.page === "number";

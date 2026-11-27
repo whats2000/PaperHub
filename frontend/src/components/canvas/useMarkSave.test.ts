@@ -4,6 +4,8 @@ import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API_BASE_URL } from "@/lib/api";
+import { useChatStore } from "@/store/chat";
+import { useMarkDestStore } from "@/store/markDest";
 import { useMarkNavStore } from "@/store/markNav";
 import { resetMarkHistory, resetMarkOps, useMarksStore } from "@/store/marks";
 import { useNotesPaneStore } from "@/store/notesPane";
@@ -38,10 +40,14 @@ const MARK: Mark = {
 
 let sent: MarkIn[] = [];
 let cite: MarkCreated["cite"] = null;
+const OWN_SAVED = { note_id: 7, paper_title: "", section: null, part_index: 0, part_count: 1, note_paper_id: 3 };
+let savedTo: MarkCreated["saved_to"] = OWN_SAVED;
 
 beforeEach(() => {
   sent = [];
   cite = null;
+  savedTo = OWN_SAVED;
+  useMarkDestStore.setState({ byChat: {}, caretByChat: {} });
   resetMarkOps();
   resetMarkHistory();
   useMarksStore.setState({ marksByPaper: {} });
@@ -61,7 +67,7 @@ beforeEach(() => {
       return HttpResponse.json({
         mark: MARK,
         block: null,
-        saved_to: { note_id: 7, paper_title: "", section: null, part_index: 0, part_count: 1 },
+        saved_to: savedTo,
         cite,
       } satisfies MarkCreated);
     }),
@@ -205,5 +211,78 @@ describe("the caret on an empty line not saved yet [user, 2026-11-23]", () => {
     await save("62%");
     expect(order).toEqual(["ops e1", "mark"]);
     expect(sent[0]!.cite_at).toEqual({ block_id: "e1", offset: 0 });
+  });
+});
+
+describe("a mark filed in another paper's note (H5b.1 drag to note)", () => {
+  beforeEach(() => {
+    useChatStore.setState({
+      activeSessionId: 1,
+      sessions: [{ id: 1, backend_session_id: 101 }] as never,
+      referencesBySession: {
+        101: [3, 4].map((id) => ({
+          papers_id: id,
+          paper_content_id: id,
+          enabled: true,
+          added_at: "",
+          arxiv_id: null,
+          title: `P${id}`,
+          year: null,
+          kind: "arxiv",
+          is_private: false,
+        })),
+      },
+    });
+    useNotesStore.setState({
+      byTarget: { "paper:3": 7, "paper:4": 8 },
+      lastCaret: { 7: "p1", 8: "q2" },
+      lastCaretOffset: { 8: 2 },
+    });
+    useMarkDestStore.getState().pick(1, 4);
+    savedTo = { note_id: 8, paper_title: "P4", section: null, part_index: 0, part_count: 1, note_paper_id: 4 };
+  });
+
+  it("asks for the destination paper's note at its caret", async () => {
+    await save("a passage longer than twenty-four characters");
+    expect(sent[0]).toMatchObject({ paper_content_id: 3, note_paper_id: 4, hint_block_id: "q2" });
+    await save("62%");
+    // Marks in a row follow each other in that note.
+    expect(sent[1]!.cite_at).toEqual({ block_id: "b_q", offset: null });
+    expect(sent[1]!.note_paper_id).toBe(4);
+  });
+
+  it("opens its note card, never the notes pane (the reader stays on its paper)", async () => {
+    useNotesPaneStore.setState({ open: true, activeTab: "notes", request: null });
+    await save("a passage longer than twenty-four characters");
+    expect(useNotesPaneStore.getState().request).toBeNull();
+    expect(useMarkNavStore.getState().card).toMatchObject({ paperId: 3, markId: "mk_1" });
+  });
+
+  it("an own-note mark sends no destination and keeps the shipped reveal", async () => {
+    useMarkDestStore.getState().reset(1);
+    savedTo = OWN_SAVED;
+    useNotesPaneStore.setState({ open: true, activeTab: "notes", request: null });
+    await save("a passage longer than twenty-four characters");
+    expect(sent[0]!.note_paper_id).toBeUndefined();
+    expect(useNotesPaneStore.getState().request).toMatchObject({ kind: "paper", id: 3, noteId: 7 });
+  });
+
+  it("a drop names its own place and reveals it in the notes pane", async () => {
+    useNotesPaneStore.setState({ open: true, activeTab: "notes", request: null });
+    const { result } = renderHook(() => useMarkSave(3));
+    await act(async () => {
+      await result.current.save({
+        kind: "text",
+        style: "highlight",
+        color: "green",
+        view: "html",
+        place: { notePaperId: 4, after: null, atStart: true },
+        groups: () => [{ section: null, pieces: [{ quote: "62%" }] }],
+      });
+    });
+    expect(sent[0]).toMatchObject({ note_paper_id: 4, hint_at_start: true, hint_block_id: null });
+    expect(sent[0]!.cite_at).toBeUndefined();
+    expect(useNotesPaneStore.getState().request).toMatchObject({ kind: "paper", id: 4, noteId: 8 });
+    expect(useMarkNavStore.getState().card).toBeNull();
   });
 });

@@ -179,7 +179,11 @@ function findMark(markId: string): Mark | null {
  * there (scrolled to and flashed; the paper's marks are loaded first when
  * they aren't yet); otherwise the note card. */
 export function activateMark(paperId: number, markId: string): void {
-  if (!notesPaneVisible()) {
+  const known = findMark(markId);
+  // Filed in another paper's note: its card (the pane would switch the
+  // reader to that paper) [user, 2026-11-27].
+  const elsewhere = known?.note_paper_id !== undefined && known.note_paper_id !== paperId;
+  if (!notesPaneVisible() || elsewhere) {
     useMarkNavStore.getState().openCard(paperId, markId);
     return;
   }
