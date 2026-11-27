@@ -108,6 +108,9 @@ class MarkIn(BaseModel):
     # marked paper's own), and a drop above the note's first block.
     note_paper_id: int | None = None
     hint_at_start: bool = False
+    # A drop: right after ``hint_block_id`` even when it is an empty line
+    # (the drop line was drawn there; no taking the line's place).
+    hint_exact: bool = False
 
 
 class SavedTo(BaseModel):
@@ -535,7 +538,7 @@ async def create_mark(conn: aiosqlite.Connection, m: MarkIn,
             before = next((b.id for b in blocks if b.parent_id is None), None)
         elif hint is not None:
             after = hint.id
-            if _empty_line(hint, blocks):
+            if _empty_line(hint, blocks) and not m.hint_exact:
                 before = hint.id
         else:
             after = await _last_user_edit(conn, note.id, blocks)

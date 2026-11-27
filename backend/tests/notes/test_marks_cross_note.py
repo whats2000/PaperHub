@@ -162,3 +162,16 @@ async def test_unknown_note_paper_is_an_input_error(conn):
     with pytest.raises(MarkInputError):
         await create_mark(conn, _in([_piece(LONG)], note_paper_id=99))
 
+
+
+async def test_a_drop_after_an_empty_line_lands_right_after_it(conn):
+    await _papers(conn)
+    b_note = await _b_with_text(conn)
+    note = await get_note(conn, b_note)
+    await apply_ops(conn, b_note, base_revision=note.revision, actor="user",
+                    ops=[Op(op="insert", block_id="e1", after="b1",
+                            block=BlockIn(type="paragraph"))])
+    m, _ = await create_mark(conn, _in([_piece(LONG)], note_paper_id=2,
+                                       hint_block_id="e1", hint_exact=True))
+    assert [b.id for b in await list_blocks(conn, b_note)] == [
+        "b1", "e1", m["block_id"], "b2"]
