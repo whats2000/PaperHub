@@ -266,7 +266,10 @@ function scrollParent(el: Element | null): HTMLElement | null {
 
 function view(d: Live, patch: Partial<DragView> = {}): void {
   const s = d.source;
-  const overReader = useNotesPaneStore.getState().activeTab === "reader";
+  // The reader is on top of Notes only while the Reader | Notes tabs are
+  // on screen (side by side they are folded away, inert).
+  const tabsShown = !!document.getElementById("right-panel-tab-notes") && !document.getElementById("right-panel-tab-notes")?.closest("[inert]");
+  const overReader = tabsShown && useNotesPaneStore.getState().activeTab === "reader";
   useMarkDragStore.setState((cur) => ({
     drag: {
       kind: s.kind,

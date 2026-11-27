@@ -187,4 +187,20 @@ describe("a drag from the reader", () => {
     });
     expect(screen.getByText("To LoRA note · end of note · hold to open")).toBeTruthy();
   });
+
+  it("side by side (no Reader | Notes tabs on screen), the hint never asks to hold on Notes", () => {
+    setUpDom();
+    const bar = document.createElement("div");
+    bar.setAttribute("inert", "");
+    bar.setAttribute("data-test-host", "");
+    bar.innerHTML = `<button role="tab" id="right-panel-tab-reader">Reader</button><button role="tab" id="right-panel-tab-notes">Notes</button>`;
+    document.body.appendChild(bar);
+    useNotesPaneStore.setState({ activeTab: "reader" });
+    render(<MarkDragLayer />);
+    start(source());
+    act(() => {
+      document.dispatchEvent(pointer("pointermove", 150, 560));
+    });
+    expect(screen.getByText("Drop it in a note · Esc to cancel")).toBeTruthy();
+  });
 });
