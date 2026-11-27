@@ -8,7 +8,7 @@ import { useMarkDestStore } from "@/store/markDest";
 import { useNotesPaneStore } from "@/store/notesPane";
 import { useNotesStore } from "@/store/notes";
 
-import { armMarkDrag, cancelMarkDrag, useMarkDragStore, type DragSource } from "./controller";
+import { armMarkDrag, cancelMarkDrag, SINK_MS, useMarkDragStore, type DragSource } from "./controller";
 import { MarkDragLayer } from "./MarkDragLayer";
 
 const box = (top: number, height = 20, left = 500, width = 300) =>
@@ -102,6 +102,7 @@ describe("a drag from the reader", () => {
     const d = useMarkDragStore.getState().drag!;
     expect(d.target).toMatchObject({ type: "note", notePaperId: 3, after: "b1", atStart: false });
     document.dispatchEvent(pointer("pointerup", 520, 135));
+    act(() => void vi.advanceTimersByTime(SINK_MS + 30));
     expect(s.drop).toHaveBeenCalledWith({ notePaperId: 3, after: "b1", atStart: false, exact: true });
     // The ghost sinks into the line, then leaves.
     expect(useMarkDragStore.getState().drag?.phase).toBe("sink");
@@ -141,6 +142,10 @@ describe("a drag from the reader", () => {
     start(s);
     document.dispatchEvent(pointer("pointermove", 620, 20));
     document.dispatchEvent(pointer("pointerup", 620, 20));
+    // The note opens (both panes switch) only once the ghost has sunk into
+    // the tab and the tab has flashed: the switch would cut them short.
+    expect(s.drop).not.toHaveBeenCalled();
+    act(() => void vi.advanceTimersByTime(SINK_MS + 30));
     expect(s.drop).toHaveBeenCalledWith({ notePaperId: 4, after: "q9" });
   });
 

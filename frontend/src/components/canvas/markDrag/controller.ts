@@ -339,11 +339,17 @@ export function cancelMarkDrag(): void {
   } else back();
 }
 
+/** Files the mark once the ghost has sunk (and a tab flashed): saving
+ * opens the note, and switching the panes would cut that motion short. */
+function afterSink(fn: () => void): void {
+  setTimeout(fn, prefersReducedMotion() ? 0 : SINK_MS + 20);
+}
+
 function drop(d: Live): void {
   const t = d.target;
   if (t?.type === "note") {
     finish(d, "sink", { x: t.line.left + 40, y: t.line.y }, { dropped: true, clicked: false });
-    void d.source.drop({ notePaperId: t.notePaperId, after: t.after, atStart: t.atStart, exact: true });
+    afterSink(() => void d.source.drop({ notePaperId: t.notePaperId, after: t.after, atStart: t.atStart, exact: true }));
     return;
   }
   if (t?.type === "paperTab") {
@@ -351,14 +357,15 @@ function drop(d: Live): void {
     finish(d, "sink", centre(el?.getBoundingClientRect()), { dropped: true, clicked: false });
     flash(el);
     // The note's last edited place (none: the server takes its end).
-    void d.source.drop({ notePaperId: t.paperId, after: destinationPlace(t.paperId).blockId });
+    const after = destinationPlace(t.paperId).blockId;
+    afterSink(() => void d.source.drop({ notePaperId: t.paperId, after }));
     return;
   }
   if (t?.type === "notesTab" && useNotesPaneStore.getState().activeTab === "reader") {
     const el = tabElement(t);
     finish(d, "sink", centre(el?.getBoundingClientRect()), { dropped: true, clicked: false });
     flash(el);
-    void d.source.drop(null);
+    afterSink(() => void d.source.drop(null));
     return;
   }
   cancelMarkDrag();
