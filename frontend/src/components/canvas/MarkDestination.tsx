@@ -19,42 +19,13 @@ import { useTranslation } from "react-i18next";
 import { usePresence } from "@/hooks/usePresence";
 import { cn } from "@/lib/utils";
 import { useChatStore } from "@/store/chat";
-import {
-  defaultDestinationPaper,
-  destinationPaper,
-  destinationPlace,
-  useMarkDestStore,
-} from "@/store/markDest";
+import { noteName, placeText } from "@/lib/marks/destination";
+import { defaultDestinationPaper, destinationPaper, useMarkDestStore } from "@/store/markDest";
 import { useNotesStore } from "@/store/notes";
-import type { NoteBlock } from "@/types/notes";
 
 /** The menu is at least this wide (px). */
 const MENU_MIN_WIDTH = 268;
 const EDGE = 8;
-
-/** A block's first words: up to 16 characters, cut at a word when there
- * are words, without trailing punctuation. */
-function snippet(text: string): string {
-  const flat = text
-    .replace(/\[chunk:\d+\]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (flat.length <= 16) return flat;
-  let cut = flat.slice(0, 16);
-  const space = cut.lastIndexOf(" ");
-  if (space > 6) cut = cut.slice(0, space);
-  return `${cut.replace(/[\s\p{P}]+$/u, "")}…`;
-}
-
-/** The heading the block sits under (a section or a heading above it). */
-function sectionOf(blocks: readonly NoteBlock[], blockId: string | null): string {
-  let i = blockId === null ? blocks.length - 1 : blocks.findIndex((b) => b.id === blockId);
-  for (; i >= 0; i--) {
-    const b = blocks[i]!;
-    if ((b.type === "heading" || b.type === "section") && b.text.trim()) return b.text.trim();
-  }
-  return "";
-}
 
 interface Row {
   paperId: number;
@@ -92,19 +63,7 @@ function useRows(markedPaperId: number): { rows: Row[]; dest: number; def: numbe
       const noteId = byTarget[`paper:${r.paper_content_id}`];
       const state = noteId === undefined ? undefined : notes[noteId];
       const title = r.title || state?.defaultTitle || state?.note.title || "";
-      const place = destinationPlace(r.paper_content_id);
-      const blocks = state?.blocks ?? [];
-      const at = place.blockId === null ? undefined : blocks.find((b) => b.id === place.blockId);
-      const section = at ? sectionOf(blocks, at.id) : "";
-      const pos = at
-        ? t("markDest.after", { defaultValue: "after “{{text}}”", text: snippet(at.text) || "…" })
-        : t("markDest.end", "end of note");
-      const where = section && at?.text.trim() !== section ? `› ${section} · ${pos}` : pos;
-      return {
-        paperId: r.paper_content_id,
-        name: t("markDest.noteName", { defaultValue: "{{title}} note", title }),
-        where,
-      };
+      return { paperId: r.paper_content_id, name: noteName(r.paper_content_id, t, title), where: placeText(r.paper_content_id, t) };
     });
     return { rows, dest, def };
   }, [markedPaperId, chatId, refs, byChat, caretByChat, notes, byTarget, lastCaret, t]);

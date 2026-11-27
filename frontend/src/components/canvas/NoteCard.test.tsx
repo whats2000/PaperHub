@@ -912,7 +912,7 @@ describe("a mark filed in another paper's note (H5b.1 drag to note)", () => {
     expect(openAt).toHaveBeenCalledWith({ kind: "paper", id: 4, noteId: 8, blockId: "q1" });
   });
 
-  it("a click on the mark on the paper opens its card, even beside the notes pane", async () => {
+  it("a click on the mark on the paper opens its card, even beside the notes pane", () => {
     seedCross();
     useNotesPaneStore.setState({ open: true, activeTab: "notes", request: null });
     useCanvasStore.setState({ width: 2000 });

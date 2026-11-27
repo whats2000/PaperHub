@@ -1,0 +1,32 @@
+/* H5b.1 drag to note: tabs that a drag hovers, springs open or drops on. */
+[data-drag-target] {
+  position: relative;
+  background: color-mix(in oklch, var(--color-blue-500) 14%, transparent) !important;
+  color: var(--foreground) !important;
+}
+[data-drag-spring]::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--color-blue-500);
+  transform-origin: left;
+  animation: mark-drag-spring 500ms linear forwards;
+}
+@keyframes mark-drag-spring {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+[data-drag-took] {
+  animation: mark-drag-took 500ms ease-out;
+}
+@keyframes mark-drag-took {
+  from { box-shadow: 0 0 0 0 color-mix(in oklch, var(--color-blue-500) 55%, transparent); }
+  to { box-shadow: 0 0 0 6px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-drag-took] { animation: none; }
+}

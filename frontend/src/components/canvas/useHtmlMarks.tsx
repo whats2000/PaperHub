@@ -17,6 +17,7 @@ import { toast } from "sonner";
 
 import { MarkPopover, type SelectionBox } from "@/components/canvas/MarkPopover";
 import { ObjectMarkButton } from "@/components/canvas/ObjectMarkButton";
+import { armMarkDrag, type DropPlace } from "@/components/canvas/markDrag/controller";
 import { useMarkSave, usePenSave, type MarkGroup } from "@/components/canvas/useMarkSave";
 import {
   groupBySection,
@@ -559,15 +560,24 @@ export function useHtmlMarks({
   }, [doc, paperId]);
 
   const { busy, save: saveMarks } = useMarkSave(paperId);
-  const save = useCallback(
-    async (style: MarkStyle | null, color: MarkColor | null) => {
-      if (!selected || paperId === null || !doc) return;
+  /** Saves a selection (or an object taken whole): from the popover, or
+   * dropped from a drag (`place`; null: the chat's destination, nothing
+   * opened). */
+  const saveSel = useCallback(
+    async (
+      selected: Pick<Selected, "range" | "object">,
+      style: MarkStyle | null,
+      color: MarkColor | null,
+      drop?: DropPlace | null,
+    ): Promise<boolean> => {
+      if (paperId === null || !doc) return false;
       const obj = selected.object;
-      const ok = await saveMarks({
+      return saveMarks({
         kind: obj ? obj.kind : "text",
         style: obj ? null : style,
         color,
         view: "html",
+        ...(drop ? { place: drop } : drop === null ? { openCard: false } : {}),
         groups: async () => {
           // A mark needs its chunk ids and section: wait for them (or load
           // them again) rather than save it unanchored.
@@ -600,12 +610,89 @@ export function useHtmlMarks({
           return [...groupBySection(original, map), ...translationGroups(translated)];
         },
       });
-      if (!ok) return;
+    },
+    [paperId, doc, ensureChunks, saveMarks, t],
+  );
+  const save = useCallback(
+    async (style: MarkStyle | null, color: MarkColor | null) => {
+      if (!selected || !doc) return;
+      if (!(await saveSel(selected, style, color))) return;
       doc.getSelection()?.removeAllRanges();
       setSelected(null);
     },
-    [selected, paperId, doc, ensureChunks, saveMarks, t],
+    [selected, doc, saveSel],
   );
+
+  // H5b.1 drag to note: a press on the selected words, or on a figure,
+  // that moves drags it into a note (`markDrag/controller`). The mark is
+  // drawn in the remembered style and the pen's colour.
+  const saveSelRef = useRef(saveSel);
+  useEffect(() => {
+    saveSelRef.current = saveSel;
+  }, [saveSel]);
+  useEffect(() => {
+    if (paperId === null || !doc?.body) return;
+    const frame = (doc.defaultView?.frameElement as HTMLIFrameElement | null) ?? null;
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 || !e.isPrimary || latest.current.pen) return;
+      const target = e.target as Element | null;
+      const sel = doc.getSelection();
+      const range = sel && !sel.isCollapsed && sel.rangeCount ? sel.getRangeAt(0) : null;
+      const inSel =
+        range !== null &&
+        Array.from(range.getClientRects()).some(
+          (r) => e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2,
+        );
+      const fig = inSel
+        ? undefined
+        : markableObjects(doc).find((o) => o.kind === "figure" && !!target && o.el.contains(target));
+      if (!inSel && !fig) return;
+      const captured = fig ? null : range!.cloneRange();
+      const quote = fig
+        ? (fig.el.querySelector("figcaption")?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60)
+        : captured!.toString().replace(/\s+/g, " ").trim();
+      if (!quote && !fig) return;
+      // Keep the selection (no new one starts) and no native text drag.
+      e.preventDefault();
+      setSelected(null);
+      const marks = useMarksStore.getState();
+      const style = fig ? null : marks.markStyle;
+      const color = marks.penColor;
+      const frameBox = () => frame?.getBoundingClientRect() ?? null;
+      armMarkDrag(
+        {
+          kind: fig ? "figure" : "text",
+          paperId,
+          quote,
+          image: fig?.el.querySelector("img")?.src ?? null,
+          color,
+          sourceRect: () => {
+            const f = frameBox();
+            const r = (fig ? fig.el : captured!).getBoundingClientRect();
+            return f ? new DOMRect(r.left + f.left, r.top + f.top, r.width, Math.min(r.height, 60)) : null;
+          },
+          drop: async (place) => {
+            const ok = await saveSelRef.current(
+              fig ? { range: doc.createRange(), object: fig } : { range: captured! },
+              style,
+              color,
+              place,
+            );
+            if (ok && !fig) clearIfStill(doc, captured!);
+            return ok;
+          },
+          done: ({ clicked }) => {
+            // A click on the selection (no drag) lets it go, as a click does.
+            if (clicked && !fig) doc.getSelection()?.removeAllRanges();
+          },
+        },
+        e,
+        frame,
+      );
+    };
+    doc.addEventListener("pointerdown", onPointerDown, true);
+    return () => doc.removeEventListener("pointerdown", onPointerDown, true);
+  }, [doc, paperId]);
 
   // With the highlighter on, a click on a figure or display equation marks
   // it whole in the pen colour (a click on a mark is the overlay's: erase).

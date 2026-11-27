@@ -9,6 +9,7 @@ import { usePresence } from "@/hooks/usePresence";
 import type { RightPanelState } from "@/hooks/useRightPanel";
 import { retryableLazy } from "@/lib/retryableLazy";
 import { cn } from "@/lib/utils";
+import { MarkDragLayer } from "@/components/canvas/markDrag/MarkDragLayer";
 import { useNotesPaneStore, type PaneTab, type PanelLayout } from "@/store/notesPane";
 
 const NotesPane = retryableLazy(() =>
@@ -114,6 +115,7 @@ export function RightPanel({ panel, reader, memory, slides, resizeLabel, memoryL
 
   return (
     <div className="relative min-h-0 overflow-hidden">
+      <MarkDragLayer />
       {panel.open && (
         <div
           role="separator"

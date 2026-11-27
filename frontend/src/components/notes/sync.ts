@@ -34,6 +34,8 @@ const MARK_OPTIONAL_DEFAULTS: Record<string, unknown> = {
   translationChanged: false,
   anchorLost: false,
   piecesLost: 0,
+  // A mark filed in another paper's note names its paper (H5b.1 drag to note).
+  paperId: 0,
 };
 
 function encodeProps(b: NoteBlock): Record<string, unknown> {

@@ -64,7 +64,7 @@ beforeEach(() => {
       20: note(20, 4, [
         block("h3", 20, { type: "heading", text: "3. Low-rank intuition" }),
         block("b1", 20, { text: "ΔW is low rank, so write it BA" }),
-      ]) as never,
+      ]),
       30: note(30, 5, []),
     },
     byTarget: { "paper:3": 10, "paper:4": 20, "paper:5": 30 },
@@ -155,7 +155,7 @@ describe("the menu", () => {
     const list = await screen.findByRole("listbox");
     expect(list).toHaveAttribute("data-state", "open");
     expect(list.style.transformOrigin).toMatch(/px (top|bottom)$/);
-    act(() => fireEvent.click(trigger()));
+    act(() => void fireEvent.click(trigger()));
     expect(list).toHaveAttribute("data-state", "closed");
     expect(list.className).toMatch(/zoom-out-95/);
   });

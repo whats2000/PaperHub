@@ -73,6 +73,7 @@ export function NotesTabs({
     <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1">
       <div
         role="tablist"
+        data-notes-tabs
         aria-label={t("pane.label", "Notes")}
         className="paper-tabs-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden"
         onKeyDown={roveTabs}

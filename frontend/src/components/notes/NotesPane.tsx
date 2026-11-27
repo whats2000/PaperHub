@@ -433,6 +433,9 @@ export function NotesPane({ onClose }: Props) {
         id={notePanelId(idBase)}
         role="tabpanel"
         aria-labelledby={noteTabId(idBase, tab === "paper" && paperId !== null ? `paper-${paperId}` : "chat")}
+        // A drag from the reader drops into this note (H5b.1 drag to note).
+        data-note-pane-panel
+        data-note-paper={tab === "paper" && paperId !== null ? paperId : undefined}
         // Clipped, never scrolled: the note editor inside scrolls itself. A
         // scrolling pane grew a second scrollbar whenever a floating layer
         // (BlockNote's side menu, left at an old block during a fast
