@@ -845,7 +845,7 @@ describe("useNotesStore", () => {
     expect(useNotesStore.getState().notes[7]?.blocks[0]?.text).toBe("Not sent yet");
   });
 
-  it("keeps Focus, Follow, the table of contents, the table preferences and folded parts across reloads (persisted)", () => {
+  it("keeps Focus, Follow, the table of contents, the table preferences, the last colour and folded parts across reloads (persisted)", () => {
     const s = useNotesStore.getState();
     expect(s.tocOn).toBe(true);
     expect(s.tablePreset).toBe("paper");
@@ -853,6 +853,7 @@ describe("useNotesStore", () => {
     s.setFollowOn(false);
     s.setTocOn(false);
     s.setTablePreset("notion");
+    s.setLastColor({ kind: "background", color: "green" });
     s.toggleFold(7, "d1");
     const raw = localStorage.getItem("paperhub-notes-v1") ?? "{}";
     const saved = JSON.parse(raw) as { state: Record<string, unknown> };
@@ -861,6 +862,7 @@ describe("useNotesStore", () => {
       followOn: false,
       tocOn: false,
       tablePreset: "notion",
+      lastColor: { kind: "background", color: "green" },
       tableGuides: true,
       folded: { "7": ["d1"] },
     });
