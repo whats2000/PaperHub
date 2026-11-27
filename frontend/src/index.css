@@ -728,11 +728,15 @@
 /* Text colour, background and cell colour (noteColors.ts: the bar's A▾, the
    cell menu's Colours…). Light mode keeps BlockNote's values; dark mode
    puts a Notion-like dark tint behind the words (BlockNote's own dark
-   backgrounds are saturated) and keeps the text light. No yellow: yellow
-   means a citation. An inline background sits behind the words only, line
-   by line, its words in the text colour; inside a coloured cell it draws
-   the same. A cell's own background fills the cell (a header's too). */
+   backgrounds are saturated) and keeps the text light. Yellow is not
+   offered (it means a citation), but a yellow already stored still draws,
+   with the same dark tint. An inline background sits behind the words
+   only, line by line, its words in the text colour (or in their own text
+   colour, when text from an older editor holds both); inside a coloured
+   cell it draws the same. A cell's own background fills the cell (a
+   header's too). */
 .bn-root.bn-root[data-color-scheme="dark"] {
+    --bn-colors-highlights-yellow-background: #564328;
     --bn-colors-highlights-gray-background: #373737;
     --bn-colors-highlights-brown-background: #4a3228;
     --bn-colors-highlights-orange-background: #5c3b23;
@@ -748,6 +752,9 @@
     padding: 0 1px;
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
+}
+.paperhub-notes [data-style-type="textColor"] [data-style-type="backgroundColor"] {
+    color: inherit;
 }
 .paperhub-notes [data-content-type="table"] :is(th, td)[data-background-color="gray"] { background-color: var(--bn-colors-highlights-gray-background); }
 .paperhub-notes [data-content-type="table"] :is(th, td)[data-background-color="brown"] { background-color: var(--bn-colors-highlights-brown-background); }
