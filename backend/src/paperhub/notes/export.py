@@ -39,7 +39,8 @@ import aiosqlite
 from paperhub.notes.mark_pieces import live_pieces
 from paperhub.notes.marks import joined_quote
 from paperhub.notes.models import (
-    NOTE_COLORS,
+    BACKGROUND_HEX,
+    TEXT_HEX,
     Block,
     Grid,
     GridCell,
@@ -391,15 +392,47 @@ def _wrap(text: str, mark: str, end: str | None = None) -> str:
     return f"{lead}{mark}{core}{end if end is not None else mark}{trail}"
 
 
-def run_color(styles: dict[str, Any]) -> tuple[str, str] | None:
-    """A run's colour as ``(key, colour)``: its background, else its text
-    colour; a colour outside the palette (yellow, a pasted ``rgb(…)``) is
-    none."""
-    for key in ("backgroundColor", "textColor"):
-        v = styles.get(key)
-        if isinstance(v, str) and v in NOTE_COLORS:
-            return key, v
-    return None
+def _known(v: Any, table: dict[str, str]) -> str | None:
+    return v if isinstance(v, str) and v in table else None
+
+
+# The blocks that draw their words in their own colours (BlockNote's props).
+_COLORED_BLOCKS = {"paragraph", "heading", "quote", "callout", "bulletListItem",
+                   "numberedListItem", "checkListItem"}
+
+
+def block_colors(b: Block) -> tuple[str | None, str | None]:
+    """A text block's own ``(text colour, background)``, either None."""
+    if b.type not in _COLORED_BLOCKS:
+        return None, None
+    return (_known(b.props.get("textColor"), TEXT_HEX),
+            _known(b.props.get("backgroundColor"), BACKGROUND_HEX))
+
+
+def run_colors(styles: dict[str, Any],
+               block: tuple[str | None, str | None] = (None, None),
+               ) -> tuple[str | None, str | None]:
+    """What a run is drawn in, ``(text colour, background)``, as the editor
+    draws it: a word's own background (with its own text colour when it
+    holds both, as text from an older editor can, else the text colour),
+    else its own text colour over the block's background, else the
+    block's. Any stored colour counts, yellow too; an unknown value (a
+    pasted ``rgb(...)``) is none."""
+    bg = _known(styles.get("backgroundColor"), BACKGROUND_HEX)
+    fg = _known(styles.get("textColor"), TEXT_HEX)
+    if bg:
+        return fg, bg
+    return fg or block[0], block[1]
+
+
+def colors_css(text: str | None, background: str | None) -> str:
+    """The inline CSS of a colour pair, e.g. ``color:#e03e3e``."""
+    parts = []
+    if text:
+        parts.append(f"color:#{TEXT_HEX[text]}")
+    if background:
+        parts.append(f"background-color:#{BACKGROUND_HEX[background]}")
+    return ";".join(parts)
 
 
 def _code_span(code: str) -> str:
@@ -526,6 +559,8 @@ class _Writer:
         self.table_layouts: list[TableLayout] = []
         # A merged table: an HTML table, or a grid of empty covered cells.
         self.merged_as: Literal["html", "grid"] = "html"
+        # The block being written: its own (text colour, background).
+        self.block_color: tuple[str | None, str | None] = (None, None)
         self._nonce = secrets.token_hex(8)
 
     def cite(self, pid: int | None, locator: str = "") -> str:
@@ -613,9 +648,9 @@ class _Writer:
                                  ("italic", "em"), ("bold", "strong")):
                     if styles.get(key):
                         text = f"<{tag}>{text}</{tag}>"
-                color = run_color(styles)
-                if color is not None:
-                    text = f'<span style="{color_css(*color)}">{text}</span>'
+                pair = run_colors(styles, self.block_color)
+                if pair != (None, None):
+                    text = f'<span style="{colors_css(*pair)}">{text}</span>'
                 _append(out, text)
             else:
                 written = self.release(self.inline([run]))
@@ -685,14 +720,14 @@ class _Writer:
         """A run's colour around its written text: an HTML span for
         Markdown viewers, a pandoc span in its own character style for
         Word (``pandoc.color_docx_runs`` draws it)."""
-        color = run_color(styles)
-        if color is None:
+        fg, bg = run_colors(styles, self.block_color)
+        if fg is None and bg is None:
             return text
-        key, name = color
         if self.merged_as == "grid":
-            kind = "Background" if key == "backgroundColor" else "Text"
-            return _wrap(text, "[", f']{{custom-style="PaperHub {kind} {name}"}}')
-        return _wrap(text, f'<span style="{color_css(key, name)}">', "</span>")
+            name = " ".join(p for p in (f"Text {fg}" if fg else "",
+                                        f"Background {bg}" if bg else "") if p)
+            return _wrap(text, "[", f']{{custom-style="PaperHub {name}"}}')
+        return _wrap(text, f'<span style="{colors_css(fg, bg)}">', "</span>")
 
     def _plain_styled(self, run: dict[str, Any]) -> str:
         styles = run.get("styles") or {}
@@ -977,6 +1012,14 @@ def _html_table(w: _Writer, b: Block, content: dict[str, Any],
 
 
 def _block(w: _Writer, b: Block, heading_offset: int) -> str:
+    w.block_color = block_colors(b)
+    try:
+        return _block_body(w, b, heading_offset)
+    finally:
+        w.block_color = (None, None)
+
+
+def _block_body(w: _Writer, b: Block, heading_offset: int) -> str:
     t = b.type
     if t == "section":
         title = _one_line(str(b.props.get("title") or b.section_key or ""))

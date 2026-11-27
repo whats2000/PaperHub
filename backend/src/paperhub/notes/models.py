@@ -64,12 +64,14 @@ def _check_note_link(props: Any) -> None:
 NOTE_COLORS = ("gray", "brown", "orange", "green", "blue", "purple", "pink", "red")
 CELL_COLOR_KEYS = ("backgroundColor", "textColor")
 # What the exports draw each colour with: BlockNote's light-mode values.
+# Yellow is no longer offered (it is the citation colour), but a yellow the
+# user stored before is the user's: it is drawn and exported as stored.
 TEXT_HEX = {"gray": "9b9a97", "brown": "64473a", "orange": "d9730d",
             "green": "4d6461", "blue": "0b6e99", "purple": "6940a5",
-            "pink": "ad1a72", "red": "e03e3e"}
+            "pink": "ad1a72", "red": "e03e3e", "yellow": "dfab01"}
 BACKGROUND_HEX = {"gray": "ebeced", "brown": "e9e5e3", "orange": "f6e9d9",
                   "green": "ddedea", "blue": "ddebf1", "purple": "eae4f2",
-                  "pink": "f4dfeb", "red": "fbe4e4"}
+                  "pink": "f4dfeb", "red": "fbe4e4", "yellow": "fbf3db"}
 
 
 def color_css(key: str, color: str) -> str:

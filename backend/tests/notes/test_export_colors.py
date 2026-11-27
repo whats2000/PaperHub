@@ -60,8 +60,8 @@ def test_a_coloured_run_keeps_its_other_styles() -> None:
     assert '<span style="color:#4d6461">**key**</span>' in md
 
 
-def test_colours_outside_the_palette_are_plain_text() -> None:
-    md = _md(_para(_txt("a", textColor="yellow"), _txt(" b", backgroundColor="rgb(1, 2, 3)")))
+def test_unknown_colour_values_are_plain_text() -> None:
+    md = _md(_para(_txt("a", textColor="#123456"), _txt(" b", backgroundColor="rgb(1, 2, 3)")))
     assert "span" not in md
     assert md.endswith("a b\n")
 
@@ -143,3 +143,52 @@ def test_docx_keeps_cell_colours_and_the_words_own() -> None:
     ttt = _run_of(tcs[2], "TTT")
     assert 'w:fill="F4DFEB"' in ttt and "<w:color" not in ttt
     assert 'w:fill="DDEDEA"' in tcs[3]
+
+
+# --- colours the menus no longer offer, and block colours ----------------------
+
+def _blk(btype: str, *runs: dict[str, Any], bid: str = "b1", **props: Any) -> Block:
+    return Block(id=bid, note_id=1, parent_id=None, type=btype, props=props,
+                 content=list(runs), text="", author="user", section_key=None,
+                 changed_rev=1)
+
+
+def test_a_stored_yellow_is_exported_as_stored() -> None:
+    """Yellow is no longer offered (it is the citation colour), but a yellow
+    the user already stored is the user's: never dropped."""
+    md = _md(_para(_txt("old", backgroundColor="yellow"), _txt(" too", textColor="yellow")))
+    assert '<span style="background-color:#fbf3db">old</span>' in md
+    assert '<span style="color:#dfab01"> too</span>' in md or '<span style="color:#dfab01">too</span>' in md
+
+
+def test_a_block_colour_colours_its_words() -> None:
+    md = _md(_blk("paragraph", _txt("whole "), _txt("own", textColor="red"),
+                  backgroundColor="blue"),
+             _blk("heading", _txt("Title"), bid="h1", level=2, textColor="green"))
+    assert '<span style="background-color:#ddebf1">whole</span>' in md
+    # A word's own text colour over the block's background.
+    assert '<span style="color:#e03e3e;background-color:#ddebf1">own</span>' in md
+    assert '## <span style="color:#4d6461">Title</span>' in md
+
+
+def test_a_block_with_a_stored_yellow_keeps_it() -> None:
+    md = _md(_blk("bulletListItem", _txt("item"), backgroundColor="yellow"))
+    assert '- <span style="background-color:#fbf3db">item</span>' in md
+
+
+@needs_pandoc
+def test_docx_keeps_yellow_and_block_colours() -> None:
+    xml = _docx_xml(_blk("paragraph", _txt("whole "), _txt("own", textColor="red"),
+                         backgroundColor="yellow"))
+    whole = _run_of(xml, "whole")
+    assert 'w:fill="FBF3DB"' in whole and "<w:color" not in whole
+    own = _run_of(xml, "own")
+    assert '<w:color w:val="E03E3E" />' in own and 'w:fill="FBF3DB"' in own
+
+
+def test_a_word_with_both_stored_colours_keeps_both() -> None:
+    """Text from an older editor can hold both (the live note has red text
+    on yellow, in a blue block): both are exported."""
+    md = _md(_blk("paragraph", _txt("both", textColor="red", backgroundColor="yellow"),
+                  backgroundColor="blue"))
+    assert '<span style="color:#e03e3e;background-color:#fbf3db">both</span>' in md

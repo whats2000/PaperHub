@@ -434,8 +434,10 @@ def _style_table(tbl: str, layout: TableLayout) -> str:
 
 _RUN = re.compile(r"<w:r>.*?</w:r>", re.S)
 # The character styles the exporter puts coloured words in (``custom-style``
-# "PaperHub Text red" / "PaperHub Background red"; pandoc drops the spaces).
-_COLOR_STYLE = re.compile(r'<w:rStyle w:val="PaperHub(Text|Background)([a-z]+)"\s*/>')
+# "PaperHub Text red", "PaperHub Background red" or both, "PaperHub Text red
+# Background blue"; pandoc drops the spaces).
+_COLOR_STYLE = re.compile(
+    r'<w:rStyle w:val="PaperHub(?:Text([a-z]+))?(?:Background([a-z]+))?"\s*/>')
 
 
 def color_docx_runs(docx: bytes) -> bytes:
@@ -459,15 +461,16 @@ def color_docx_runs(docx: bytes) -> bytes:
             m = _COLOR_STYLE.search(r[0])
             if m is None:
                 return r[0]
-            kind, name = m[1], m[2]
-            if kind == "Text" and name in TEXT_HEX:
-                child = f'<w:color w:val="{TEXT_HEX[name].upper()}" />'
-            elif kind == "Background" and name in BACKGROUND_HEX:
-                fill = BACKGROUND_HEX[name].upper()
-                child = f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}" />'
-            else:
-                return r[0]
-            return _props(r[0], "rPr", child, _RPR_ORDER)
+            run = r[0]
+            if m[1] in TEXT_HEX:
+                run = _props(run, "rPr",
+                             f'<w:color w:val="{TEXT_HEX[m[1]].upper()}" />', _RPR_ORDER)
+            if m[2] in BACKGROUND_HEX:
+                fill = BACKGROUND_HEX[m[2]].upper()
+                run = _props(run, "rPr",
+                             f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}" />',
+                             _RPR_ORDER)
+            return run
 
         painted = _RUN.sub(paint, xml)
         return docx if painted == xml else _with_document(src, painted)
