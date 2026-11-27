@@ -776,6 +776,7 @@ export function usePdfMarks({
         busy={busy}
         target={popoverTarget}
         autoFocus={target?.type === "text" || target?.type === "translation" ? target.keyboard : false}
+        destinationPaperId={paperId}
         onMark={(style, c) => void save(style, c)}
         onClose={(opts) => {
           setTarget(null);

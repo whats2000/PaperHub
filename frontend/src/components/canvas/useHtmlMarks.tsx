@@ -692,6 +692,7 @@ export function useHtmlMarks({
         busy={busy}
         target={selected?.object?.kind ?? "selection"}
         autoFocus={selected?.keyboard ?? false}
+        destinationPaperId={paperId}
         onMark={(style, c) => void save(style, c)}
         onClose={(opts) => {
           setSelected(null);

@@ -5,12 +5,16 @@
  * The style is a choice (remembered); a swatch marks the selection in that
  * style and colour, so every mark goes to the note at once (its note card
  * opens for the writing). A figure, an equation or a box has no style: only
- * the colours. ＋ adds a labelled colour (ColorEditor) and marks with it. */
+ * the colours. ＋ adds a labelled colour (ColorEditor) and marks with it.
+ *
+ * H5b.1 drag to note: a second row says which note the mark goes to
+ * ("放到 … ▾", `MarkDestination`); its menu floats outside the popover. */
 import { Plus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ColorEditor } from "@/components/canvas/ColorEditor";
+import { MarkDestination } from "@/components/canvas/MarkDestination";
 import { colorLabel } from "@/components/notes/blocks/markProps";
 import { usePresence } from "@/hooks/usePresence";
 import { placeSelectionPopover } from "@/lib/cardPlacement";
@@ -50,6 +54,9 @@ export interface MarkPopoverProps {
   /** `returnFocus`: Escape from inside the popover — focus goes back to
    * the reader. */
   onClose: (opts?: { returnFocus: boolean }) => void;
+  /** The paper being marked: the second row says which note the mark goes
+   * to (absent: no row, e.g. the standalone reader). */
+  destinationPaperId?: number | null;
 }
 
 /** Before the first measure (four styles, the swatches, ○ and ＋). */
@@ -73,6 +80,7 @@ export function MarkPopover({
   fixed = false,
   onMark,
   onClose,
+  destinationPaperId = null,
 }: MarkPopoverProps) {
   const { t } = useTranslation("notes");
   const style = useMarksStore((s) => s.markStyle);
@@ -114,6 +122,8 @@ export function MarkPopover({
     };
     const onDown = (e: PointerEvent) => {
       if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return;
+      // The destination menu floats outside the popover: still the popover's.
+      if (e.target instanceof Element && e.target.closest("[data-mark-dest-list]")) return;
       onCloseRef.current();
     };
     document.addEventListener("keydown", onKey);
@@ -167,7 +177,9 @@ export function MarkPopover({
       style={{ top: place.top, left: place.left }}
       className={cn(
         fixed ? "fixed z-[60]" : "absolute z-30",
-        "flex items-center gap-0.5 rounded-[10px] border border-border bg-popover p-1 text-popover-foreground shadow-md",
+        "flex flex-col rounded-[10px] border border-border bg-popover p-1 text-popover-foreground shadow-md",
+        // A figure's row of colours is short: room to say where it goes.
+        destinationPaperId !== null && !styled && "min-w-[236px]",
         "duration-150 ease-out data-[side=below]:origin-top data-[side=above]:origin-bottom",
         "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
         "data-[state=closed]:pointer-events-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
@@ -177,6 +189,7 @@ export function MarkPopover({
       onMouseDown={(e) => e.preventDefault()}
       onKeyDown={onToolbarKey}
     >
+      <div className="flex items-center gap-0.5">
       {styled && (
         <div role="group" aria-label={t("marks.styleGroup", "Style")} className="flex items-center gap-0.5">
           {MARK_STYLES.map((st) => (
@@ -258,6 +271,13 @@ export function MarkPopover({
       >
         <Plus aria-hidden className="size-3.5" />
       </button>
+      </div>
+      {destinationPaperId !== null && (
+        // As wide as the actions above it: the row never widens the popover.
+        <div className="mt-1 flex w-0 min-w-full border-t border-border pt-1">
+          <MarkDestination paperId={destinationPaperId} />
+        </div>
+      )}
       {picker.mounted && (
         <div
           data-state={picker.state}

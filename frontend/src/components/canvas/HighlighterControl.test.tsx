@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { BoxToolButton } from "@/components/canvas/BoxTool";
-import { HighlighterControl } from "@/components/canvas/HighlighterControl";
+import { HighlighterControl, HighlighterRow } from "@/components/canvas/HighlighterControl";
 import { useMarksStore } from "@/store/marks";
 
 beforeEach(() => {
@@ -10,8 +10,13 @@ beforeEach(() => {
 });
 
 describe("HighlighterControl", () => {
-  it("turns the pen on with its colour named; the colours open beside it; Escape turns it off", () => {
-    render(<HighlighterControl shown />);
+  it("turns the pen on with its colour named; the colours open in a row under the bar; Escape turns it off", () => {
+    render(
+      <>
+        <HighlighterControl shown />
+        <HighlighterRow paperId={3} />
+      </>,
+    );
     const button = screen.getByRole("button", { name: "Highlighter" });
     const group = document.querySelector<HTMLElement>('[role="group"][aria-label="Highlighter colour"]')!;
     expect(button.getAttribute("aria-pressed")).toBe("false");
@@ -57,17 +62,36 @@ describe("HighlighterControl", () => {
     expect(pen.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("the label glides to its new width; the colours fold back in on exit (reduced motion respected)", () => {
-    render(<HighlighterControl shown />);
+  it("the label glides to its new width; the row folds back up on exit (reduced motion respected)", () => {
+    render(
+      <>
+        <HighlighterControl shown />
+        <HighlighterRow paperId={3} />
+      </>,
+    );
     const button = screen.getByRole("button", { name: "Highlighter" });
     const label = button.querySelector("span")!;
     expect(label.className).toContain("transition-[width]");
     expect(label.className).toContain("motion-reduce:transition-none");
     fireEvent.click(button);
     fireEvent.click(button);
-    const group = document.querySelector<HTMLElement>('[role="group"]')!;
-    expect(group.dataset.state).toBe("closed");
-    expect(group.className).toContain("transition-[max-width,opacity]");
-    expect(group.className).toContain("motion-reduce:transition-none");
+    const row = document.querySelector<HTMLElement>("[data-pen-row]")!;
+    expect(row.dataset.state).toBe("closed");
+    expect(row.className).toContain("transition-[grid-template-rows,opacity]");
+    expect(row.className).toContain("motion-reduce:transition-none");
+    expect(row.className).toContain("grid-rows-[0fr]");
+  });
+
+  it("the row says which note the strokes go to (H5b.1 drag to note)", () => {
+    render(
+      <>
+        <HighlighterControl shown />
+        <HighlighterRow paperId={3} />
+      </>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Highlighter" }));
+    const row = document.querySelector<HTMLElement>("[data-pen-row]")!;
+    expect(row.dataset.state).toBe("open");
+    expect(row.querySelector('[aria-haspopup="listbox"]')).not.toBeNull();
   });
 });

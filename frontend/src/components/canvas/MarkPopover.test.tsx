@@ -140,3 +140,34 @@ describe("MarkPopover", () => {
     expect(screen.queryByRole("toolbar")).toBeNull();
   });
 });
+
+describe("where the mark goes (H5b.1 drag to note)", () => {
+  it("a second row names the destination; its menu floats outside and keeps the popover open", async () => {
+    const { props } = renderPopover({ destinationPaperId: 3 });
+    const bar = screen.getByRole("toolbar", { name: "Mark the selection" });
+    const put = screen.getByRole("button", { name: /^Put in/ });
+    expect(bar.contains(put)).toBe(true);
+    // The row sits under the actions, as wide as them.
+    expect(put.parentElement!.className).toMatch(/min-w-full/);
+    fireEvent.click(put);
+    const list = await screen.findByRole("listbox", { name: "Which note this goes to" });
+    expect(bar.contains(list)).toBe(false);
+    fireEvent.pointerDown(list);
+    expect(props.onClose).not.toHaveBeenCalled();
+    // Escape closes the menu first; the next one closes the popover.
+    fireEvent.keyDown(list, { key: "Escape" });
+    expect(props.onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(put, { key: "Escape" });
+    expect(props.onClose).toHaveBeenCalled();
+  });
+
+  it("no paper (the standalone reader): no destination row", () => {
+    renderPopover();
+    expect(screen.queryByRole("button", { name: /^Put in/ })).toBeNull();
+  });
+
+  it("a figure's popover is wide enough to say where it goes", () => {
+    renderPopover({ destinationPaperId: 3, target: "figure" });
+    expect(screen.getByRole("toolbar", { name: "Mark the figure" }).className).toMatch(/min-w-\[236px\]/);
+  });
+});

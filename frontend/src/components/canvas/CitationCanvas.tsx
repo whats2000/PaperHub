@@ -40,7 +40,7 @@ import { PaperTabs } from "@/components/canvas/PaperTabs";
 import type { ClosedTab, OutsideTab } from "@/store/canvas";
 import { PaperLoading } from "@/components/canvas/PaperLoading";
 import { BoxToolButton } from "@/components/canvas/BoxTool";
-import { HighlighterControl } from "@/components/canvas/HighlighterControl";
+import { HighlighterControl, HighlighterRow } from "@/components/canvas/HighlighterControl";
 import { ShowMarksToggle } from "@/components/canvas/ShowMarksToggle";
 import { MyMarksMenu } from "@/components/canvas/MyMarksMenu";
 import { NoteCard } from "@/components/canvas/NoteCard";
@@ -1017,6 +1017,8 @@ export function CitationCanvas({ standalone }: CitationCanvasProps = {}) {
           </div>
         </div>
       </div>
+
+      {!standalone && <HighlighterRow paperId={marksToggleShown ? (effectivePaperId ?? null) : null} />}
 
       {/* Body */}
       <div
