@@ -58,8 +58,34 @@ def _check_note_link(props: Any) -> None:
             raise ValueError(f"noteLink {key} must be a string")
 
 
-# A cell has no colour; its alignment and its span may differ.
-_CELL_DEFAULTS = {"backgroundColor": "default", "textColor": "default"}
+# A cell's colour: one of the palette (BlockNote's without yellow, which
+# is for citations), a background or a text colour, never both; "default"
+# is none. Its alignment and its span may differ too.
+NOTE_COLORS = ("gray", "brown", "orange", "green", "blue", "purple", "pink", "red")
+CELL_COLOR_KEYS = ("backgroundColor", "textColor")
+
+
+def cell_color(props: Any) -> tuple[str, str] | None:
+    """A cell's colour as ``(key, colour)`` (``backgroundColor`` first),
+    or None when it has none."""
+    if not isinstance(props, dict):
+        return None
+    for key in CELL_COLOR_KEYS:
+        v = props.get(key, "default")
+        if v in NOTE_COLORS:
+            return key, str(v)
+    return None
+
+
+def _check_cell_colors(props: dict[str, Any]) -> None:
+    set_keys = [k for k in CELL_COLOR_KEYS if props.get(k, "default") != "default"]
+    for key in set_keys:
+        if props[key] not in NOTE_COLORS:
+            raise ValueError(f"a table cell's {key} must be one of "
+                             f"{', '.join(NOTE_COLORS)} or default")
+    if len(set_keys) > 1:
+        raise ValueError("a table cell has one colour: a background or a text "
+                         "colour, not both")
 
 
 def _cell_runs(cell: Any) -> list[dict[str, Any]]:
@@ -234,7 +260,7 @@ def table_block_text(props: dict[str, Any], body: str) -> str:
 def check_table(content: dict[str, Any]) -> dict[str, Any]:
     """Raise ``ValueError`` with a reason unless ``content`` is a table a
     PaperHub stores: its cells fill a rectangular grid (merged cells
-    counted by what they cover), no colours."""
+    counted by what they cover), each cell at most one palette colour."""
     if not isinstance(content, dict) or content.get("type") != "tableContent":
         raise ValueError("a table's content must be a tableContent object")
     rows = content.get("rows")
@@ -249,9 +275,7 @@ def check_table(content: dict[str, Any]) -> dict[str, Any]:
                 props = cell.get("props") or {}
                 if not isinstance(props, dict):
                     raise ValueError("a tableCell's props must be an object")
-                for key, default in _CELL_DEFAULTS.items():
-                    if props.get(key, default) != default:
-                        raise ValueError(f"a table cell's {key} must stay {default}")
+                _check_cell_colors(props)
             check_inline(_cell_runs(cell))
     _, height, width = table_grid(content)
     if not width:

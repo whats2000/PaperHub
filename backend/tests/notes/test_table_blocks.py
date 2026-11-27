@@ -96,16 +96,37 @@ CELL = {"type": "tableCell", "props": {}, "content": [{"type": "text", "text": "
     _bad(lambda t: t["rows"][1]["cells"].pop()),  # ragged
     _bad(lambda t: t.update(headerRows=3)),
     _bad(lambda t: t["rows"][0]["cells"].__setitem__(
-        0, {**CELL, "props": {"backgroundColor": "red"}})),
+        0, {**CELL, "props": {"backgroundColor": "yellow"}})),
+    _bad(lambda t: t["rows"][0]["cells"].__setitem__(
+        0, {**CELL, "props": {"textColor": "rgb(1, 2, 3)"}})),
+    _bad(lambda t: t["rows"][0]["cells"].__setitem__(
+        0, {**CELL, "props": {"backgroundColor": "red", "textColor": "blue"}})),
     _bad(lambda t: t.update(type="other")),
     _bad(lambda t: t["rows"][0]["cells"].__setitem__(
         0, [{"type": "markCite", "props": {"markId": "", "text": ""}}])),
     _bad(lambda t: t.update(columnWidths=[None])),
-], ids=["ragged", "headerRows3", "bg", "type", "markCite", "widths"])
+], ids=["ragged", "headerRows3", "bg-yellow", "text-rgb", "two-colours", "type",
+        "markCite", "widths"])
 async def test_invalid_tables_are_rejected(client: AsyncClient, table: Any) -> None:
     nid = await _note(client)
     r = await _insert(client, nid, {"type": "table", "content": table})
     assert r.status_code == 422
+
+
+async def test_cell_colours_from_the_palette_are_kept(client: AsyncClient) -> None:
+    """A cell has one colour: a background or a text colour of the palette
+    (BlockNote's without yellow), like a piece of text."""
+    t = deepcopy(TABLE)
+    t["rows"][0]["cells"][0] = {**CELL, "props": {"backgroundColor": "gray"}}
+    t["rows"][1]["cells"][1] = {**CELL, "props": {"textColor": "red",
+                                                  "backgroundColor": "default"}}
+    nid = await _note(client)
+    r = await _insert(client, nid, {"type": "table", "content": t})
+    assert r.status_code == 200, r.text
+    blk = next(b for b in (await client.get(f"/notes/{nid}")).json()["blocks"]
+               if b["id"] == TID)
+    assert blk["content"]["rows"][0]["cells"][0]["props"] == {"backgroundColor": "gray"}
+    assert blk["content"]["rows"][1]["cells"][1]["props"]["textColor"] == "red"
 
 
 async def test_table_needs_dict_content(client: AsyncClient) -> None:
