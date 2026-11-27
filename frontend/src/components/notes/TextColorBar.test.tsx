@@ -112,12 +112,16 @@ describe("A▾ in the formatting bar", () => {
     const btn = b.querySelector("[data-test=color]") as HTMLButtonElement;
     fireEvent.click(btn);
     const menu = await waitFor(() => { const m = document.querySelector("[data-note-color-popup]"); expect(m?.getAttribute("aria-label")).toBe("Text colour"); return m as HTMLElement; });
-    expect(btn).toHaveAttribute("aria-expanded", "true");
+    expect(document.querySelector(".bn-formatting-toolbar [data-test=color]")).toHaveAttribute("aria-expanded", "true");
+    // Outside the bar and the editor's box (the bar remounts its buttons and
+    // unmounts at once; a popover in the note's box re-styles the note).
+    expect(menu.closest(".bn-formatting-toolbar, .bn-container")).toBeNull();
+    expect(menu.closest(".note-color-portal")).not.toBeNull();
     fireEvent.click(menu.querySelector("[aria-label='Blue text']")!);
     await waitFor(() => expect(pm.querySelector('[data-style-type="textColor"][data-value="blue"]')?.textContent).toBe("two"));
     expect(useNotesStore.getState().lastColor).toEqual({ kind: "text", color: "blue" });
     await waitFor(() => expect(menu.isConnected && !menu.hasAttribute("data-closed")).toBe(false));
-    await waitFor(() => expect((b.querySelector("[data-color-line]") as SVGElement).style.stroke).toContain("blue-text"));
+    await waitFor(() => expect((document.querySelector(".bn-formatting-toolbar [data-color-line]") as SVGElement).style.stroke).toContain("blue-text"));
   });
 
   it("Esc closes the swatches and puts the focus back on A▾, the selection unchanged", async () => {
@@ -131,7 +135,7 @@ describe("A▾ in the formatting bar", () => {
     const menu = await waitFor(() => { const m = document.querySelector("[data-note-color-popup]"); expect(m?.getAttribute("aria-label")).toBe("Text colour"); return m as HTMLElement; });
     await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    await waitFor(() => expect(document.activeElement).toBe(btn));
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector(".bn-formatting-toolbar [data-test=color]")));
     expect(window.getSelection()?.toString() || "two").toBe("two");
     expect(pm.querySelector("[data-style-type]")).toBeNull();
   });

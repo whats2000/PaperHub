@@ -43,6 +43,7 @@ import type { TableContent } from "@/types/notes";
 
 import type { TablePart } from "./noteFind";
 import { ColorMenu, type CloseReason } from "./ColorMenu";
+import { useColorPortal } from "./colorPortal";
 import { applyCellColor, cellColorState, type PickedColor } from "./noteColors";
 import { TableBordersPicker } from "./TableBordersPicker";
 import { TableCellHandle, type HandleBordersRequest } from "./TableCellHandle";
@@ -348,7 +349,7 @@ export function NoteTableHandles() {
   const [colors, setColors] = useState<(HandleBordersRequest & { current: PickedColor | null }) | null>(null);
   const [colorsOpen, setColorsOpen] = useState(false);
   const colorsClosedBy = useRef<CloseReason>("outside");
-  const portal = usePortalElement();
+  const portal = useColorPortal(editor);
   const lastColor = useNotesStore((s) => s.lastColor);
   const setLastColor = useNotesStore((s) => s.setLastColor);
   const { t } = useTranslation();

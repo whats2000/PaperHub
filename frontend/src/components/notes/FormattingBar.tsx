@@ -16,10 +16,9 @@ import {
   useBlockNoteEditor,
   useComponentsContext,
   useEditorState,
-  usePortalElement,
 } from "@blocknote/react";
 import { AtSign, Bold, Code, EyeOff, Italic, MessageSquare, Quote, Strikethrough, Underline } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NodeSelection } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
 import { useTranslation } from "react-i18next";
@@ -28,7 +27,8 @@ import { useNotesStore } from "@/store/notes";
 
 import { atomCaretKey } from "./atomCaret";
 import { ColorMenu, type CloseReason } from "./ColorMenu";
-import { applyTextColor, colorVar, selectionColor, type PickedColor } from "./noteColors";
+import { useColorPortal } from "./colorPortal";
+import { applyTextColor, colorVar, selectionColor } from "./noteColors";
 import type { noteSchema } from "./schema";
 import { selectionIsQuote, toggleQuote } from "./formatActions";
 import { FORMAT_BUTTONS, formatHint, type FormatId } from "./formatButtons";
@@ -55,77 +55,124 @@ function Separator() {
   return <span aria-hidden className="mx-0.5 w-px self-stretch bg-border" />;
 }
 
+/** The A▾ menu's state, held by NoteFormattingBar: BlockNote remounts the
+ * bar's buttons whenever it re-renders them, and unmounts them the moment
+ * the bar hides, so the menu lives outside the bar and closes with its own
+ * exit even when the bar goes at once. */
+interface ColorMenuControl {
+  open: boolean;
+  toggle: () => void;
+}
+const ColorMenuContext = createContext<ColorMenuControl>({ open: false, toggle: () => {} });
+
 /** A▾: the A underlined in the last colour picked, and a chevron that
  * turns while the swatches are open. */
-function ColorButton({ current }: { current: PickedColor | null }) {
+function ColorButton() {
   const { t } = useTranslation();
   const C = useComponentsContext()!;
+  const last = useNotesStore((s) => s.lastColor);
+  const { open, toggle } = useContext(ColorMenuContext);
+  const name = t("notes:format.color", "Text colour");
+  return (
+    <C.FormattingToolbar.Button
+      className="bn-button note-color-button"
+      data-test="color"
+      label={name}
+      mainTooltip={name}
+      secondaryTooltip={formatHint("color", (k, en) => t(k, en))}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      icon={
+        <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="m6 16 6-12 6 12" />
+          <path d="M8 12h8" />
+          <path
+            data-color-line=""
+            d="M4 21h16"
+            strokeWidth={3}
+            style={{ stroke: last ? colorVar(last.kind, last.color as never) : "currentColor" }}
+          />
+        </svg>
+      }
+      onClick={toggle}
+    >
+      <svg viewBox="0 0 24 24" className="note-color-chevron size-3" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </C.FormattingToolbar.Button>
+  );
+}
+
+/** The swatches under A▾. Anchored to the A▾ on screen, or to where it
+ * last was once the bar is gone, so the menu shrinks back into it. */
+function useColorMenu() {
   const editor = useBlockNoteEditor();
-  const portal = usePortalElement();
+  const { t } = useTranslation();
   const last = useNotesStore((s) => s.lastColor);
   const setLast = useNotesStore((s) => s.setLastColor);
   const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [shown, setShown] = useState(false);
   const closedBy = useRef<CloseReason>("outside");
-  const name = t("notes:format.color", "Text colour");
+  const lastRect = useRef<DOMRect | null>(null);
+  const current = useEditorState({ editor, selector: ({ editor: e }) => selectionColor(e) });
+  const portal = useColorPortal(editor);
+  const host = () => editor.domElement?.closest<HTMLElement>(".bn-container") ?? null;
+  const button = () => host()?.querySelector<HTMLElement>(".bn-formatting-toolbar [data-test=color]") ?? null;
+  const anchor = useMemo(
+    () => ({
+      getBoundingClientRect: () => {
+        const b = button();
+        if (b) lastRect.current = b.getBoundingClientRect();
+        return lastRect.current ?? new DOMRect();
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editor],
+  );
   const close = (reason: CloseReason) => {
     closedBy.current = reason;
     setOpen(false);
   };
-  return (
-    <>
-      <C.FormattingToolbar.Button
-        {...({ ref: setAnchor } as object)}
-        className="bn-button note-color-button"
-        data-test="color"
-        label={name}
-        mainTooltip={name}
-        secondaryTooltip={formatHint("color", (k, en) => t(k, en))}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        icon={
-          <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="m6 16 6-12 6 12" />
-            <path d="M8 12h8" />
-            <path
-              data-color-line=""
-              d="M4 21h16"
-              strokeWidth={3}
-              style={{ stroke: last ? colorVar(last.kind, last.color as never) : "currentColor" }}
-            />
-          </svg>
+  const control = useMemo<ColorMenuControl>(
+    () => ({
+      open,
+      toggle: () => {
+        if (open) {
+          closedBy.current = "outside";
+          setOpen(false);
+          return;
         }
-        onClick={() => (open ? close("outside") : setOpen(true))}
-      >
-        <svg viewBox="0 0 24 24" className="note-color-chevron size-3" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <path d="m6 9 6 6 6-6" />
-        </svg>
-      </C.FormattingToolbar.Button>
-      {anchor && (
-        <ColorMenu
-          open={open}
-          anchor={anchor}
-          label={name}
-          current={current}
-          last={last}
-          container={portal}
-          onPick={(kind, color) => {
-            applyTextColor(editor, kind, color);
-            if (color !== "default") setLast({ kind, color });
-            close("pick");
-          }}
-          onClose={close}
-          finalFocus={() => {
-            // Esc: back on A▾, the selection as it was. A pick: the words
-            // stay selected in the editor. Outside: where the click went.
-            if (closedBy.current === "escape") return anchor.isConnected ? anchor : false;
-            if (closedBy.current === "pick") editor.focus();
-            return false;
-          }}
-        />
-      )}
-    </>
+        setShown(true);
+        setOpen(true);
+      },
+    }),
+    [open],
   );
+  const menu = shown ? (
+    <ColorMenu
+      open={open}
+      anchor={anchor as never}
+      label={t("notes:format.color", "Text colour")}
+      current={current ?? null}
+      last={last}
+      container={portal}
+      onPick={(kind, color) => {
+        applyTextColor(editor, kind, color);
+        if (color !== "default") setLast({ kind, color });
+        close("pick");
+      }}
+      onClose={close}
+      finalFocus={() => {
+        // Esc: back on A▾, the selection as it was. A pick: the words
+        // stay selected in the editor. Outside: where the click went.
+        const b = button();
+        if (closedBy.current === "escape") return b ?? false;
+        if (closedBy.current === "pick") editor.focus();
+        return false;
+      }}
+    />
+  ) : null;
+  return { control, menu };
 }
 
 /** Keeps the bar within the editor's width (16 px to spare), so it wraps. */
@@ -167,7 +214,6 @@ function Bar({ onComment }: { onComment?: () => void }) {
         code: !!styles.code,
         hidden: !!styles.hidden,
         quote: selectionIsQuote(e),
-        color: selectionColor(e),
       };
     },
   });
@@ -218,7 +264,7 @@ function Bar({ onComment }: { onComment?: () => void }) {
       })}
       {toggle("code")}
       {toggle("hidden")}
-      <ColorButton current={state.color} />
+      <ColorButton />
       <span ref={setProbe} aria-hidden className="mx-0.5 w-px self-stretch bg-border" />
       {button("link", {
         onClick: () => {
@@ -248,11 +294,18 @@ export function NoteFormattingBar({ onComment, hidden = false }: { onComment?: (
     editor,
     selector: ({ editor: e }) => e.prosemirrorState.selection instanceof CellSelection,
   });
+  const color = useColorMenu();
+  // One component for as long as `onComment` stays: a new one would remount
+  // the bar (its buttons and tooltips) whenever A▾'s menu opens or closes.
+  const toolbar = useCallback(() => <Bar onComment={onComment} />, [onComment]);
   return (
-    <FormattingToolbarController
-      formattingToolbar={() => <Bar onComment={onComment} />}
-      floatingUIOptions={hidden || cells ? HIDDEN : undefined}
-    />
+    <ColorMenuContext.Provider value={color.control}>
+      <FormattingToolbarController
+        formattingToolbar={toolbar}
+        floatingUIOptions={hidden || cells ? HIDDEN : undefined}
+      />
+      {color.menu}
+    </ColorMenuContext.Provider>
   );
 }
 
