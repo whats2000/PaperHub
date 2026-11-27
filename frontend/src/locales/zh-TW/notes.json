@@ -617,6 +617,8 @@
     "blue": "藍",
     "purple": "紫",
     "pink": "粉紅",
-    "red": "紅"
+    "red": "紅",
+    "blockItem": "顏色…",
+    "blockTitle": "區塊顏色"
   }
 }

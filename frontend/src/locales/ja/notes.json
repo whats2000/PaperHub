@@ -617,6 +617,8 @@
     "blue": "青",
     "purple": "紫",
     "pink": "ピンク",
-    "red": "赤"
+    "red": "赤",
+    "blockItem": "色…",
+    "blockTitle": "ブロックの色"
   }
 }

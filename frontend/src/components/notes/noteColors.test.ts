@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   NOTE_COLORS,
+  applyBlockColor,
   applyCellColor,
+  blockColor,
+  blockTakesColor,
   applyTextColor,
   cellColorState,
   colorName,
@@ -150,5 +153,36 @@ describe("cell colour", () => {
       { type: "text", text: "15 / ", styles: {} },
       { type: "text", text: "20", styles: { backgroundColor: "pink" } },
     ]);
+  });
+});
+
+describe("block colour (⋮⋮ → Colours…)", () => {
+  const doc = () => [
+    { id: "p1", type: "paragraph", content: "one" },
+    { id: "p2", type: "paragraph", props: { backgroundColor: "yellow" }, content: "stored yellow" },
+  ];
+
+  it("sets one colour on the block, BlockNote's props, as one undo step", () => {
+    const editor = makeEditor([], doc());
+    applyBlockColor(editor, "p1", "background", "blue");
+    expect(editor.getBlock("p1")!.props).toMatchObject({ backgroundColor: "blue", textColor: "default" });
+    applyBlockColor(editor, "p1", "text", "red");
+    expect(editor.getBlock("p1")!.props).toMatchObject({ backgroundColor: "default", textColor: "red" });
+    editor.undo();
+    expect(editor.getBlock("p1")!.props).toMatchObject({ backgroundColor: "blue" });
+  });
+
+  it("reads a block's palette colour; a stored yellow is kept but is no swatch", () => {
+    const editor = makeEditor([], doc());
+    applyBlockColor(editor, "p1", "background", "green");
+    expect(blockColor(editor.getBlock("p1")!.props)).toEqual({ kind: "background", color: "green" });
+    expect(blockColor(editor.getBlock("p2")!.props)).toBeNull();
+    expect(editor.getBlock("p2")!.props).toMatchObject({ backgroundColor: "yellow" });
+  });
+
+  it("offers the colours only on blocks that hold them (not a table)", () => {
+    const editor = makeEditor([], [...doc(), { id: "t", type: "table", content: { type: "tableContent", rows: [{ cells: ["a"] }] } }]);
+    expect(blockTakesColor(editor, editor.getBlock("p1")!)).toBe(true);
+    expect(blockTakesColor(editor, editor.getBlock("t")!)).toBe(false);
   });
 });

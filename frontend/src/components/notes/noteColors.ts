@@ -179,3 +179,38 @@ export function applyCellColor(editor: unknown, kind: ColorKind, color: ColorVal
   view.dispatch(tr);
   return true;
 }
+
+// --- blocks (⋮⋮ → Colours…) ------------------------------------------------------
+
+/** A block's palette colour from its props (BlockNote's `textColor` /
+ * `backgroundColor`), the background first; a colour outside the palette
+ * (a stored yellow) is kept on the block but rings no swatch. */
+export function blockColor(props: Record<string, unknown> | undefined): PickedColor | null {
+  const bg: unknown = props?.backgroundColor;
+  if (isNoteColor(bg)) return { kind: "background", color: bg };
+  const fg: unknown = props?.textColor;
+  return isNoteColor(fg) ? { kind: "text", color: fg } : null;
+}
+
+interface BlockEditor {
+  schema: { blockSchema: Record<string, { propSchema: Record<string, unknown> }> };
+  updateBlock: (id: string, update: never) => unknown;
+}
+
+/** Whether a block's type has BlockNote's colour props (a table has none). */
+export function blockTakesColor(editor: unknown, block: { type: string }): boolean {
+  const props = (editor as BlockEditor).schema.blockSchema[block.type]?.propSchema ?? {};
+  return "textColor" in props || "backgroundColor" in props;
+}
+
+/** One colour on a block (`default`: none), as one undo step. */
+export function applyBlockColor(editor: unknown, blockId: string, kind: ColorKind, color: ColorValue): void {
+  const ed = editor as BlockEditor & { getBlock: (id: string) => { type: string } | undefined };
+  const block = ed.getBlock(blockId);
+  if (!block) return;
+  const has = ed.schema.blockSchema[block.type]?.propSchema ?? {};
+  const props: Record<string, string> = {};
+  if ("textColor" in has) props.textColor = kind === "text" ? color : "default";
+  if ("backgroundColor" in has) props.backgroundColor = kind === "background" ? color : "default";
+  ed.updateBlock(blockId, { props } as never);
+}
