@@ -164,7 +164,9 @@ function useBlockColors() {
   const close = (reason: CloseReason) => {
     closedBy.current = reason;
     setOpen(false);
-    sideMenu.unfreezeMenu();
+    // The ⋮⋮ stays until the menu has shrunk away and the focus is back on
+    // it (Esc, finalFocus below), then follows the pointer again.
+    window.setTimeout(() => sideMenu.unfreezeMenu(), 400);
   };
   const menu = target ? (
     <ColorMenu
