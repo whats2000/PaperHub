@@ -951,3 +951,10 @@
 .toc-rail-list::-webkit-scrollbar {
   display: none;
 }
+
+/* A tooltip portalled into a zero-width container (BlockNote's toolbar
+   tooltips) shrank to one CJK character per line. Size to the text; the
+   popup's own max-w-xs still wraps long hints. */
+[data-slot="tooltip-content"] {
+  width: max-content;
+}
