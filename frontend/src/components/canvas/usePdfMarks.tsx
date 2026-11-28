@@ -34,6 +34,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
+import { armMarkDrag, type DropPlace } from "@/components/canvas/markDrag/controller";
 import { MarkPopover, type SelectionBox } from "@/components/canvas/MarkPopover";
 import type { MarkableObject } from "@/components/canvas/ObjectMarkButton";
 import { useMarkSave, usePenSave, type MarkGroup } from "@/components/canvas/useMarkSave";
@@ -51,6 +52,7 @@ import { locateText } from "@/lib/api";
 import { MAX_MARK_PARAGRAPHS } from "@/lib/marks/limits";
 import {
   boxMark,
+  captionFor,
   FIGURE_TYPES,
   layerSpans,
   PAGE,
@@ -61,7 +63,7 @@ import {
   type PdfFragment,
   type PdfPiece,
 } from "@/lib/marks/pdfGeometry";
-import { translationPlace } from "@/lib/marks/pieces";
+import { clearIfStill, translationPlace } from "@/lib/marks/pieces";
 import type { TranslationPiece } from "@/lib/marks/translationMarks";
 import { prefersReducedMotion } from "@/lib/motion";
 import { useCanvasStore } from "@/store/canvas";
@@ -73,6 +75,7 @@ import { isTextMark } from "@/lib/marks/palette";
 
 const NO_MARKS: Mark[] = [];
 const NO_BLOCKS: PaperPageBlock[] = [];
+const NO_BOX: SelectionBox = { top: 0, bottom: 0, left: 0, right: 0 };
 const FLASH_MS = 1600;
 /** How long the reader looks for a mark it was asked to show, once its page
  * has rendered, before it tries the HTML view (or says it can't). */
@@ -157,6 +160,29 @@ export const PdfMarksProvider = PdfMarksContext.Provider;
 
 function boxOf(r: { top: number; bottom: number; left: number; right: number }, origin: DOMRect): SelectionBox {
   return { top: r.top - origin.top, bottom: r.bottom - origin.top, left: r.left - origin.left, right: r.right - origin.left };
+}
+
+/** A figure as drawn on its page's canvas, for the drag's ghost (null
+ * when the page has no canvas yet or it can't be read). */
+function figureImage(pageNode: Element, box: Frac): string | null {
+  const canvas = pageNode.querySelector("canvas");
+  if (!canvas?.width || !canvas.height) return null;
+  try {
+    const sx = box[0] * canvas.width;
+    const sy = box[1] * canvas.height;
+    const sw = (box[2] - box[0]) * canvas.width;
+    const sh = (box[3] - box[1]) * canvas.height;
+    if (sw <= 0 || sh <= 0) return null;
+    const out = document.createElement("canvas");
+    out.width = Math.round(Math.min(256, sw));
+    out.height = Math.max(1, Math.round((sh * out.width) / sw));
+    const g = out.getContext("2d");
+    if (!g) return null;
+    g.drawImage(canvas, sx, sy, sw, sh, 0, 0, out.width, out.height);
+    return out.toDataURL("image/png");
+  } catch {
+    return null;
+  }
 }
 
 /** A page fraction box in client coordinates. */
@@ -624,11 +650,13 @@ export function usePdfMarks({
   }, [reveal, paperId, onScreen, readerRef, pageEl]);
 
   const { busy, save: saveMarks } = useMarkSave(paperId);
-  const save = useCallback(
-    async (style: MarkStyle | null, color: MarkColor | null) => {
-      const cur = target;
+  /** Saves what a target marks: from the popover, or dropped from a drag
+   * (`drop`: its place; null: the chat's destination, nothing opened). */
+  const saveTarget = useCallback(
+    async (cur: Target, style: MarkStyle | null, color: MarkColor | null, drop?: DropPlace | null): Promise<boolean> => {
       const root = readerRef.current;
-      if (!cur || !root) return;
+      if (!root) return false;
+      const where = drop ? { place: drop } : drop === null ? { openCard: false } : {};
       let ok: boolean;
       if (cur.type === "text") {
         ok = await saveMarks({
@@ -636,13 +664,13 @@ export function usePdfMarks({
           style: style ?? "highlight",
           color,
           view: "pdf",
+          ...where,
           groups: async () => {
             const r = await placeText(cur.fragments);
             if (!r) return null;
             return groupPieces(r.placed);
           },
         });
-        if (ok) window.getSelection()?.removeAllRanges();
       } else if (cur.type === "translation") {
         const piece = cur.piece;
         ok = await saveMarks({
@@ -650,13 +678,13 @@ export function usePdfMarks({
           style: style ?? "highlight",
           color,
           view: "pdf",
+          ...where,
           groups: async () => {
             const at = await cardSection(piece);
             if (!at) return null;
             return [{ section: at.section, pieces: [piece], lang: piece.lang, source_ref: piece.source_ref }];
           },
         });
-        if (ok) window.getSelection()?.removeAllRanges();
       } else if (cur.type === "object") {
         const b = cur.block;
         const piece = objectPiece(cur.kind, cur.page, b, blocksRef.current[cur.page] ?? NO_BLOCKS);
@@ -664,6 +692,7 @@ export function usePdfMarks({
           kind: cur.kind,
           color,
           view: "pdf",
+          ...where,
           groups: () => [{ section: b.section, pieces: [piece] }],
         });
       } else {
@@ -673,7 +702,7 @@ export function usePdfMarks({
         const blocks = cur.result
           ? [blocksRef.current[cur.page] ?? NO_BLOCKS]
           : await loadPages([cur.page]);
-        if (!blocks || paperId === null) return;
+        if (!blocks || paperId === null) return false;
         const pageBlocks = blocks[0]!;
         const base =
           cur.result ??
@@ -696,10 +725,112 @@ export function usePdfMarks({
           },
         });
       }
-      if (ok) setTarget(null);
+      return ok;
     },
-    [target, readerRef, saveMarks, loadPages, pageEl, blocksRef, placeText, cardSection, paperId],
+    [readerRef, saveMarks, loadPages, pageEl, blocksRef, placeText, cardSection, paperId],
   );
+  const save = useCallback(
+    async (style: MarkStyle | null, color: MarkColor | null) => {
+      const cur = target;
+      if (!cur || !(await saveTarget(cur, style, color))) return;
+      if (cur.type === "text" || cur.type === "translation") window.getSelection()?.removeAllRanges();
+      setTarget(null);
+    },
+    [target, saveTarget],
+  );
+
+  // H5b.1 drag to note: a press on the selected words, or on a figure,
+  // that moves drags it into a note (`markDrag/controller`), as in the
+  // HTML reader. The mark is drawn in the remembered style and the pen's
+  // colour. The pages are in this document: no frame.
+  const saveTargetRef = useRef(saveTarget);
+  useEffect(() => {
+    saveTargetRef.current = saveTarget;
+  }, [saveTarget]);
+  useEffect(() => {
+    const root = readerRef.current;
+    if (paperId === null || !root) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 || !e.isPrimary || penRef.current || boxOnRef.current) return;
+      const el = e.target instanceof Element ? e.target : null;
+      // A corner button, a 文 marker: their own.
+      if (!el || !root.contains(el) || el.closest("button, a, input, textarea, [contenteditable=true]")) return;
+      const sel = window.getSelection();
+      const range = sel && !sel.isCollapsed && sel.rangeCount ? sel.getRangeAt(0) : null;
+      const inSel =
+        range !== null &&
+        root.contains(range.commonAncestorContainer) &&
+        Array.from(range.getClientRects()).some(
+          (r) => e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2,
+        );
+      let grabbed: Target;
+      let quote: string;
+      let image: string | null = null;
+      let rect: () => DOMRect | null;
+      if (range && inSel) {
+        const fragments = selectionFragments(range, root);
+        const pieces = piecesFromFragments(fragments, blocksRef.current);
+        quote = range.toString().replace(/\s+/g, " ").trim();
+        if (!pieces.length || pieces.length > MAX_MARK_PARAGRAPHS || !quote) return;
+        const captured = range.cloneRange();
+        grabbed = { type: "text", range: captured, fragments, keyboard: false, box: NO_BOX };
+        rect = () => {
+          const r = captured.getBoundingClientRect();
+          return new DOMRect(r.left, r.top, r.width, Math.min(r.height, 60));
+        };
+      } else {
+        const pageNode = el.closest<HTMLElement>(PAGE);
+        if (!pageNode) return;
+        const page = Number(pageNode.dataset.pageNumber) - 1;
+        const list = blocksRef.current[page] ?? NO_BLOCKS;
+        const pr = pageNode.getBoundingClientRect();
+        const x = (e.clientX - pr.left) / (pr.width || 1);
+        const y = (e.clientY - pr.top) / (pr.height || 1);
+        const fig = list.find(
+          (b) => FIGURE_TYPES.has(b.type) && x >= b.box[0] && x <= b.box[2] && y >= b.box[1] && y <= b.box[3],
+        );
+        if (!fig) return;
+        quote = captionFor(list, fig).slice(0, 60);
+        image = figureImage(pageNode, fig.box);
+        grabbed = { type: "object", kind: "figure", page, block: fig, box: NO_BOX };
+        rect = () => {
+          const node = pageEl(page);
+          if (!node) return null;
+          const c = fracToClient(fig.box, node.getBoundingClientRect());
+          return new DOMRect(c.left, c.top, c.right - c.left, Math.min(c.bottom - c.top, 60));
+        };
+      }
+      // Keep the selection (no new one starts) and no native drag.
+      e.preventDefault();
+      setTarget(null);
+      const marks = useMarksStore.getState();
+      const style = grabbed.type === "text" ? marks.markStyle : null;
+      const color = marks.penColor;
+      armMarkDrag(
+        {
+          kind: grabbed.type === "text" ? "text" : "figure",
+          paperId,
+          quote,
+          image,
+          color,
+          sourceRect: rect,
+          drop: async (place) => {
+            const ok = await saveTargetRef.current(grabbed, style, color, place);
+            if (ok && grabbed.type === "text") clearIfStill(document, grabbed.range);
+            return ok;
+          },
+          done: ({ clicked }) => {
+            // A click on the selection (no drag) lets it go, as a click does.
+            if (clicked && grabbed.type === "text") window.getSelection()?.removeAllRanges();
+          },
+        },
+        e,
+        null,
+      );
+    };
+    root.addEventListener("pointerdown", onPointerDown, true);
+    return () => root.removeEventListener("pointerdown", onPointerDown, true);
+  }, [paperId, readerRef, blocksRef, pageEl]);
 
   const ctx = useMemo<PdfMarksApi | null>(
     () =>
