@@ -56,7 +56,11 @@ beforeEach(() => {
   vi.mocked(listPaperBlocks).mockReset();
   vi.mocked(listPaperBlocks).mockResolvedValue([...BLOCKS, FIG, CAP]);
   stubRangeGeometry();
-  Range.prototype.getClientRects = () => [new DOMRect(30, 40, 270, 16)] as unknown as DOMRectList;
+  // Each piece of a range: the box of the span it starts in.
+  Range.prototype.getClientRects = function (this: Range) {
+    const el = this.startContainer.parentElement;
+    return [el ? el.getBoundingClientRect() : new DOMRect(30, 40, 270, 16)] as unknown as DOMRectList;
+  };
 });
 afterEach(() => window.getSelection()?.removeAllRanges());
 
@@ -92,6 +96,19 @@ describe("PDF drag to note", () => {
     });
     // Filed: the selection goes.
     expect(window.getSelection()!.isCollapsed).toBe(true);
+  });
+
+  it("the ghost reads a selection across lines with a space where the line breaks", async () => {
+    render(<Reader />);
+    layOut();
+    await waitFor(() => expect(listPaperBlocks).toHaveBeenCalledWith(3, 0));
+    const range = document.createRange();
+    range.setStart(screen.getByTestId("s1").firstChild!, 0);
+    range.setEnd(screen.getByTestId("s3").firstChild!, "Next line".length);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    fireEvent.pointerDown(screen.getByTestId("s1"), { clientX: 60, clientY: 45, isPrimary: true, button: 0 });
+    expect(source().quote).toBe("Robots learn from demos. Next line");
   });
 
   it("a press on a figure arms a figure drag that files the figure whole", async () => {

@@ -770,7 +770,13 @@ export function usePdfMarks({
       if (range && inSel) {
         const fragments = selectionFragments(range, root);
         const pieces = piecesFromFragments(fragments, blocksRef.current);
-        quote = range.toString().replace(/\s+/g, " ").trim();
+        // As the mark will read: the text layer's line breaks are no
+        // characters, so the pieces' words, not the range's text.
+        quote = pieces
+          .map((p) => p.quote)
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
         if (!pieces.length || pieces.length > MAX_MARK_PARAGRAPHS || !quote) return;
         const captured = range.cloneRange();
         grabbed = { type: "text", range: captured, fragments, keyboard: false, box: NO_BOX };
