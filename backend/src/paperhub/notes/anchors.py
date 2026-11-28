@@ -21,6 +21,7 @@ actor ``system`` inside one transaction per paper.
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 from typing import Any
 
@@ -90,24 +91,72 @@ def _common_prefix(a: str, b: str) -> int:
 def _pick(text: str, starts: list[int], length: int, piece: _Piece,
           hint: int) -> int:
     """The best of several occurrences: matching context, then nearest."""
+    return _pick_span(text, [(s, s + length) for s in starts], piece, hint)[0]
+
+
+def _pick_span(text: str, spans: list[tuple[int, int]], piece: _Piece,
+               hint: int) -> tuple[int, int]:
+    """The best of several matches (of any length): matching context, then
+    nearest."""
     prefix = _normalise(str(piece.get("prefix") or ""))[0]
     suffix = _normalise(str(piece.get("suffix") or ""))[0]
-    old = hint
 
-    def score(s: int) -> tuple[int, int]:
+    def score(span: tuple[int, int]) -> tuple[int, int]:
+        s, e = span
         before = _normalise(text[max(0, s - len(prefix) - 8):s])[0]
-        after = _normalise(text[s + length:s + length + len(suffix) + 8])[0]
+        after = _normalise(text[e:e + len(suffix) + 8])[0]
         ctx = (_common_suffix(before, prefix) if prefix else 0) + (
             _common_prefix(after, suffix) if suffix else 0)
-        return (-ctx, abs(s - old))
+        return (-ctx, abs(s - hint))
 
-    return min(starts, key=score)
+    return min(spans, key=score)
+
+
+# An unresolved cross-reference as the reader showed it before the page-PDF
+# .aux filled it in ("Eq. [eq:ttt_output]"); once resolved it reads "2",
+# "(4)" or, through \cref, "Section F.2" - at most three short words.
+_REF_LABEL = re.compile(r"\[[A-Za-z][\w-]*:[^\]\s]+\]")
+_REF_TEXT = r"\S{1,12}(?:\s+\S{1,12}){0,2}?"
+# A long quote whose middle changed (a figure renumbered by the .aux) is
+# found by its unchanged head and tail when the span keeps its length.
+_ENDS_MIN_QUOTE = 60
+_ENDS = 24
+_ENDS_SLACK = 0.2
+
+
+def _label_pattern(quote: str) -> re.Pattern[str] | None:
+    """The quote as a pattern with each unresolved label standing for its
+    resolved text, blind to whitespace; None without a label."""
+    parts = _REF_LABEL.split(quote)
+    if len(parts) == 1:
+        return None
+    body = _REF_TEXT.join(re.sub(r"(?:\\\s)+", r"\\s+", re.escape(p))
+                          for p in parts)
+    return re.compile(body)
+
+
+def _by_ends(text: str, quote: str) -> list[tuple[int, int]]:
+    """Spans that start with the quote's head and end with its tail, their
+    length within ``_ENDS_SLACK`` of the quote's; none for a short quote."""
+    if len(quote) < _ENDS_MIN_QUOTE:
+        return []
+    head, tail = quote[:_ENDS], quote[-_ENDS:]
+    lo = int(len(quote) * (1 - _ENDS_SLACK))
+    hi = int(len(quote) * (1 + _ENDS_SLACK))
+    spans: list[tuple[int, int]] = []
+    for s in _occurrences(text, head):
+        t = text.find(tail, s + lo - _ENDS, s + hi)
+        if t != -1:
+            spans.append((s, t + _ENDS))
+    return spans
 
 
 def _find(index: TextIndex, piece: _Piece, hint: int,
           ) -> tuple[int, int] | None:
     """Span of the piece's quote in the reading text: exact, then blind to
-    whitespace; among repeats the best context, then the nearest."""
+    whitespace, then with its unresolved reference labels resolved, then (a
+    long quote) by its head and tail; among repeats the best context, then
+    the nearest."""
     quote = str(piece.get("orig") or piece.get("quote") or "")
     if not quote.strip():
         return None
@@ -117,7 +166,13 @@ def _find(index: TextIndex, piece: _Piece, hint: int,
         if starts:
             s = _pick(text, starts, len(needle), piece, hint)
             return s, s + len(needle)
-    return None
+    pattern = _label_pattern(quote.strip())
+    if pattern is not None:
+        spans = [m.span() for m in pattern.finditer(text)]
+        if spans:
+            return _pick_span(text, spans, piece, hint)
+    spans = _by_ends(text, quote.strip())
+    return _pick_span(text, spans, piece, hint) if spans else None
 
 
 async def _reading_text(conn: aiosqlite.Connection, pcid: int,

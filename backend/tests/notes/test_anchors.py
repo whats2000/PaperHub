@@ -388,3 +388,66 @@ async def test_reanchor_finds_a_figure_mark_by_its_figure_anchor(conn):
     await _set_chunks(conn, [("Intro", TEXT_A), ("Method", TEXT_B)], html(False))
     assert (await reanchor_paper(conn, 1))["lost"] == 1
     assert m["id"] == lm["id"] and b and b2
+
+
+async def test_reanchor_survives_a_reference_label_resolving_to_its_number(conn):
+    """Quoted while a \ref was unresolved ("Eq. [eq:ttt_output]"); after the
+    page-PDF .aux fills it in, the reader shows "Eq. 2". Still found."""
+    before = "Gate the output from Eq. [eq:ttt_output] and the attention output."
+    after = "Gate the output from Eq. 2 and the attention output."
+    [c] = await _paper(conn, [("Intro", before)])
+    m = await _mark(conn, [_piece("output from Eq. [eq:ttt_output] and the", c, c,
+                                  "Gate the ", " attention")])
+    [c2] = await _set_chunks(conn, [("Intro", after)])
+    stats = await reanchor_paper(conn, 1)
+    assert stats["lost"] == 0 and stats["moved"] == 1
+    lm, blk = await _block(conn, m)
+    p = lm["pieces"][0]
+    assert (p["chunk_start"], p["chunk_end"]) == (c2, c2)
+    assert after[p["text_start"]:p["text_end"]] == "output from Eq. 2 and the"
+    assert lm["status"] == "ok" and "anchorLost" not in blk.props
+
+
+async def test_reanchor_reference_wildcard_never_spans_a_sentence(conn):
+    """The label stands for a short reference text only, not any run of words."""
+    before = "See Fig. [fig:arch] for the layout."
+    after = "See Fig. 3 of the appendix, which shows a different design for the layout."
+    [c] = await _paper(conn, [("Intro", before)])
+    await _mark(conn, [_piece("Fig. [fig:arch] for the layout", c, c)])
+    await _set_chunks(conn, [("Intro", after)])
+    stats = await reanchor_paper(conn, 1)
+    assert stats["lost"] == 1
+
+
+async def test_reanchor_reference_label_may_resolve_to_a_few_words(conn):
+    """\cref resolves a label to "Section F.2", not only to a number."""
+    before = "Better scalability. See [app:gpt3_extra] for more details on the data."
+    after = "Better scalability. See Section F.2 for more details on the data."
+    [c] = await _paper(conn, [("Intro", before)])
+    await _mark(conn, [_piece("See [app:gpt3_extra] for more details", c, c)])
+    await _set_chunks(conn, [("Intro", after)])
+    assert (await reanchor_paper(conn, 1))["lost"] == 0
+
+
+async def test_reanchor_long_quote_survives_a_changed_figure_number(conn):
+    """The .aux renumbered a figure ("Fig. 1" -> "Fig. 2"): a long quote whose
+    head and tail are unchanged is found again."""
+    tail = " consists of a vision-language model backbone and an action expert."
+    lead = "Pretraining for robot actions. As shown in "
+    before = lead + "Fig. 1," + tail
+    after = lead + "Fig. 2," + tail
+    [c] = await _paper(conn, [("Intro", before)])
+    m = await _mark(conn, [_piece(before, c, c)])
+    await _set_chunks(conn, [("Intro", after)])
+    assert (await reanchor_paper(conn, 1))["lost"] == 0
+    lm, _ = await _block(conn, m)
+    p = lm["pieces"][0]
+    assert after[p["text_start"]:p["text_end"]] == after
+
+
+async def test_reanchor_short_quote_with_a_changed_number_stays_lost(conn):
+    """Too short to trust its head and tail: never guessed."""
+    [c] = await _paper(conn, [("Intro", "See Fig. 1 here.")])
+    await _mark(conn, [_piece("See Fig. 1 here", c, c)])
+    await _set_chunks(conn, [("Intro", "See Fig. 2 here.")])
+    assert (await reanchor_paper(conn, 1))["lost"] == 1
