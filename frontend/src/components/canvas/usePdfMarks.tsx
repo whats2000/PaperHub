@@ -654,8 +654,8 @@ export function usePdfMarks({
    * (`drop`: its place; null: the chat's destination, nothing opened). */
   const saveTarget = useCallback(
     async (cur: Target, style: MarkStyle | null, color: MarkColor | null, drop?: DropPlace | null): Promise<boolean> => {
-      const root = readerRef.current;
-      if (!root) return false;
+      // A drop may come after the reader has left (another paper sprang
+      // in): what it marks was read when the drag started.
       const where = drop ? { place: drop } : drop === null ? { openCard: false } : {};
       let ok: boolean;
       if (cur.type === "text") {
@@ -702,7 +702,8 @@ export function usePdfMarks({
         const blocks = cur.result
           ? [blocksRef.current[cur.page] ?? NO_BLOCKS]
           : await loadPages([cur.page]);
-        if (!blocks || paperId === null) return false;
+        const root = readerRef.current;
+        if (!blocks || paperId === null || !root) return false;
         const pageBlocks = blocks[0]!;
         const base =
           cur.result ??

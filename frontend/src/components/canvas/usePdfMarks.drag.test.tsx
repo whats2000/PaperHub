@@ -111,6 +111,19 @@ describe("PDF drag to note", () => {
     expect(source().quote).toBe("Robots learn from demos. Next line");
   });
 
+  it("a drop after the reader left (another paper sprang in) still files the mark", async () => {
+    const { unmount } = render(<Reader />);
+    layOut();
+    await waitFor(() => expect(listPaperBlocks).toHaveBeenCalledWith(3, 0));
+    select();
+    fireEvent.pointerDown(screen.getByTestId("s1"), { clientX: 60, clientY: 45, isPrimary: true, button: 0 });
+    const s = source();
+    unmount();
+    await expect(s.drop({ notePaperId: 4, after: null })).resolves.toBe(true);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0]![0]).toMatchObject({ view: "pdf", note_paper_id: 4, section_key: "1 Introduction" });
+  });
+
   it("a press on a figure arms a figure drag that files the figure whole", async () => {
     render(<Reader />);
     layOut();
