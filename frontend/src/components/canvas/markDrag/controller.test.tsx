@@ -204,6 +204,23 @@ describe("a drag from the reader", () => {
     expect(screen.getByText("Drop it in a note · Esc to cancel")).toBeTruthy();
   });
 
+  it("near the window's right or bottom edge the ghost sits on the pointer's other side, inside the window", () => {
+    setUpDom();
+    render(<MarkDragLayer />);
+    start(source());
+    act(() => {
+      document.dispatchEvent(pointer("pointermove", window.innerWidth - 20, window.innerHeight - 10));
+    });
+    const ghost = document.querySelector<HTMLElement>("[data-mark-drag-ghost]")!;
+    expect(ghost.style.transform).toBe(
+      `translate(calc(${window.innerWidth - 34}px - 100%), calc(${window.innerHeight - 24}px - 100%))`,
+    );
+    act(() => {
+      document.dispatchEvent(pointer("pointermove", 150, 560));
+    });
+    expect(ghost.style.transform).toBe("translate(164px, 574px)");
+  });
+
   it("a cancel whose source is no longer shown (another paper sprang in) flies back to the reader", () => {
     setUpDom();
     const body = document.createElement("div");

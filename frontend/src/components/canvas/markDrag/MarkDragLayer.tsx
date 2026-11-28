@@ -14,6 +14,12 @@ import { destinationPaper } from "@/store/markDest";
 import { FLY_MS, SINK_MS, useMarkDragStore, type DragView } from "./controller";
 import "./markDrag.css";
 
+/** The ghost's largest box (its `max-w`; a hint of up to four lines, or a
+ * figure's image above it), to keep it inside the window. */
+const GHOST_MAX_W = 230;
+const GHOST_MAX_H_TEXT = 110;
+const GHOST_MAX_H_FIGURE = 260;
+
 function useHint(d: DragView): string {
   const { t } = useTranslation("notes");
   const target = d.target;
@@ -68,10 +74,15 @@ function Ghost({ d }: { d: DragView }) {
     }, phase === "sink" ? SINK_MS : FLY_MS);
     return () => clearTimeout(id);
   }, [go, d.phase]);
+  // Below right of the pointer; where that would leave the window (the
+  // notes tabs at its right edge, the end of a note), on its other side.
+  const left = d.x + 14 + GHOST_MAX_W > window.innerWidth - 8 ? `calc(${d.x - 14}px - 100%)` : `${d.x + 14}px`;
+  const tall = d.kind === "figure" && d.image ? GHOST_MAX_H_FIGURE : GHOST_MAX_H_TEXT;
+  const top = d.y + 14 + tall > window.innerHeight - 8 ? `calc(${d.y - 14}px - 100%)` : `${d.y + 14}px`;
   const transform =
     leaving && go && d.to
       ? `translate(${d.to.x - 40}px, ${d.to.y - 16}px) scale(${d.phase === "sink" ? 0.4 : 0.55})`
-      : `translate(${d.x + 14}px, ${d.y + 14}px)`;
+      : `translate(${left}, ${top})`;
   const dot = <span aria-hidden className="block size-2.5 shrink-0 rounded-full" style={{ background: `var(--hl-${d.color})` }} />;
   return (
     <div
