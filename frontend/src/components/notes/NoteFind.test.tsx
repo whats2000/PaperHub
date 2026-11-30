@@ -628,3 +628,35 @@ describe("the find bar under the notes toolbar", () => {
     expect(screen.getByTestId("note-editor")).toContainElement(bar);
   });
 });
+
+describe("find reaches a folded long quote (H5b.1 long quote)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("Ctrl+F for a word in the folded middle expands that quote", async () => {
+    // jsdom has no layout: the quote wraps to 20 lines of 21 px.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.matches("[data-quote-text]") ? new DOMRect(0, 0, 400, 20 * 21) : new DOMRect();
+    });
+    const text = "first words of the quote " + "filler ".repeat(60) + "hiddenword " + "filler ".repeat(30) + "last words";
+    seed([
+      para("p1", "intro"),
+      blk("q2", {
+        type: "paperQuote",
+        props: { markId: "mk_2", color: "pink", kind: "text", quote: text, pieces: [{ quote: text }], source: {} },
+        text,
+      }),
+    ]);
+    const pm = mount();
+    await screen.findByText("intro");
+    expect(await screen.findByRole("button", { name: /more lines · Show all/ })).toBeTruthy();
+    act(() => {
+      ctrlF(pm);
+    });
+    typeQuery("hiddenword");
+    expect(count()).toBe("1 / 1");
+    expect(await screen.findByRole("button", { name: "Collapse quote" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /more lines · Show all/ })).toBeNull();
+  });
+});

@@ -26,6 +26,7 @@ import { setAtomCaret } from "./atomCaret";
 import { findMatches, setFindMatches, type FindMatch } from "./noteFind";
 import { foldersHiding, type FoldNode } from "./folds";
 import { foldedRanges } from "./partsDecorations";
+import { revealQuoteHit } from "./blocks/quoteReveal";
 import { partRequests } from "./tableCaptions";
 
 interface FindEditor {
@@ -86,7 +87,7 @@ export function NoteFindBar({
 
   /** Makes match `i` the current one: unfolded, selected, in view. */
   const show = useCallback(
-    (list: FindMatch[], i: number) => {
+    (list: FindMatch[], i: number, q: string) => {
       const v = view();
       const m = list[i];
       if (m && cardPart === null) {
@@ -96,6 +97,13 @@ export function NoteFindBar({
       }
       setFindMatches(v, list, m ? i : -1);
       if (!m) return;
+      // A hit in a long quote's folded middle expands that quote (its
+      // matches are one per occurrence, all naming the same block).
+      if (m.kind === "block") {
+        const nth = list.slice(0, i).filter((o) => o.kind === "block" && o.from === m.from).length;
+        const el = v.dom.querySelector(".ph-find-current");
+        if (el) revealQuoteHit(el, q, nth);
+      }
       const inPart = m.kind === "caption" || m.kind === "notes";
       if (m.kind === "block") setAtomCaret(v, m.from, "before");
       else if (!inPart) {
@@ -126,7 +134,7 @@ export function NoteFindBar({
       const i = list.length ? Math.max(0, list.findIndex((m) => m.to > from)) : -1;
       setMatches(list);
       setCurrent(i);
-      show(list, i);
+      show(list, i, q);
     },
     [compute, show, startSel],
   );
@@ -136,9 +144,9 @@ export function NoteFindBar({
       if (!matches.length) return;
       const i = (current + dir + matches.length) % matches.length;
       setCurrent(i);
-      show(matches, i);
+      show(matches, i, query);
     },
-    [matches, current, show],
+    [matches, current, show, query],
   );
 
   // Edits while the bar is open: the matches follow, the current one kept

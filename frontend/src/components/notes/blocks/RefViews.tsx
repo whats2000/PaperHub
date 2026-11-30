@@ -12,6 +12,7 @@ import { quoteToKatexHtml } from "@/lib/quoteMath";
 import { CropImage } from "./CropImage";
 import { markPieces, type MarkProps } from "./markProps";
 import { PaperRefFrame } from "./PaperRefFrame";
+import { QuoteFold } from "./QuoteFold";
 
 interface ViewProps {
   id: string;
@@ -34,11 +35,9 @@ export function PaperQuoteView({ id, props }: ViewProps) {
     >
       {/* A stroke across paragraphs keeps its paragraph breaks; its $…$
           math (from the HTML view's reading text) is drawn, not shown raw.
-          quoteToKatexHtml escapes the text. */}
-      <blockquote
-        className="m-0 whitespace-pre-line font-paper text-[14px] leading-normal text-muted-foreground [&_.katex-display]:my-1"
-        dangerouslySetInnerHTML={{ __html: quoteHtml }}
-      />
+          quoteToKatexHtml escapes the text. A quote over 8 lines shows its
+          head and tail (QuoteFold). */}
+      <QuoteFold html={quoteHtml} className="font-paper text-[14px] leading-normal text-muted-foreground" />
     </PaperRefFrame>
   );
 }
