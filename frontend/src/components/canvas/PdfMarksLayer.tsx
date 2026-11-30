@@ -80,8 +80,7 @@ function markStyle(d: Pick<Drawn, "style" | "color" | "boxes">, box: Frac, color
       };
     case "bar": {
       // A vertical line in the margin left of the lines the mark covers.
-      const left = Math.max(0, Math.min(...d.boxes.map((b) => b[0])) - BAR_GAP - BAR_WIDTH);
-      return { ...base, left: pct(left), width: pct(BAR_WIDTH), background: c, borderRadius: 1.5 };
+      return { ...base, left: pct(barLeft(d.boxes)), width: pct(BAR_WIDTH), background: c, borderRadius: 1.5 };
     }
     default:
       return { ...base, outline: `1.5px solid color-mix(in srgb, ${c} 70%, transparent)`, outlineOffset: 1 };
@@ -117,6 +116,20 @@ interface TrMarker {
 
 const within = (b: Frac, x: number, y: number) =>
   x >= b[0] - HIT_SLOP && x <= b[2] + HIT_SLOP && y >= b[1] - HIT_SLOP && y <= b[3] + HIT_SLOP;
+
+/** Where a bar mark's line sits: left of the lines it covers. */
+function barLeft(boxes: readonly Frac[]): number {
+  return Math.max(0, Math.min(...boxes.map((b) => b[0])) - BAR_GAP - BAR_WIDTH);
+}
+
+/** The box of a mark under the point: one of its lines, or for a bar mark
+ * also the bar itself beside a line (the part the reader sees and clicks). */
+function boxAt(d: Pick<Drawn, "style" | "boxes">, x: number, y: number): number {
+  const i = d.boxes.findIndex((b) => within(b, x, y));
+  if (i >= 0 || d.style !== "bar" || d.boxes.length === 0) return i;
+  const left = barLeft(d.boxes);
+  return d.boxes.findIndex((b) => within([left, b[1], left + BAR_WIDTH, b[3]], x, y));
+}
 
 /** One page's marks layer: the marks, the corner mark buttons, the Box
  * tool's drag surface. Rendered inside react-pdf's `<Page>`. */
@@ -263,7 +276,7 @@ export function PdfMarksPage({
       if (!c?.visible) return null;
       let hit: { id: string; piece: number | null } | null = null;
       for (const d of list) {
-        const i = d.boxes.findIndex((b) => within(b, x, y));
+        const i = boxAt(d, x, y);
         if (i >= 0) hit = { id: d.id, piece: d.boxPiece[i] ?? null };
       }
       return hit;

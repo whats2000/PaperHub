@@ -57,6 +57,8 @@ export const MARK_COLORS: readonly MarkColor[] = Object.keys(DEFAULT_PALETTE);
 /** A bar sits this far left of the lines it covers, this wide. */
 const BAR_GAP = 7;
 const BAR_WIDTH = 3;
+/** A 3px bar is hard to hit: it takes clicks this many px either side. */
+const BAR_HIT_SLOP = 3;
 /** A palette key safe to put in a CSS selector / custom property name. */
 const SAFE_KEY = /^[\w-]+$/;
 
@@ -313,6 +315,9 @@ interface Drawn {
   boxes: Box[];
   /** The piece each box draws (null: the whole object). */
   boxPiece: (number | null)[];
+  /** A bar mark: its line in the margin beside each box, widened for the
+   * pointer (`BAR_HIT_SLOP` either side), so the bar itself is clickable. */
+  barHits: Box[];
 }
 
 interface Icon {
@@ -573,13 +578,17 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         layer.appendChild(el);
         d.els.push(el);
       }
-      // A bar: a vertical line in the margin beside the lines it covers (the
-      // lines stay its hit area, so a click on the words still finds it).
+      // A bar: a vertical line in the margin beside the lines it covers. The
+      // lines stay a hit area (a click on the words still finds it), and so
+      // is the bar itself, the part the reader sees and clicks.
       const bar = styles.get(id) === "bar";
-      const barLeft = bar ? Math.min(...boxes.map((b) => b.left)) - BAR_GAP - BAR_WIDTH : 0;
+      const barLeft = bar ? Math.max(0, Math.min(...boxes.map((b) => b.left)) - BAR_GAP - BAR_WIDTH) : 0;
       boxes.forEach((b, i) =>
-        place(d.els[i]!, bar ? { left: Math.max(0, barLeft), top: b.top, width: BAR_WIDTH, height: b.height } : b),
+        place(d.els[i]!, bar ? { left: barLeft, top: b.top, width: BAR_WIDTH, height: b.height } : b),
       );
+      d.barHits = bar
+        ? boxes.map((b) => ({ left: barLeft - BAR_HIT_SLOP, top: b.top, width: BAR_WIDTH + 2 * BAR_HIT_SLOP, height: b.height }))
+        : [];
     }
     const next = new Map<string, Icon>();
     for (const [key, line] of lines) {
@@ -775,6 +784,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         els,
         boxes: [],
         boxPiece: [],
+        barHits: [],
       });
     }
     index = null; // the document may change before the next sync
@@ -800,7 +810,8 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
     }
     let found: { id: string; piece: number | null } | null = null;
     for (const [id, d] of drawn) {
-      const i = d.boxes.findIndex((b) => contains(b, lx, ly));
+      let i = d.boxes.findIndex((b) => contains(b, lx, ly));
+      if (i < 0) i = d.barHits.findIndex((b) => contains(b, lx, ly));
       // A figure or equation taken whole is its one piece.
       if (i >= 0) found = { id, piece: d.whole ? 0 : (d.boxPiece[i] ?? null) };
     }

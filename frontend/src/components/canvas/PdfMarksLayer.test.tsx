@@ -224,6 +224,29 @@ describe("PDF text marks", () => {
     expect(openAt).not.toHaveBeenCalled();
   });
 
+  it("opens a bar mark's note card from a click on the bar in the margin", () => {
+    // Words at x 180..300 (page 600 wide): the bar sits at 0.288..0.292 → 172.8..175.2 px.
+    resetStores([
+      pdfMark({ style: "bar", color: "pink", pieces: [{ quote: "Robots", page: 0, block_id: "/page/0/Text/1", rects: [[0.3, 0.05, 0.5, 0.07]] }] }),
+    ]);
+    useNotesPaneStore.setState({ openAt: vi.fn(), open: false });
+    useMarkNavStore.setState({ card: null });
+    render(<Reader />);
+    layOut();
+    const page = screen.getByTestId("page-1");
+    for (const x of [174, 171]) {
+      useMarkNavStore.setState({ card: null });
+      fireEvent.pointerDown(page, { clientX: x, clientY: 48 });
+      fireEvent.click(page, { clientX: x, clientY: 48 });
+      expect(useMarkNavStore.getState().card).toMatchObject({ markId: "mk_1" });
+    }
+    // Well left of the bar: nothing.
+    useMarkNavStore.setState({ card: null });
+    fireEvent.pointerDown(page, { clientX: 150, clientY: 48 });
+    fireEvent.click(page, { clientX: 150, clientY: 48 });
+    expect(useMarkNavStore.getState().card).toBeNull();
+  });
+
   it("opens the note card on a click when the notes pane is hidden", () => {
     resetStores([
       pdfMark({

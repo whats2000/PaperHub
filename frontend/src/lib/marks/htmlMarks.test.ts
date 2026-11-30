@@ -233,6 +233,26 @@ describe("attachHtmlMarks", () => {
     expect(onHover).toHaveBeenLastCalledWith(null);
   });
 
+  it("a bar mark is clicked on its bar in the margin, a few px either side included", () => {
+    const doc = makeDoc(PAPER);
+    const onClick = vi.fn();
+    const onHover = vi.fn();
+    // "agent pose" starts at x 90: its bar is drawn at 80..83 (gap 7, width 3).
+    attachHtmlMarks(doc, opts({ marks: [mark("b", "agent pose", 102, { style: "bar", color: "pink" })], onClick, onHover }));
+    expect(rects(doc, "b")[0]!.style.left).toBe("80px");
+    for (const x of [81, 78, 85]) {
+      onClick.mockReset();
+      doc.dispatchEvent(new MouseEvent("mousemove", { clientX: x, clientY: 25, bubbles: true }));
+      expect(onHover).toHaveBeenLastCalledWith("b");
+      doc.body.dispatchEvent(new MouseEvent("click", { clientX: x, clientY: 25, bubbles: true }));
+      expect(onClick).toHaveBeenCalledWith("b", 0);
+    }
+    // Further left is the paper's text, not the mark.
+    onClick.mockReset();
+    doc.body.dispatchEvent(new MouseEvent("click", { clientX: 60, clientY: 25, bubbles: true }));
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
   it("flashes a mark", () => {
     vi.useFakeTimers();
     const doc = makeDoc(PAPER);
