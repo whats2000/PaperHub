@@ -282,6 +282,23 @@ describe("useHtmlMarks", () => {
   });
 });
 
+describe("the figure mark button", () => {
+  it("places a figure whose image lays out after the paper opened (the first screen's figure)", () => {
+    const doc = frameDoc(`<p><span id="phfig-001"></span></p><div class="center"><p><img src="t.png"></p></div>${PAPER}`);
+    const img = doc.querySelector("img")!;
+    // Not loaded yet: no box, so no button can be placed.
+    img.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+    render(<Host doc={doc} />);
+    expect(document.querySelectorAll('[data-object-mark="figure"]')).toHaveLength(0);
+    // The image loads (no scroll, no resize): the figure gets its button.
+    img.getBoundingClientRect = () => new DOMRect(12, 55, 450, 456);
+    act(() => {
+      img.dispatchEvent(new Event("load"));
+    });
+    return waitFor(() => expect(document.querySelectorAll('[data-object-mark="figure"]')).toHaveLength(1));
+  });
+});
+
 describe("the reader and the note card", () => {
   beforeEach(() => {
     useMarkNavStore.setState({ card: null, hovered: null });

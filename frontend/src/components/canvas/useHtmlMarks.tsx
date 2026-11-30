@@ -143,11 +143,19 @@ function useHtmlObjects(doc: Document | null, enabled: boolean) {
       .catch(() => undefined);
     win?.addEventListener("scroll", schedule, { passive: true });
     win?.addEventListener("resize", schedule);
+    // A figure placed before its image loaded had no box and got no button:
+    // place again when anything in the paper loads (load does not bubble,
+    // so capture) or the page's layout changes size (fonts, MathJax).
+    doc.addEventListener("load", schedule, true);
+    const layout = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    layout?.observe(doc.body);
     doc.addEventListener("mousemove", onMove);
     doc.documentElement.addEventListener("mouseleave", onLeave);
     return () => {
       clearTimeout(hideTimer);
       if (frame && win) win.cancelAnimationFrame(frame);
+      layout?.disconnect();
+      doc.removeEventListener("load", schedule, true);
       win?.removeEventListener("scroll", schedule);
       win?.removeEventListener("resize", schedule);
       doc.removeEventListener("mousemove", onMove);
