@@ -67,8 +67,11 @@ const FIGURE_SEL = 'figure, div[class^="figure"], img';
 /** A display equation (inline math stays part of the sentence's text). */
 const DISPLAY_MATH = 'mjx-container[display="true"], .math.display, math[display="block"]';
 const NOT_PAPER = ".ph-tr, [data-ph-overlay]";
+/** Set on each markable figure, so an image block that is not a `<figure>`
+ * (a teaser in `\begin{center}`) is ringed under the pen too. */
+const FIGURE_ATTR = "data-ph-figure";
 /** What a highlighter click marks whole (ringed on hover while the pen is on). */
-const PEN_OBJECTS = `figure, div[class^="figure"], ${DISPLAY_MATH}`;
+const PEN_OBJECTS = `figure, div[class^="figure"], [${FIGURE_ATTR}], ${DISPLAY_MATH}`;
 
 /** A figure or display equation a mark can take whole. */
 export interface HtmlObject {
@@ -94,6 +97,13 @@ export function figureById(doc: Document, figureId: string): HTMLElement | null 
   return anchor ? figureAfter(anchor, paperFigures(doc)) : null;
 }
 
+/** A figure's image: the element itself when the figure is a bare image
+ * block (no `<figure>` around it), else the first image inside it. */
+export function figureImage(el: HTMLElement): HTMLImageElement | null {
+  // By tag: the paper lives in an iframe, whose HTMLImageElement is its own.
+  return el.tagName === "IMG" ? (el as HTMLImageElement) : el.querySelector("img");
+}
+
 /** The paper's figures (those with a `phfig` anchor) and display
  * equations, in document order. */
 export function markableObjects(doc: Document): HtmlObject[] {
@@ -104,6 +114,7 @@ export function markableObjects(doc: Document): HtmlObject[] {
     const el = figureAfter(anchor, figures);
     if (!el || taken.has(el)) continue;
     taken.add(el);
+    el.setAttribute(FIGURE_ATTR, "");
     out.push({ key: anchor.id, el, kind: "figure", figureId: anchor.id.slice(2) });
   }
   Array.from(doc.querySelectorAll<HTMLElement>(DISPLAY_MATH))

@@ -27,7 +27,7 @@ import {
   type HtmlPiece,
 } from "@/lib/marks/anchor";
 import { MAX_MARK_PARAGRAPHS } from "@/lib/marks/limits";
-import { attachHtmlMarks, markableObjects, type HtmlMarksHandle, type HtmlObject } from "@/lib/marks/htmlMarks";
+import { attachHtmlMarks, figureImage, markableObjects, type HtmlMarksHandle, type HtmlObject } from "@/lib/marks/htmlMarks";
 import { clearIfStill, htmlPlace, translationPlace } from "@/lib/marks/pieces";
 import { inTranslation, translationSelection, type PlacedTranslationPiece } from "@/lib/marks/translationMarks";
 import { langShort } from "@/components/notes/blocks/markProps";
@@ -664,7 +664,7 @@ export function useHtmlMarks({
           kind: fig ? "figure" : "text",
           paperId,
           quote,
-          image: fig?.el.querySelector("img")?.src ?? null,
+          image: fig ? (figureImage(fig.el)?.src ?? null) : null,
           color,
           sourceRect: () => {
             const f = frameBox();

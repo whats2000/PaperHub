@@ -6,6 +6,7 @@ import {
   attachHtmlMarks,
   darkPreimage,
   darkRendered,
+  figureImage,
   markableObjects,
   type HtmlMarksOptions,
 } from "@/lib/marks/htmlMarks";
@@ -474,6 +475,41 @@ describe("figures and display equations", () => {
     expect(boxes[0]!.dataset.color).toBe("pink");
     expect(boxes[0]!.style.width).toBe("300px");
     expect(doc.getElementById(MK_STYLE_ID)!.textContent).toContain('.ph-mk[data-kind="figure"]');
+  });
+});
+
+describe("an image block that is not a <figure>", () => {
+  // A teaser in \begin{center} after \maketitle renders as an image in a
+  // paragraph, its anchor in the paragraph before.
+  const TEASER = `
+    <p><span id="phchunk-0"></span></p>
+    <p><span id="phfig-012"></span></p>
+    <div class="center"><p><img id="t" src="teaser.png" alt="image" /></p></div>
+    <p><span id="phfig-001"></span></p><figure id="f1"><img id="i1"><figcaption>Figure 1: A.</figcaption></figure>
+  `;
+
+  it("is a markable figure: the image itself, by its asset id", () => {
+    const doc = makeDoc(TEASER);
+    expect(markableObjects(doc).map((o) => [o.kind, o.figureId, o.el.id])).toEqual([
+      ["figure", "fig-012", "t"],
+      ["figure", "fig-001", "f1"],
+    ]);
+  });
+
+  it("gives its image for a drag, as a <figure> gives its own", () => {
+    const doc = makeDoc(TEASER);
+    const [teaser, fig] = markableObjects(doc);
+    expect(figureImage(teaser!.el)?.id).toBe("t");
+    expect(figureImage(fig!.el)?.id).toBe("i1");
+  });
+
+  it("is ringed under the highlighter like any figure", () => {
+    const doc = makeDoc(TEASER);
+    attachHtmlMarks(doc, opts({ pen: "yellow" }));
+    markableObjects(doc);
+    const css = doc.getElementById(MK_STYLE_ID)!.textContent ?? "";
+    const pen = css.match(/html\[[^\]]+\] :is\(([^)]*)\)/)?.[1] ?? "";
+    expect(pen.split(",").some((sel) => doc.getElementById("t")!.matches(sel.trim()))).toBe(true);
   });
 });
 
