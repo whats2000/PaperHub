@@ -20,7 +20,7 @@ import { ObjectMarkButton } from "@/components/canvas/ObjectMarkButton";
 import { useBoxDrag } from "@/components/canvas/useBoxDrag";
 import { useLeaving } from "@/components/canvas/useLeaving";
 import { PdfMarksContext } from "@/components/canvas/usePdfMarks";
-import { barBottoms } from "@/lib/marks/barSpans";
+import { barBottoms, barRadius, barSegments, type BarSegment } from "@/lib/marks/barSpans";
 import { colorHex, kindAndStyle } from "@/lib/marks/palette";
 import { useMarksStore } from "@/store/marks";
 import { EQUATION_TYPE, FIGURE_TYPES, findInPage, pageText, type Frac } from "@/lib/marks/pdfGeometry";
@@ -82,7 +82,15 @@ function markStyle(d: Pick<Drawn, "style" | "color" | "boxes">, box: Frac, color
     case "bar": {
       // A vertical line in the margin left of the lines the mark covers,
       // each line's segment reaching the next line so the bar is unbroken.
-      return { ...base, left: pct(barLeft(d.boxes)), height: pct(barBottom(d.boxes, box) - box[1]), width: pct(BAR_WIDTH), background: c, borderRadius: 1.5 };
+      const seg = barSegment(d.boxes, box);
+      return {
+        ...base,
+        left: pct(barLeft(d.boxes)),
+        height: pct(seg.bottom - box[1]),
+        width: pct(BAR_WIDTH),
+        background: c,
+        borderRadius: barRadius(seg, "1.5px"),
+      };
     }
     default:
       return { ...base, outline: `1.5px solid color-mix(in srgb, ${c} 70%, transparent)`, outlineOffset: 1 };
@@ -124,11 +132,16 @@ function barLeft(boxes: readonly Frac[]): number {
   return Math.max(0, Math.min(...boxes.map((b) => b[0])) - BAR_GAP - BAR_WIDTH);
 }
 
-/** Where a bar mark's segment beside `box` ends: at the next line when the
- * line spacing is less than a line (see `barBottoms`). */
-function barBottom(boxes: readonly Frac[], box: Frac): number {
+/** Joined bar segments overlap this much (page fraction, about 1px), so no
+ * seam shows where they meet. */
+const BAR_OVERLAP = 0.001;
+
+/** A bar mark's segment beside `box`: it reaches into the next line when
+ * the line spacing is less than a line (see `barSegments`). */
+function barSegment(boxes: readonly Frac[], box: Frac): BarSegment {
   const i = boxes.indexOf(box);
-  return i < 0 ? box[3] : barBottoms(boxes.map((b) => ({ top: b[1], bottom: b[3] })))[i]!;
+  const segs = barSegments(boxes.map((b) => ({ top: b[1], bottom: b[3] })), BAR_OVERLAP);
+  return i < 0 ? { bottom: box[3], joinUp: false, joinDown: false } : segs[i]!;
 }
 
 /** The box of a mark under the point: one of its lines, or for a bar mark

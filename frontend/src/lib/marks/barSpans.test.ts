@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { barBottoms } from "@/lib/marks/barSpans";
+import { barBottoms, barRadius, barSegments } from "@/lib/marks/barSpans";
 
 describe("barBottoms", () => {
   it("stretches each line's bar down to the next line, so the bar is one line", () => {
@@ -21,6 +21,19 @@ describe("barBottoms", () => {
         { top: 21, bottom: 35 },
       ]),
     ).toEqual([62, 46, 46]);
+  });
+
+  it("squares the corners where segments join and overlaps them, so no notch or seam shows", () => {
+    const segs = barSegments([{ top: 20, bottom: 36 }, { top: 46, bottom: 62 }, { top: 72, bottom: 88 }], 1);
+    expect(segs.map((s) => s.bottom)).toEqual([47, 73, 88]);
+    expect(segs.map((s) => [s.joinUp, s.joinDown])).toEqual([[false, true], [true, true], [true, false]]);
+    expect(segs.map((s) => barRadius(s, "1.5px"))).toEqual([
+      "1.5px 1.5px 0 0",
+      "0 0 0 0",
+      "0 0 1.5px 1.5px",
+    ]);
+    // A lone line keeps all four rounded corners.
+    expect(barRadius(barSegments([{ top: 0, bottom: 16 }])[0]!, "1.5px")).toBe("1.5px 1.5px 1.5px 1.5px");
   });
 
   it("keeps a single line as it is", () => {

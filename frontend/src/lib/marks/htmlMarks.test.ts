@@ -242,9 +242,12 @@ describe("attachHtmlMarks", () => {
     const doc = makeDoc(PAPER);
     attachHtmlMarks(doc, opts({ marks: [mark("b", "agent pose", 102, { style: "bar", color: "pink" })] }));
     const [first, second] = rects(doc, "b");
-    expect([first!.style.top, first!.style.height]).toEqual(["20px", "26px"]);
+    // The first runs 1px into the second; the joint has square corners.
+    expect([first!.style.top, first!.style.height]).toEqual(["20px", "27px"]);
     expect([second!.style.top, second!.style.height]).toEqual(["46px", "16px"]);
     expect(first!.style.left).toBe(second!.style.left);
+    expect(first!.style.borderRadius).toBe("1.5px 1.5px 0 0");
+    expect(second!.style.borderRadius).toBe("0 0 1.5px 1.5px");
   });
 
   it("a bar mark is clicked on its bar in the margin, a few px either side included", () => {

@@ -232,9 +232,12 @@ describe("PDF text marks", () => {
     render(<Reader />);
     layOut();
     const [first, second] = Array.from(document.querySelectorAll<HTMLElement>('[data-pdf-marks] [data-mark="br"]'));
-    expect(Number.parseFloat(first!.style.height)).toBeCloseTo(3, 5);
+    // Down to the next line, plus 0.1% of overlap; square corners at the joint.
+    expect(Number.parseFloat(first!.style.height)).toBeCloseTo(3.1, 5);
     expect(Number.parseFloat(second!.style.height)).toBeCloseTo(2, 5);
     expect(first!.style.left).toBe(second!.style.left);
+    expect(first!.style.borderRadius).toBe("1.5px 1.5px 0 0");
+    expect(second!.style.borderRadius).toBe("0 0 1.5px 1.5px");
   });
 
   it("opens a bar mark's note card from a click on the bar in the margin", () => {
