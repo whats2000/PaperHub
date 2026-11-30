@@ -4,7 +4,7 @@ LaTeX figures on it.
 For each paper without a page PDF: a strict pdflatex compile of its LaTeX
 source into ``asset/paper.pdf``, else the arXiv PDF (fetched once — a failure
 marker stops retries), else a lenient compile. Then every LaTeX figure
-(``env_index`` set) without a place gets ``page`` / ``bbox`` on that PDF.
+(``env_index`` / ``block_index`` set) without a place gets ``page`` / ``bbox`` on that PDF.
 PDF papers already have one (their own file) and are left alone.
 
 A LaTeX paper also keeps its compile's ``.aux`` (``asset/paper.aux``: the
@@ -84,22 +84,22 @@ def _place(cache_dir: Path, *, replace_places: bool) -> list[str]:
     them afresh (after the matcher changed); returns the ids whose place was
     added or changed. The asset is written once, after placing."""
     asset = read_paper_asset(cache_dir)
-    if asset is None or not any(f.env_index is not None for f in asset.figures):
+    if asset is None or not any(f.in_latex_source for f in asset.figures):
         return []
     if replace_places:
         cleared = replace(asset, figures=[
-            replace(f, page=None, bbox=None) if f.env_index is not None else f
+            replace(f, page=None, bbox=None) if f.in_latex_source else f
             for f in asset.figures])
         fresh = place_latex_figures(cache_dir, asset=cleared)
         if fresh is None:
             return []
         old = {f.id: (f.page, f.bbox) for f in asset.figures}
         changed = [f.id for f in fresh.figures
-                   if f.env_index is not None and (f.page, f.bbox) != old.get(f.id)]
+                   if f.in_latex_source and (f.page, f.bbox) != old.get(f.id)]
         if changed:
             write_paper_asset(fresh, cache_dir)
         return changed
-    before = {f.id for f in asset.figures if f.env_index is not None and f.page is None}
+    before = {f.id for f in asset.figures if f.in_latex_source and f.page is None}
     if not before:
         return []
     placed = place_latex_figures(cache_dir)
@@ -155,7 +155,7 @@ def unplaced_figures(cache_dir: Path) -> list[str]:
     """LaTeX figures with no place on the page PDF (warnings only)."""
     asset = read_paper_asset(Path(cache_dir))
     return [f.id for f in (asset.figures if asset else [])
-            if f.env_index is not None and f.page is None]
+            if f.in_latex_source and f.page is None]
 
 
 async def _papers(conn: aiosqlite.Connection, only: int | None) -> list[tuple[Any, ...]]:

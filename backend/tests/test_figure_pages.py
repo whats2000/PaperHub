@@ -317,3 +317,29 @@ def test_an_image_hanging_off_the_page_top_does_not_stretch_the_box(tmp_path: Pa
         pdf, [_fig("fig-006", "Real-world evaluation results on three robots.")], {})
     box = out["fig-006"][1]
     assert box is not None and box[1] >= 100
+
+
+def test_block_figures_are_placed_like_figure_environments(tmp_path: Path) -> None:
+    """A wrapfigure / teaser (block_index) is a LaTeX figure of the page PDF."""
+    from paperhub.cli.backfill_page_pdfs import unplaced_figures
+    from paperhub.pipelines.figure_pages import place_latex_figures
+    from paperhub.pipelines.page_pdf import COMPILED_PDF
+    from paperhub.pipelines.paper_asset import PaperAsset, paper_asset_dir, write_paper_asset
+
+    asset_dir = paper_asset_dir(tmp_path)
+    (asset_dir / "figures").mkdir(parents=True)
+    Image.new("RGB", (310, 200)).save(asset_dir / "figures" / "fig-004.png")
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+    page.insert_image(pymupdf.Rect(150, 200, 460, 400), stream=_png((310, 200)))
+    page.insert_textbox(pymupdf.Rect(72, 410, 540, 440),
+                        "Figure 3: Computation flow with tanh gating.", fontsize=10)
+    doc.save(asset_dir / COMPILED_PDF)
+    fig = FigureAsset("fig-004", "Computation flow with tanh gating.", None, None,
+                      "figures/fig-004.png", block_index=1)
+    write_paper_asset(PaperAsset(figures=[fig]), tmp_path)
+    assert unplaced_figures(tmp_path) == ["fig-004"]
+    placed = place_latex_figures(tmp_path)
+    assert placed is not None
+    [f] = placed.figures
+    assert f.page == 0 and f.block_index == 1

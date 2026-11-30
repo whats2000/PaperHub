@@ -42,6 +42,7 @@ import pymupdf
 from PIL import Image
 
 from paperhub.config import load_settings
+from paperhub.pipelines.figure_blocks import recognised_figures
 from paperhub.pipelines.figure_match import locate_crop
 from paperhub.pipelines.figure_merge import Merge, apply_merges, plan_merges
 from paperhub.pipelines.latex_to_asset import PanelSource, figure_envs, stage_panels
@@ -110,7 +111,21 @@ def plan_latex(
     problems: list[str] = []
     recompose: dict[str, list[PanelSource]] = {}
     at = 0
+    # Figures beyond the legacy first-image rule (paperhub-backfill-figure-
+    # blocks): an image block, or a figure environment that rule rejects.
+    # They are placed by that step; keep them as they are.
+    extra_envs: set[int] | None = None
     for f in asset.figures:
+        if f.block_index is not None:
+            kept.append(f)
+            continue
+        if f.env_index is not None and not any(e.env_index == f.env_index for e in envs):
+            if extra_envs is None:
+                extra_envs = {r.index for r in recognised_figures(latex_source_dir, flattened)
+                              if r.kind == "env"}
+            if f.env_index in extra_envs:
+                kept.append(f)
+                continue
         if f.env_index is not None:
             # Placed by an earlier run (or a current ingest): keep that place.
             # Matching by caption again could take a commented-out draft

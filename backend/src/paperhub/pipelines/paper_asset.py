@@ -31,8 +31,16 @@ class FigureAsset:
     # HTML reader (LaTeX papers): the ordinal of its figure environment in the
     # flattened source; the render puts a ``phfig-<id>`` anchor before it.
     env_index: int | None = None
+    # A LaTeX figure outside figure environments (a wrapfigure, a teaser in
+    # ``center``, ...): its ordinal among ``figure_blocks.figure_blocks``.
+    block_index: int | None = None
     # A LaTeX figure of several images: how many panels its image composes.
     panels: int | None = None
+
+    @property
+    def in_latex_source(self) -> bool:
+        """A LaTeX figure placed in the HTML reader (env or block)."""
+        return self.env_index is not None or self.block_index is not None
 
     def abs_image_path(self, source_dir: Path) -> Path:
         return paper_asset_dir(source_dir) / self.image_path
@@ -116,12 +124,14 @@ def _read_figures(raw: object, origin: Path) -> list[FigureAsset]:
         extra = raw_by_id.get(x["id"], {})
         bbox = extra.get("bbox")
         env_index = extra.get("env_index")
+        block_index = extra.get("block_index")
         panels = extra.get("panels")
         figs.append(FigureAsset(
             **x,
             bbox=(tuple(float(v) for v in bbox)  # type: ignore[arg-type]
                   if isinstance(bbox, list) and len(bbox) == 4 else None),
             env_index=env_index if isinstance(env_index, int) else None,
+            block_index=block_index if isinstance(block_index, int) else None,
             panels=panels if isinstance(panels, int) else None,
         ))
     return figs

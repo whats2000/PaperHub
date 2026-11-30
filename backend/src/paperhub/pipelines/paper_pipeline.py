@@ -52,6 +52,7 @@ from paperhub.pipelines.extract import (
     extract_pdf_page1_text,
     extract_pdf_with_headings,
 )
+from paperhub.pipelines.figure_blocks import prepare_figures
 from paperhub.pipelines.figure_merge import join_split_figures
 from paperhub.pipelines.figure_numbers import renumber_from_source
 from paperhub.pipelines.figure_pages import place_latex_figures
@@ -60,7 +61,7 @@ from paperhub.pipelines.figures import (
     rasterize_and_normalize_figures,
     strip_includegraphics_options,
 )
-from paperhub.pipelines.latex_to_asset import anchor_asset_figures, latex_source_to_asset
+from paperhub.pipelines.latex_to_asset import latex_source_to_asset
 from paperhub.pipelines.marker_blocks_to_chunks import (
     build_layout_index,
     marker_blocks_to_chunks,
@@ -86,7 +87,6 @@ from paperhub.pipelines.sentinels import (
     postprocess_sentinels,
 )
 from paperhub.pipelines.table_figures import rasterize_complex_tables
-from paperhub.pipelines.tikz_figures import rasterize_tikz_figures
 from paperhub.pipelines.title_extract import llm_extract_title
 
 logger = logging.getLogger(__name__)
@@ -371,14 +371,16 @@ class PaperPipeline:
             full_text, [c.char_start for c in chunks],
         )
         marked, _injected = inject_sentinels(full_text, starts)
-        marked, _figures = anchor_asset_figures(marked, cache_dir)
         # Pre-rasterise TikZ-drawn figures (forest/tikzpicture/etc.) to PNG
         # before pandoc sees them — pandoc has no TikZ executor and would
         # otherwise dump the raw source into the HTML (the survey taxonomy
         # leak). Failures are graceful: an un-compilable block is left
-        # as-is and the rest of the document still renders.
-        marked = rasterize_tikz_figures(
-            marked, preamble=ext.preamble, out_dir=source_path.parent,
+        # as-is and the rest of the document still renders. Then add the
+        # figures the asset lacks (wrapfigure, teaser, TikZ, ...) and anchor
+        # every figure so the reader can mark it.
+        marked, _figures = prepare_figures(
+            marked, full_text, preamble=ext.preamble,
+            resource_dir=source_path.parent, cache_dir=cache_dir,
         )
         # Rasterise pandoc-hostile tables (tabular*, \multirow, …) to images.
         marked = rasterize_complex_tables(
@@ -603,9 +605,9 @@ class PaperPipeline:
                 full_text, [c.char_start for c in chunks],
             )
             marked, _injected = inject_sentinels(full_text, starts)
-            marked, _figures = anchor_asset_figures(marked, cache_dir)
-            marked = rasterize_tikz_figures(
-                marked, preamble=ext.preamble, out_dir=source_path.parent,
+            marked, _figures = prepare_figures(
+                marked, full_text, preamble=ext.preamble,
+                resource_dir=source_path.parent, cache_dir=cache_dir,
             )
             # Rasterise pandoc-hostile tables (tabular*, \multirow, …) to images.
             marked = rasterize_complex_tables(

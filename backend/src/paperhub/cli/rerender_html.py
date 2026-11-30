@@ -30,13 +30,13 @@ from paperhub.db.migrate import apply_schema
 from paperhub.notes.anchors import reanchor_paper
 from paperhub.pipelines.chunker import map_stripped_offsets_to_original
 from paperhub.pipelines.extract import extract_latex
+from paperhub.pipelines.figure_blocks import prepare_figures
 from paperhub.pipelines.figure_numbers import renumber_from_source
 from paperhub.pipelines.figure_wrappers import unwrap_figure_wrappers
 from paperhub.pipelines.figures import (
     rasterize_and_normalize_figures,
     strip_includegraphics_options,
 )
-from paperhub.pipelines.latex_to_asset import anchor_asset_figures
 from paperhub.pipelines.mathjax_macros import MacroValue, extract_macros_from_dir
 from paperhub.pipelines.page_pdf import compiled_aux
 from paperhub.pipelines.renderer import (
@@ -50,7 +50,6 @@ from paperhub.pipelines.sentinels import (
     postprocess_sentinels,
 )
 from paperhub.pipelines.table_figures import rasterize_complex_tables
-from paperhub.pipelines.tikz_figures import rasterize_tikz_figures
 
 _LOG = logging.getLogger("paperhub.rerender_html")
 
@@ -119,7 +118,6 @@ async def _rerender_one(
     full_text = flat_path.read_text(encoding="utf-8")  # noqa: ASYNC240
     starts = map_stripped_offsets_to_original(full_text, stripped_starts)
     marked, _injected = inject_sentinels(full_text, starts)
-    marked, figures_anchored = anchor_asset_figures(marked, source_dir)
 
     # Recover author macros + paper preamble from the original source tree
     # (the body-only flattened .tex doesn't carry the preamble) so \vx,
@@ -139,9 +137,12 @@ async def _rerender_one(
         _LOG.debug("pcid=%d: preamble recovery failed", pcid, exc_info=True)
 
     # Pre-rasterise TikZ-drawn figures so pandoc embeds them as <img>
-    # instead of dumping raw TikZ source (the survey taxonomy leak).
-    marked = rasterize_tikz_figures(
-        marked, preamble=preamble, out_dir=resource_dir,
+    # instead of dumping raw TikZ source (the survey taxonomy leak), add the
+    # figures the asset lacks (wrapfigure, teaser, TikZ, ...) and anchor
+    # every figure so the reader can mark it.
+    marked, figures_anchored = prepare_figures(
+        marked, full_text, preamble=preamble,
+        resource_dir=resource_dir, cache_dir=source_dir,
     )
     # Rasterise pandoc-hostile tables (tabular*, \multirow, …) to images.
     marked = rasterize_complex_tables(

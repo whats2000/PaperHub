@@ -190,3 +190,26 @@ def test_main_caption_drops_every_cite_command(tmp_path: Path) -> None:
 
     assert main_caption(r"\caption{ORLM \autocite{huang2024orlm}}") == "ORLM"
     assert main_caption(r"\caption{A \parencite[p.~3]{x} and \textcite{y}.}") == "A and ."
+
+
+def test_plan_latex_keeps_figures_found_outside_the_first_image_rule(
+    tmp_path: Path,
+) -> None:
+    """A wrapfigure (block_index) and a figure environment whose first image
+    is commented out are not the legacy rule's figures: they stay as they
+    are, never a mismatch."""
+    for n in "abw":
+        (tmp_path / f"{n}.png").write_bytes(_PNG)
+    flat = FLAT + (r"\begin{figure}" "\n" r"% \includegraphics{gone}" "\n"
+                   r"\includegraphics{b}\caption{Late.}\end{figure}" "\n"
+                   r"\begin{wrapfigure}{r}{3cm}\includegraphics{w}\caption{Wrap.}"
+                   r"\end{wrapfigure}" "\n")
+    (tmp_path / "c.png").write_bytes(_PNG)
+    asset = PaperAsset(figures=[
+        FigureAsset("fig-001", "First.", None, None, "figures/fig-001.png", env_index=0),
+        FigureAsset("fig-003", "Third.", None, None, "figures/fig-003.png", env_index=2),
+        FigureAsset("fig-004", "Late.", None, None, "figures/fig-004.png", env_index=3),
+        FigureAsset("fig-005", "Wrap.", None, None, "figures/fig-005.png", block_index=0),
+    ])
+    plan = plan_latex(asset, tmp_path, flat)
+    assert plan.status == "unchanged", plan.problems

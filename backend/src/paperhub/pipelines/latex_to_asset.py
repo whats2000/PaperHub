@@ -39,9 +39,7 @@ from paperhub.pipelines.paper_asset import (
     PaperAsset,
     SectionAsset,
     paper_asset_dir,
-    read_paper_asset,
 )
-from paperhub.pipelines.sentinels import inject_figure_sentinels
 
 logger = logging.getLogger(__name__)
 
@@ -234,15 +232,6 @@ def figure_panels(env_body: str, latex_source_dir: Path) -> list[PanelSource]:
             new_row=bool(i and _ROW_BREAK_RE.search(before)), label=label,
         ))
     return panels
-
-
-def anchor_asset_figures(marked: str, cache_dir: Path) -> tuple[str, set[str]]:
-    """Put each asset figure's ``phfig`` sentinel before its environment in
-    the (chunk-sentinel-marked) render source; returns the anchored ids."""
-    asset = read_paper_asset(cache_dir)
-    figures = [(f.id, f.env_index) for f in (asset.figures if asset else [])
-               if f.env_index is not None]
-    return inject_figure_sentinels(marked, figure_env_starts(marked), figures)
 
 
 def _section_map(flattened_text: str) -> list[tuple[int, str]]:

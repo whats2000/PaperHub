@@ -247,7 +247,7 @@ def locate_latex_figures(
 
 def place_latex_figures(cache_dir: Path, asset: PaperAsset | None = None) -> PaperAsset | None:
     """The paper's asset (``asset``, else the one on disk) with its LaTeX
-    figures (``env_index`` set) placed on the page PDF: ``page`` and ``bbox``
+    figures (``env_index`` / ``block_index`` set) placed on the page PDF: ``page`` and ``bbox``
     filled for each one found. None when the paper has no asset or no page
     PDF. Does not write."""
     if asset is None:
@@ -255,7 +255,7 @@ def place_latex_figures(cache_dir: Path, asset: PaperAsset | None = None) -> Pap
     pdf = page_pdf_path(cache_dir)
     if asset is None or pdf is None:
         return None
-    latex = [f for f in asset.figures if f.env_index is not None]
+    latex = [f for f in asset.figures if f.in_latex_source]
     sizes: dict[str, tuple[int, int]] = {}
     for f in latex:
         try:

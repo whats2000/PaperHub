@@ -425,6 +425,26 @@ def _compile_tikz_to_png(
     return True
 
 
+def tikz_unit_png(index: int) -> str:
+    """The png the ``index``-th unit (1-based) of :func:`tikz_units` renders to."""
+    return f"tikz-fig-{index:03d}.png"
+
+
+def tikz_units(tex: str) -> list[tuple[int, int, bool]]:
+    """``(start, end, is_loop)`` of every TikZ drawing rendered as one image,
+    in document order: a top-level ``\\foreach`` holding TikZ envs, or a TikZ
+    env outside such a loop. The n-th (1-based) renders to
+    :func:`tikz_unit_png` ``(n)``."""
+    env_spans = _tikz_env_spans(tex)
+    loop_spans = _foreach_spans(tex, env_spans)
+    # An env inside a loop belongs to it.
+    units = [(s, e, True) for s, e in loop_spans] + [
+        (s, e, False) for s, e in env_spans
+        if not any(ls <= s < le for ls, le in loop_spans)
+    ]
+    return sorted(units)
+
+
 def rasterize_tikz_figures(
     tex: str,
     *,
@@ -469,21 +489,14 @@ def rasterize_tikz_figures(
 
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    env_spans = _tikz_env_spans(tex)
-    loop_spans = _foreach_spans(tex, env_spans)
-    # Each unit is (start, end, is_loop); an env inside a loop belongs to it.
-    units = [(s, e, True) for s, e in loop_spans] + [
-        (s, e, False) for s, e in env_spans
-        if not any(ls <= s < le for ls, le in loop_spans)
-    ]
-    units.sort()
+    units = tikz_units(tex)
 
     parts: list[str] = []
     last_end = 0
     for i, (start, end, is_loop) in enumerate(units, start=1):
         parts.append(tex[last_end:start])
         env = tex[start:end]
-        png_name = f"tikz-fig-{i:03d}.png"
+        png_name = tikz_unit_png(i)
         png_path = out_dir / png_name
         success = _compile_tikz_to_png(
             env,
@@ -509,4 +522,4 @@ def rasterize_tikz_figures(
     return "".join(parts)
 
 
-__all__ = ["rasterize_tikz_figures"]
+__all__ = ["rasterize_tikz_figures", "tikz_unit_png", "tikz_units"]
