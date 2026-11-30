@@ -20,6 +20,7 @@ import { ObjectMarkButton } from "@/components/canvas/ObjectMarkButton";
 import { useBoxDrag } from "@/components/canvas/useBoxDrag";
 import { useLeaving } from "@/components/canvas/useLeaving";
 import { PdfMarksContext } from "@/components/canvas/usePdfMarks";
+import { barBottoms } from "@/lib/marks/barSpans";
 import { colorHex, kindAndStyle } from "@/lib/marks/palette";
 import { useMarksStore } from "@/store/marks";
 import { EQUATION_TYPE, FIGURE_TYPES, findInPage, pageText, type Frac } from "@/lib/marks/pdfGeometry";
@@ -79,8 +80,9 @@ function markStyle(d: Pick<Drawn, "style" | "color" | "boxes">, box: Frac, color
         ].join(", "),
       };
     case "bar": {
-      // A vertical line in the margin left of the lines the mark covers.
-      return { ...base, left: pct(barLeft(d.boxes)), width: pct(BAR_WIDTH), background: c, borderRadius: 1.5 };
+      // A vertical line in the margin left of the lines the mark covers,
+      // each line's segment reaching the next line so the bar is unbroken.
+      return { ...base, left: pct(barLeft(d.boxes)), height: pct(barBottom(d.boxes, box) - box[1]), width: pct(BAR_WIDTH), background: c, borderRadius: 1.5 };
     }
     default:
       return { ...base, outline: `1.5px solid color-mix(in srgb, ${c} 70%, transparent)`, outlineOffset: 1 };
@@ -122,13 +124,21 @@ function barLeft(boxes: readonly Frac[]): number {
   return Math.max(0, Math.min(...boxes.map((b) => b[0])) - BAR_GAP - BAR_WIDTH);
 }
 
+/** Where a bar mark's segment beside `box` ends: at the next line when the
+ * line spacing is less than a line (see `barBottoms`). */
+function barBottom(boxes: readonly Frac[], box: Frac): number {
+  const i = boxes.indexOf(box);
+  return i < 0 ? box[3] : barBottoms(boxes.map((b) => ({ top: b[1], bottom: b[3] })))[i]!;
+}
+
 /** The box of a mark under the point: one of its lines, or for a bar mark
  * also the bar itself beside a line (the part the reader sees and clicks). */
 function boxAt(d: Pick<Drawn, "style" | "boxes">, x: number, y: number): number {
   const i = d.boxes.findIndex((b) => within(b, x, y));
   if (i >= 0 || d.style !== "bar" || d.boxes.length === 0) return i;
   const left = barLeft(d.boxes);
-  return d.boxes.findIndex((b) => within([left, b[1], left + BAR_WIDTH, b[3]], x, y));
+  const ends = barBottoms(d.boxes.map((b) => ({ top: b[1], bottom: b[3] })));
+  return d.boxes.findIndex((b, j) => within([left, b[1], left + BAR_WIDTH, ends[j]!], x, y));
 }
 
 /** One page's marks layer: the marks, the corner mark buttons, the Box

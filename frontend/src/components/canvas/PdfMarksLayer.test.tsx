@@ -224,6 +224,19 @@ describe("PDF text marks", () => {
     expect(openAt).not.toHaveBeenCalled();
   });
 
+  it("draws a bar over several lines as one unbroken line (the line spacing filled)", () => {
+    // Two lines 0.02 tall, 0.03 apart (0.01 of spacing between them).
+    resetStores([
+      pdfMark({ id: "br", style: "bar", color: "pink", pieces: [{ quote: "Robots", page: 0, rects: [[0.3, 0.05, 0.5, 0.07], [0.1, 0.08, 0.5, 0.1]] }] }),
+    ]);
+    render(<Reader />);
+    layOut();
+    const [first, second] = Array.from(document.querySelectorAll<HTMLElement>('[data-pdf-marks] [data-mark="br"]'));
+    expect(Number.parseFloat(first!.style.height)).toBeCloseTo(3, 5);
+    expect(Number.parseFloat(second!.style.height)).toBeCloseTo(2, 5);
+    expect(first!.style.left).toBe(second!.style.left);
+  });
+
   it("opens a bar mark's note card from a click on the bar in the margin", () => {
     // Words at x 180..300 (page 600 wide): the bar sits at 0.288..0.292 → 172.8..175.2 px.
     resetStores([

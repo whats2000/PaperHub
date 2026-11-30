@@ -37,6 +37,7 @@ import {
   translationIndex,
   translationUnder,
 } from "@/lib/marks/translationMarks";
+import { barBottoms } from "@/lib/marks/barSpans";
 import { colorHex, DEFAULT_PALETTE, kindAndStyle } from "@/lib/marks/palette";
 import type { Mark, MarkColor, MarkColorInfo, MarkPiece } from "@/types/notes";
 
@@ -594,11 +595,12 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       // is the bar itself, the part the reader sees and clicks.
       const bar = styles.get(id) === "bar";
       const barLeft = bar ? Math.max(0, Math.min(...boxes.map((b) => b.left)) - BAR_GAP - BAR_WIDTH) : 0;
+      const barEnd = bar ? barBottoms(boxes.map((b) => ({ top: b.top, bottom: b.top + b.height }))) : [];
       boxes.forEach((b, i) =>
-        place(d.els[i]!, bar ? { left: barLeft, top: b.top, width: BAR_WIDTH, height: b.height } : b),
+        place(d.els[i]!, bar ? { left: barLeft, top: b.top, width: BAR_WIDTH, height: barEnd[i]! - b.top } : b),
       );
       d.barHits = bar
-        ? boxes.map((b) => ({ left: barLeft - BAR_HIT_SLOP, top: b.top, width: BAR_WIDTH + 2 * BAR_HIT_SLOP, height: b.height }))
+        ? boxes.map((b, i) => ({ left: barLeft - BAR_HIT_SLOP, top: b.top, width: BAR_WIDTH + 2 * BAR_HIT_SLOP, height: barEnd[i]! - b.top }))
         : [];
     }
     const next = new Map<string, Icon>();

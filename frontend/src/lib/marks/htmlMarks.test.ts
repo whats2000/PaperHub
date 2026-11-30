@@ -234,6 +234,19 @@ describe("attachHtmlMarks", () => {
     expect(onHover).toHaveBeenLastCalledWith(null);
   });
 
+  it("draws a bar over several lines as one unbroken line (the line spacing filled)", () => {
+    // A passage wrapping onto two lines: boxes 16 tall, 26 apart.
+    rangeRects.mockImplementation(function (this: Range) {
+      return [new DOMRect(90, 20, 150, 16), new DOMRect(0, 46, 120, 16)] as unknown as DOMRectList;
+    });
+    const doc = makeDoc(PAPER);
+    attachHtmlMarks(doc, opts({ marks: [mark("b", "agent pose", 102, { style: "bar", color: "pink" })] }));
+    const [first, second] = rects(doc, "b");
+    expect([first!.style.top, first!.style.height]).toEqual(["20px", "26px"]);
+    expect([second!.style.top, second!.style.height]).toEqual(["46px", "16px"]);
+    expect(first!.style.left).toBe(second!.style.left);
+  });
+
   it("a bar mark is clicked on its bar in the margin, a few px either side included", () => {
     const doc = makeDoc(PAPER);
     const onClick = vi.fn();
