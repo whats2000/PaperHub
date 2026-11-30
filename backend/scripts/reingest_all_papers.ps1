@@ -37,57 +37,63 @@
 #                                             commented-out figures dropped, multi-
 #                                             panel figures composed, figures Marker
 #                                             split joined; needs step 7's blocks
-#   9. paperhub-backfill-page-pdfs            a page PDF for every paper (LaTeX:
+#   9. paperhub-backfill-figure-blocks       figures the HTML reader shows but the
+#                                             asset lacks (wrapfigure, a teaser in
+#                                             center, strip / listing floats, TikZ,
+#                                             a first image commented out) get ids
+#                                             after every used number; step 11
+#                                             anchors them so they can be marked
+# 10. paperhub-backfill-page-pdfs            a page PDF for every paper (LaTeX:
 #                                             local pdflatex into asset/paper.pdf,
 #                                             arXiv once on failure) and LaTeX
 #                                             figures placed on it afresh
 #                                             (--replace-places; writes only on change);
 #                                             LaTeX papers also keep the compile's .aux
-#                                             (label numbers for step 10's references)
-# 10. paperhub-rerender-html                 re-render Citation Canvas HTML for
+#                                             (label numbers for step 11's references)
+# 11. paperhub-rerender-html                 re-render Citation Canvas HTML for
 #                                             LaTeX papers with figure anchors and
 #                                             the paper's figure numbers (chunks
 #                                             untouched; skipped on -DryRun)
-# 11. paperhub-reanchor-marks                Plan H5b.1: re-find every reading mark's
+# 12. paperhub-reanchor-marks                Plan H5b.1: re-find every reading mark's
 #                                             quote in the rendered HTML (after
-#                                             step 10), follow renamed sections;
+#                                             step 11), follow renamed sections;
 #                                             lost ones stay flagged
-# 12. paperhub-backfill-figure-locations     --verify: every figure a [fig:]
+# 13. paperhub-backfill-figure-locations     --verify: every figure a [fig:]
 #      --verify                               citation can open on (skipped on
 #                                             -DryRun; fails on any that cannot)
-# 13. paperhub-backfill-page-pdfs --verify   every paper has a page PDF (skipped
+# 14. paperhub-backfill-page-pdfs --verify   every paper has a page PDF (skipped
 #                                             on -DryRun; unplaced figures warn)
-# 14. paperhub-backfill-cards                Plan H3: a mechanism card per
+# 15. paperhub-backfill-cards                Plan H3: a mechanism card per
 #                                             document (digest + card LLM calls),
 #                                             read by cross-domain ideation
-# 15. paperhub-consolidate-domains           Plan H3: fold near-duplicate domain
+# 16. paperhub-consolidate-domains           Plan H3: fold near-duplicate domain
 #                                             tags, at most two per document
-# 16. paperhub-narrow-idea-citations        Plan H3: narrow stored ideas'
+# 17. paperhub-narrow-idea-citations        Plan H3: narrow stored ideas'
 #                                             citations to the mechanism's chunks
-# 17. paperhub-repair-translations          Plan H1: drop cached translations
+# 18. paperhub-repair-translations          Plan H1: drop cached translations
 #                                             that echo the source or whose PDF
 #                                             paragraph changed; merge language-
 #                                             label aliases into one cache key
-# 18. paperhub-migrate-idea-notes            Plan H5b.1: each idea's ideas.note
+# 19. paperhub-migrate-idea-notes            Plan H5b.1: each idea's ideas.note
 #                                             becomes an idea note (column kept)
-# 19. paperhub-clear-auto-note-titles        Plan H5b.1: a note title auto-filled
+# 20. paperhub-clear-auto-note-titles        Plan H5b.1: a note title auto-filled
 #                                             from its paper / chat / idea is
 #                                             cleared (the default shows instead)
-# 20. paperhub-clean-empty-chats             Plan H5b.1: chats created just by
+# 21. paperhub-clean-empty-chats             Plan H5b.1: chats created just by
 #                                             showing them (no messages, papers,
 #                                             note text or links, still "New chat")
 #                                             are soft-deleted; -DryRun lists them
-# 21. paperhub-reconcile-mark-blocks        Plan H5b.1: a mark block whose colour /
+# 22. paperhub-reconcile-mark-blocks        Plan H5b.1: a mark block whose colour /
 #                                             style disagree with its mark row (an
 #                                             agent recolour before Task 16) is
 #                                             redrawn from the row, a system change
 #                                             per note; nothing to redraw, no write
-# 22. paperhub-backfill-table-borders   Plan H5b.1: every table without borders gets the Paper preset's lines (what it showed by default)
-# 23. paperhub-repair-orphan-marks       Plan H5b.1: a reading mark with no block
+# 23. paperhub-backfill-table-borders   Plan H5b.1: every table without borders gets the Paper preset's lines (what it showed by default)
+# 24. paperhub-repair-orphan-marks       Plan H5b.1: a reading mark with no block
 #                                             or inline citation in its paper's note
 #                                             (its last chip taken out before the
 #                                             fix) is soft-deleted; -DryRun lists them
-# 24. paperhub-backfill-mark-notes       H5b.1 drag to note: each mark records the
+# 25. paperhub-backfill-mark-notes       H5b.1 drag to note: each mark records the
 #                                             note that holds it (its paper's own note
 #                                             for marks made before); -DryRun counts
 # Steps 6-7 need the Marker service (`docker compose up -d marker`) for PDF
@@ -143,33 +149,34 @@ function Invoke-Step([string]$label, [string[]]$cmd) {
     }
 }
 
-Invoke-Step "0/24 schema" (@("paperhub-apply-schema") + $dry)
-Invoke-Step "1/24 mark styles" (@("paperhub-migrate-mark-styles") + $dry)
+Invoke-Step "0/25 schema" (@("paperhub-apply-schema") + $dry)
+Invoke-Step "1/25 mark styles" (@("paperhub-migrate-mark-styles") + $dry)
 if (-not $SkipRechunk) {
-    Invoke-Step "2/24 re-chunk" (@("paperhub-reingest") + $dry)
+    Invoke-Step "2/25 re-chunk" (@("paperhub-reingest") + $dry)
 }
-Invoke-Step "3/24 figure/table index" (@("paperhub-repair-layout") + $dry)
-Invoke-Step "4/24 section names" (@("paperhub-repair-section-names") + $dry)
-Invoke-Step "5/24 PDF titles" (@("paperhub-repair-titles") + $dry)
-Invoke-Step "6/24 missing assets" (@("paperhub-backfill-assets") + $dry)
-Invoke-Step "7/24 PDF paragraph layout" (@("paperhub-backfill-assets", "--blocks-only") + $dry)
-Invoke-Step "8/24 figure locations" (@("paperhub-backfill-figure-locations") + $dry)
-Invoke-Step "9/24 page PDFs" (@("paperhub-backfill-page-pdfs", "--replace-places") + $dry)
-if (-not $DryRun) { Invoke-Step "10/24 Citation Canvas HTML" @("paperhub-rerender-html") }
-Invoke-Step "11/24 note mark anchors" (@("paperhub-reanchor-marks") + $dry)
-if (-not $DryRun) { Invoke-Step "12/24 figure citation check" @("paperhub-backfill-figure-locations", "--verify") }
-if (-not $DryRun) { Invoke-Step "13/24 page PDF check" @("paperhub-backfill-page-pdfs", "--verify") }
-Invoke-Step "14/24 ideation mechanism cards" (@("paperhub-backfill-cards") + $dry)
-Invoke-Step "15/24 ideation domain consolidation" (@("paperhub-consolidate-domains") + $dry)
-Invoke-Step "16/24 ideation citation narrowing" (@("paperhub-narrow-idea-citations") + $dry)
-Invoke-Step "17/24 translation cache repair" (@("paperhub-repair-translations") + $dry)
-Invoke-Step "18/24 idea notes into the notes store" (@("paperhub-migrate-idea-notes") + $dry)
-Invoke-Step "19/24 auto-filled note titles" (@("paperhub-clear-auto-note-titles") + $dry)
-Invoke-Step "20/24 empty chats" (@("paperhub-clean-empty-chats") + $dry)
-Invoke-Step "21/24 mark blocks drawn from their marks" (@("paperhub-reconcile-mark-blocks") + $dry)
-Invoke-Step "22/24 table borders" (@("paperhub-backfill-table-borders") + $dry)
-Invoke-Step "23/24 marks with no place in their note" (@("paperhub-repair-orphan-marks") + $dry)
-Invoke-Step "24/24 the note that holds each mark" (@("paperhub-backfill-mark-notes") + $dry)
+Invoke-Step "3/25 figure/table index" (@("paperhub-repair-layout") + $dry)
+Invoke-Step "4/25 section names" (@("paperhub-repair-section-names") + $dry)
+Invoke-Step "5/25 PDF titles" (@("paperhub-repair-titles") + $dry)
+Invoke-Step "6/25 missing assets" (@("paperhub-backfill-assets") + $dry)
+Invoke-Step "7/25 PDF paragraph layout" (@("paperhub-backfill-assets", "--blocks-only") + $dry)
+Invoke-Step "8/25 figure locations" (@("paperhub-backfill-figure-locations") + $dry)
+Invoke-Step "9/25 markable figures" (@("paperhub-backfill-figure-blocks") + $dry)
+Invoke-Step "10/25 page PDFs" (@("paperhub-backfill-page-pdfs", "--replace-places") + $dry)
+if (-not $DryRun) { Invoke-Step "11/25 Citation Canvas HTML" @("paperhub-rerender-html") }
+Invoke-Step "12/25 note mark anchors" (@("paperhub-reanchor-marks") + $dry)
+if (-not $DryRun) { Invoke-Step "13/25 figure citation check" @("paperhub-backfill-figure-locations", "--verify") }
+if (-not $DryRun) { Invoke-Step "14/25 page PDF check" @("paperhub-backfill-page-pdfs", "--verify") }
+Invoke-Step "15/25 ideation mechanism cards" (@("paperhub-backfill-cards") + $dry)
+Invoke-Step "16/25 ideation domain consolidation" (@("paperhub-consolidate-domains") + $dry)
+Invoke-Step "17/25 ideation citation narrowing" (@("paperhub-narrow-idea-citations") + $dry)
+Invoke-Step "18/25 translation cache repair" (@("paperhub-repair-translations") + $dry)
+Invoke-Step "19/25 idea notes into the notes store" (@("paperhub-migrate-idea-notes") + $dry)
+Invoke-Step "20/25 auto-filled note titles" (@("paperhub-clear-auto-note-titles") + $dry)
+Invoke-Step "21/25 empty chats" (@("paperhub-clean-empty-chats") + $dry)
+Invoke-Step "22/25 mark blocks drawn from their marks" (@("paperhub-reconcile-mark-blocks") + $dry)
+Invoke-Step "23/25 table borders" (@("paperhub-backfill-table-borders") + $dry)
+Invoke-Step "24/25 marks with no place in their note" (@("paperhub-repair-orphan-marks") + $dry)
+Invoke-Step "25/25 the note that holds each mark" (@("paperhub-backfill-mark-notes") + $dry)
 
 if ($DryRun) { Write-Host "Done (dry run, nothing changed)." }
 else { Write-Host "Done. DB backup at $dbBak (remove it when you've verified the result)." }
