@@ -395,6 +395,10 @@ async def test_get_html_serves_file(
 
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
+    # A re-render or a migration rewrites source.html in place: the browser
+    # must ask again (a cheap 304) instead of reusing a stale copy that, e.g.,
+    # lacks a figure's new anchor.
+    assert r.headers["cache-control"] == "no-cache"
 
 
 async def test_get_html_404_when_missing(

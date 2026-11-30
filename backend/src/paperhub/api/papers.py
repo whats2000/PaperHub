@@ -122,6 +122,14 @@ class LibraryItem(BaseModel):
     is_private: bool
 
 
+# A paper's files are rewritten in place by a re-render or a migration (a
+# figure's new anchor, a re-staged image). Without Cache-Control a browser
+# reuses its copy by heuristic freshness (a tenth of the file's age) without
+# asking, even across a reload. "no-cache" makes it ask every time; an
+# unchanged file answers a cheap 304 (ETag / Last-Modified).
+_REVALIDATE = {"Cache-Control": "no-cache"}
+
+
 @router.get("", response_model=list[ReferenceItem])
 async def list_session_references(
     session_id: int = Query(..., ge=1),
@@ -725,6 +733,7 @@ async def serve_pdf(paper_content_id: int) -> FileResponse:
         media_type="application/pdf",
         filename=pdf_path.name,
         content_disposition_type="inline",
+        headers=_REVALIDATE,
     )
 
 
@@ -810,7 +819,7 @@ async def serve_page_pdf(paper_content_id: int) -> FileResponse:
     pdf = page_pdf_path(await _cache_dir(paper_content_id))
     if pdf is None:
         raise HTTPException(404, f"paper_content {paper_content_id} has no page PDF")
-    return FileResponse(pdf, media_type="application/pdf", content_disposition_type="inline")
+    return FileResponse(pdf, media_type="application/pdf", content_disposition_type="inline", headers=_REVALIDATE)
 
 
 class ViewRegion(BaseModel):
@@ -917,7 +926,7 @@ async def figure_image(paper_content_id: int, figure_id: str) -> FileResponse:
     if not path.is_file():  # noqa: ASYNC240
         raise HTTPException(404, f"figure {figure_id!r} has no image file")
     media = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    return FileResponse(path, media_type=media, content_disposition_type="inline")
+    return FileResponse(path, media_type=media, content_disposition_type="inline", headers=_REVALIDATE)
 
 
 @router.get("/content/{paper_content_id}/html")
@@ -940,7 +949,7 @@ async def serve_html(paper_content_id: int) -> FileResponse:
     # Wrapping in asyncio.to_thread is deferred (same scope decision as paper_pipeline.py).
     if not path.is_file():  # noqa: ASYNC240
         raise HTTPException(410, f"html_path on disk missing: {path}")
-    return FileResponse(path, media_type="text/html")
+    return FileResponse(path, media_type="text/html", headers=_REVALIDATE)
 
 
 @router.get("/content/{paper_content_id}/asset/{asset_path:path}")
@@ -987,7 +996,7 @@ async def serve_asset(paper_content_id: int, asset_path: str) -> FileResponse:
     if not target.is_file():  # noqa: ASYNC240
         raise HTTPException(404, f"asset not found: {asset_path}")
     media_type, _ = mimetypes.guess_type(str(target))
-    return FileResponse(target, media_type=media_type or "application/octet-stream")
+    return FileResponse(target, media_type=media_type or "application/octet-stream", headers=_REVALIDATE)
 
 
 @router.delete("/content/{paper_content_id}", status_code=204)

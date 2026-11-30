@@ -295,9 +295,15 @@ export async function getDocumentInfo(paperContentId: number): Promise<DocumentI
   return { mode: d.mode, page_pdf: d.page_pdf === true };
 }
 
+/** A paper's files are rewritten in place by a re-render or a migration (a
+ * figure's new anchor, a recompiled page PDF). Ask the server every time: an
+ * unchanged file answers 304, and a browser can never keep showing the old
+ * copy by heuristic freshness, which it did even across a reload. */
+const PAPER_FILE: RequestInit = { cache: "no-cache" };
+
 /** The page PDF's bytes (what the agent viewed; [view:] citations open on it). */
 export async function fetchPagePdfData(paperContentId: number): Promise<Uint8Array> {
-  const res = await fetch(`${API_BASE_URL}/papers/content/${paperContentId}/page-pdf`);
+  const res = await fetch(`${API_BASE_URL}/papers/content/${paperContentId}/page-pdf`, PAPER_FILE);
   if (!res.ok) throw new Error(`API ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
 }
@@ -322,7 +328,7 @@ export async function getViewRegion(
  * an iframe `srcdoc` so the document is SAME-ORIGIN (the app can read its DOM to
  * highlight + theme it) — a cross-origin iframe `src` would block that. */
 export async function fetchPaperHtml(paperContentId: number): Promise<string> {
-  const res = await fetch(`${API_BASE_URL}/papers/content/${paperContentId}/html`);
+  const res = await fetch(`${API_BASE_URL}/papers/content/${paperContentId}/html`, PAPER_FILE);
   if (!res.ok) throw new Error(`API ${res.status}`);
   return res.text();
 }
@@ -332,7 +338,7 @@ export async function fetchPaperHtml(paperContentId: number): Promise<string> {
 export async function fetchPaperPdfData(
   paperContentId: number,
 ): Promise<Uint8Array> {
-  const res = await fetch(`${API_BASE_URL}/papers/content/${paperContentId}/pdf`);
+  const res = await fetch(`${API_BASE_URL}/papers/content/${paperContentId}/pdf`, PAPER_FILE);
   if (!res.ok) throw new Error(`API ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
 }
