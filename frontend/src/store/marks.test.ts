@@ -130,6 +130,35 @@ describe("useMarksStore.create", () => {
     expect(useNotesStore.getState().quoteTarget).toBeNull();
     await waitFor(() => expect(noteLoads).toBe(1));
   });
+
+  it("remembers the colour of each mark made, so the next drag and the highlighter use it", async () => {
+    const created = (color: string | null): MarkCreated => ({
+      mark: { ...MARK, color },
+      block: null,
+      saved_to: { note_id: 7, paper_title: "Duo-Virtual Spaces", section: "2 Method", part_index: 1, part_count: 2 },
+    });
+    let next: string | null = "blue";
+    server.use(http.post(`${API_BASE_URL}/marks`, () => HttpResponse.json(created(next))));
+    useMarksStore.setState({ penColor: "green" });
+    const base = { paper_content_id: 3, kind: "text" as const, style: "underline" as const, view: "html" as const, pieces: MARK.pieces, section_key: "2 Method" };
+    await useMarksStore.getState().create({ ...base, color: "blue" });
+    expect(useMarksStore.getState().penColor).toBe("blue");
+    // A mark with no colour keeps the last real colour (a highlight needs one).
+    next = null;
+    await useMarksStore.getState().create({ ...base, color: null });
+    expect(useMarksStore.getState().penColor).toBe("blue");
+  });
+
+  it("does not change the remembered colour when the save fails", async () => {
+    server.use(http.post(`${API_BASE_URL}/marks`, () => HttpResponse.json({ detail: "x" }, { status: 500 })));
+    useMarksStore.setState({ penColor: "green" });
+    await expect(
+      useMarksStore.getState().create({
+        paper_content_id: 3, kind: "text", style: "highlight", color: "pink", view: "html", pieces: MARK.pieces, section_key: "2 Method",
+      }),
+    ).rejects.toBeTruthy();
+    expect(useMarksStore.getState().penColor).toBe("green");
+  });
 });
 
 describe("useMarksStore.remove", () => {

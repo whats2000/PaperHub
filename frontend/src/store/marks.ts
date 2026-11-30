@@ -867,6 +867,10 @@ export const useMarksStore = create<MarksState>()(
           const saved = res.saved_to;
           const mark: Mark = { ...res.mark, note_id: saved.note_id };
           noteLocalChange(mark.id);
+          // `penColor` is the colour chosen last, whichever way the mark was
+          // made (popover swatch, figure, box, drag, highlighter): the next
+          // drag and the highlighter start from it. No colour keeps the last.
+          if (body.color) set({ penColor: body.color });
           const before = (get().marksByPaper[body.paper_content_id] ?? []).find((m) => m.id === mark.id);
           put(body.paper_content_id, (list) => [...list.filter((m) => m.id !== mark.id), mark]);
           if (body.join_to && body.join_to === mark.id) {
