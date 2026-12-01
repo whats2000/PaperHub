@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { sawWords, useTrWordsStore } from "@/lib/marks/trWords";
@@ -234,6 +234,47 @@ describe("a quote marked on a translation", () => {
     act(() => sawWords(mark, false));
     expect(row.dataset.state).toBe("open");
     expect(screen.getByTestId("translation-changed-b1")).toHaveTextContent(NOTICE);
+  });
+});
+
+describe("Turn into inline citation, shown on hover", () => {
+  const view = (card: { markId: string; onJump: () => void } | null, turnIntoCite = vi.fn()) => {
+    render(
+      <NoteEditorContext.Provider value={{ noteId: 1, paperContentId: 3, paperTitle: "Duo", card, turnIntoCite }}>
+        <PaperQuoteView id="b1" props={props({ kind: "text", quote: "q" })} />
+      </NoteEditorContext.Provider>,
+    );
+    return { button: screen.getByRole("button", { name: "Turn into inline citation" }), turnIntoCite };
+  };
+
+  it("takes no room in the header: it hangs from the row's zero-width spacer, at its end", () => {
+    for (const card of [null, { markId: "mk_1", onJump: vi.fn() }, { markId: "other", onJump: vi.fn() }]) {
+      const { button } = view(card);
+      const row = screen.getByTestId("paper-ref-b1").firstElementChild!;
+      const layer = button.parentElement!;
+      expect(layer.className).toContain("absolute");
+      const spacer = layer.parentElement!;
+      expect(spacer.parentElement).toBe(row);
+      expect([...spacer.classList]).toEqual(expect.arrayContaining(["relative", "ml-auto", "-mr-1", "h-4"]));
+      expect(spacer.children).toHaveLength(1);
+      // Show stays in the row, after it.
+      const show = screen.queryByRole("button", { name: /Show this passage/ });
+      expect(show?.previousElementSibling ?? spacer).toBe(spacer);
+      cleanup();
+    }
+  });
+
+  it("shows on hover and keyboard focus, over a plain background, and works while unseen (touch)", () => {
+    const { button, turnIntoCite } = view(null);
+    const layer = button.parentElement!;
+    expect([...layer.classList]).toEqual(
+      expect.arrayContaining(["opacity-0", "group-hover/ref:opacity-100", "has-[:focus-visible]:opacity-100"]),
+    );
+    expect(layer.className).toContain("motion-reduce:transition-none");
+    expect(layer.className).not.toContain("pointer-events-none");
+    expect(layer.style.backgroundColor).toContain("var(--background)");
+    button.click();
+    expect(turnIntoCite).toHaveBeenCalledWith("b1", "mk_1");
   });
 });
 

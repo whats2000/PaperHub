@@ -121,20 +121,34 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
           </span>
         )}
         {tagExtra}
-        <span className="ml-auto" />
-        {/* [user, 2026-11-21] Hover: the other form of the same mark. */}
-        {turnIntoCite && props.kind === "text" && props.markId && (
-          <button
-            type="button"
-            className="inline-flex items-center gap-0.5 rounded px-1 text-muted-foreground opacity-0 transition-[opacity,color,background-color] duration-150 group-hover/ref:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 motion-reduce:transition-none"
-            title={t("notes:ref.toCiteHint", "Cite it at the end of the line above instead")}
-            aria-label={t("notes:ref.toCite", "Turn into inline citation")}
-            onClick={() => turnIntoCite(blockId, props.markId)}
-          >
-            <Quote className="size-3" aria-hidden />
-            {t("notes:ref.toCiteShort", "Inline citation")}
-          </button>
-        )}
+        {/* [user, 2026-11-21] Hover: the other form of the same mark. Unseen
+            until then, so it takes no room: it hangs from the zero-width
+            spacer at the row's end (the margin takes back its gap, so the
+            spacer never wraps). With no room there it covers what is under
+            it and moves nothing, on the block's own background. */}
+        <span className="relative -mr-1 ml-auto h-4">
+          {turnIntoCite && props.kind === "text" && props.markId && (
+            <span
+              className="absolute top-0 right-1 flex rounded opacity-0 transition-[opacity,background-color] duration-150 group-hover/ref:opacity-100 has-[:focus-visible]:opacity-100 motion-reduce:transition-none"
+              style={{
+                backgroundColor: target
+                  ? "color-mix(in srgb, var(--mc) 16%, var(--sticky-bg, var(--background)))"
+                  : "var(--sticky-bg, var(--background))",
+              }}
+            >
+              <button
+                type="button"
+                className="inline-flex items-center gap-0.5 rounded px-1 whitespace-nowrap text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground motion-reduce:transition-none"
+                title={t("notes:ref.toCiteHint", "Cite it at the end of the line above instead")}
+                aria-label={t("notes:ref.toCite", "Turn into inline citation")}
+                onClick={() => turnIntoCite(blockId, props.markId)}
+              >
+                <Quote className="size-3" aria-hidden />
+                {t("notes:ref.toCiteShort", "Inline citation")}
+              </button>
+            </span>
+          )}
+        </span>
         {jumper && (
           <button
             type="button"
