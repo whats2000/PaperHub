@@ -34,15 +34,21 @@ async def _seed(db: Path) -> int:
         n = await get_or_create_note(conn, target_kind="session", target_id="1",
                                      title="")
         await apply_ops(conn, n.id, base_revision=n.revision, actor="user", ops=[
-            # Behind its row (an agent recolour before the fix).
             Op(op="insert", block_id="q1", block=BlockIn(
-                type="paperQuote", props=_props("mk_1", "green", "highlight"))),
+                type="paperQuote", props=_props("mk_1", "blue", "wavy"))),
             Op(op="insert", block_id="q2", after="q1", block=BlockIn(
                 type="paperQuote", props=_props("mk_1", "blue", "wavy"))),
             # No mark row: left alone.
             Op(op="insert", block_id="q3", after="q2", block=BlockIn(
                 type="paperQuote", props=_props("mk_gone", "pink", "bar"))),
         ])
+        # Behind its row, as an agent recolour before the fix left it: an
+        # insert is drawn from its mark now, so only old rows look like this.
+        await conn.execute(
+            "UPDATE note_blocks SET payload_json = json_set(payload_json, "
+            "'$.props.color', 'green', '$.props.style', 'highlight') "
+            "WHERE id = 'q1'")
+        await conn.commit()
         return n.id
 
 
