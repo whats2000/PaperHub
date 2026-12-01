@@ -17,7 +17,7 @@ import { onMarkRestyled, useMarksStore } from "@/store/marks";
 import { useNotesStore } from "@/store/notes";
 import { rightPanelLayout, useNotesPaneStore } from "@/store/notesPane";
 import { useSlidesStore } from "@/store/slides";
-import { useTranslationStore } from "@/store/translation";
+import { REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
 import type { Mark } from "@/types/notes";
 
 export interface NoteCardTarget {
@@ -53,8 +53,10 @@ export interface MarkAnchorSource {
   find: (markId: string) => MarkAnchor | null;
   /** Scrolls the reader to a mark this view can show, and nothing else (a
    * page still loading comes first). Asked again for the same mark, what
-   * is on its way goes on. */
-  scrollTo?: (markId: string) => void;
+   * is on its way goes on. `until`: when it stops waiting for the page. */
+  scrollTo?: (markId: string, until?: number) => void;
+  /** Stops waiting for that mark's page (`scrollTo`). */
+  stopScrollTo?: (markId: string) => void;
   /** The reader's visible area (where an unplaced card docks). */
   viewport: () => ClientRect | null;
   /** Calls back when the marks may have moved: the reader scrolled, its box
@@ -114,6 +116,7 @@ export function registerMarkAnchors(paperId: number, source: MarkAnchorSource): 
     sources.set(paperId, set);
   }
   set.add(source);
+  offerReveal();
   return () => {
     set.delete(source);
     if (!set.size) sources.delete(paperId);
@@ -190,19 +193,124 @@ function readerVisible(): boolean {
  * never opens a paper, a tab or the other view, turns translation on or
  * takes the focus, and stays put for a mark that view can't show. */
 export function revealIfAway(markId: string): void {
+  // The newest pick counts, whatever comes of it.
+  endReveal(markId);
   const mark = findMark(markId);
-  if (!mark || !readerVisible()) return;
-  const { showMarks, colors } = useMarksStore.getState();
-  if (!showMarks || colors.some((c) => c.color === mark.color && !c.visible)) return;
-  for (const s of onScreen(mark.paper_content_id)) {
-    const at = s.find(markId);
-    if (at?.rects.length) {
-      const { top, bottom } = at.viewport;
-      if (at.rects.some((r) => Math.min(r.bottom, bottom) - Math.max(r.top, top) >= Math.min(12, r.height))) return;
-    }
-    s.scrollTo?.(markId);
+  if (!mark || !readerVisible() || markHidden(mark)) return;
+  const paperId = mark.paper_content_id;
+  const source = onScreen(paperId)[0];
+  if (!source) {
+    if (pdfComing(paperId)) waitToReveal(paperId, markId, null);
     return;
   }
+  const at = source.find(markId);
+  if (at?.rects.length) {
+    const { top, bottom } = at.viewport;
+    if (at.rects.some((r) => Math.min(r.bottom, bottom) - Math.max(r.top, top) >= Math.min(12, r.height))) return;
+  }
+  if (source.kind === "pdf") waitToReveal(paperId, markId, source);
+  else source.scrollTo?.(markId);
+}
+
+function markHidden(mark: Mark): boolean {
+  const { showMarks, colors } = useMarksStore.getState();
+  return !showMarks || colors.some((c) => c.color === mark.color && !c.visible);
+}
+
+/** No reader of the paper is on screen yet, and it may be its PDF's: the
+ * PDF view is shown, or the paper itself is still being opened. */
+function pdfComing(paperId: number): boolean {
+  const { readerView: view, activePaperId } = useCanvasStore.getState();
+  return view ? view.paperId === paperId && view.kind === "pdf" : activePaperId === paperId;
+}
+
+/** A mark asked for on a PDF still loading: kept until its reader takes it
+ * (a reader registers only after its first paint), then until that reader
+ * can show the mark, 30 s in all. One at a time. */
+interface PdfReveal {
+  paperId: number;
+  markId: string;
+  until: number;
+  taken: MarkAnchorSource | null;
+  stopWatching: () => void;
+}
+let pdfReveal: PdfReveal | null = null;
+
+/** Ends what is waited for. With `next`, the same mark asked for again goes
+ * on where a reader has it. */
+function endReveal(next?: string): void {
+  const r = pdfReveal;
+  if (!r) return;
+  pdfReveal = null;
+  r.stopWatching();
+  if (r.markId !== next) r.taken?.stopScrollTo?.(r.markId);
+}
+
+/** The paper's PDF failed to load: nothing is waited for there. */
+export function dropReveal(paperId: number): void {
+  if (pdfReveal?.paperId === paperId) endReveal();
+}
+
+function waitToReveal(paperId: number, markId: string, source: MarkAnchorSource | null): void {
+  const { activePaperId, readerView, requestNonce } = useCanvasStore.getState();
+  const asked = useTranslationStore.getState().reveal?.n;
+  let published = readerView !== null;
+  // Another paper or view, the reader out of sight, a citation or a source
+  // chip opened, the mark deleted or hidden: it is not for this any more.
+  const check = () => {
+    const canvas = useCanvasStore.getState();
+    const view = canvas.readerView;
+    if (view) published = true;
+    const reveal = useTranslationStore.getState().reveal;
+    const mark = findMark(markId);
+    const still =
+      readerVisible() &&
+      canvas.activePaperId === activePaperId &&
+      canvas.requestNonce === requestNonce &&
+      (view ? view.paperId === paperId && view.kind === "pdf" : !published) &&
+      !(reveal && reveal.n !== asked) &&
+      mark !== null &&
+      !markHidden(mark);
+    if (still) offerReveal();
+    else endReveal();
+  };
+  // Before there is a reader to do it, what the user does where it will be.
+  const onHand = (e: Event) => {
+    if (!pdfReveal?.taken && e.target instanceof Element && e.target.closest("[data-reader-body]")) endReveal();
+  };
+  const hands = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+  const until = Date.now() + REVEAL_WAIT_MS;
+  const timer = setTimeout(() => endReveal(), REVEAL_WAIT_MS);
+  const offs = [useCanvasStore, useNotesPaneStore, useMarksStore, useTranslationStore].map((s) => s.subscribe(check));
+  for (const type of hands) document.addEventListener(type, onHand, { capture: true, passive: true });
+  pdfReveal = {
+    paperId,
+    markId,
+    until,
+    taken: source,
+    stopWatching: () => {
+      clearTimeout(timer);
+      offs.forEach((off) => off());
+      for (const type of hands) document.removeEventListener(type, onHand, { capture: true });
+    },
+  };
+  source?.scrollTo?.(markId, until);
+}
+
+/** Hands what is waited for to its reader. In a task of its own: in
+ * StrictMode a reader registers, leaves and registers again at once. */
+function offerReveal(): void {
+  const r = pdfReveal;
+  if (!r || r.taken) return;
+  setTimeout(() => {
+    if (pdfReveal !== r || r.taken) return;
+    const view = useCanvasStore.getState().readerView;
+    const source = onScreen(r.paperId).find((s) => s.kind === "pdf");
+    // Its view is published after it registers.
+    if (!view || !source) return;
+    r.taken = source;
+    source.scrollTo?.(r.markId, r.until);
+  }, 0);
 }
 
 function findMark(markId: string): Mark | null {

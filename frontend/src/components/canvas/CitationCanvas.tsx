@@ -21,6 +21,7 @@ import {
   getPaperInfo,
   API_BASE_URL,
 } from "@/lib/api";
+import { dropReveal } from "@/store/markNav";
 import { useSettingsStore } from "@/store/settings";
 import { useTranslationStore } from "@/store/translation";
 import type { TranslationQueueStatus } from "@/lib/translationQueue";
@@ -869,6 +870,12 @@ export function CitationCanvas({ standalone }: CitationCanvasProps = {}) {
     if (standalone) return;
     return () => setReaderView(null);
   }, [standalone, setReaderView]);
+  // A page PDF that can't be had keeps the PDF view: what waits for it ends.
+  const pagePdfFailed =
+    effectivePaperId != null && pagePdfByPaper[effectivePaperId] === "error" ? effectivePaperId : null;
+  useEffect(() => {
+    if (!standalone && pagePdfFailed !== null) dropReveal(pagePdfFailed);
+  }, [standalone, pagePdfFailed]);
 
   // The HTML/PDF track slides by transform inside an overflow-hidden body.
   // Anything that scrolls that body sideways (a scrollIntoView on content in

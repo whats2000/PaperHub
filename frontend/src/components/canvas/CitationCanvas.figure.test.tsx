@@ -16,6 +16,9 @@ import { toast } from "sonner";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), message: vi.fn() } }));
 
+const { dropReveal } = vi.hoisted(() => ({ dropReveal: vi.fn() }));
+vi.mock("@/store/markNav", async (orig) => ({ ...(await orig<typeof import("@/store/markNav")>()), dropReveal }));
+
 // react-pdf doesn't run under jsdom: record what each PDF view was asked to show.
 interface PdfProps {
   data: Uint8Array;
@@ -292,6 +295,24 @@ describe("CitationCanvas — figure and region citations", () => {
     });
     expect(useCanvasStore.getState().readerView).toBeNull();
     expect(useCanvasStore.getState().readingSection).toBeNull();
+  });
+
+  it("a page PDF that fails to load drops the mark waited for there; one that loads doesn't", async () => {
+    const user = userEvent.setup();
+    dropReveal.mockReset();
+    server.use(
+      http.get(`${API_BASE_URL}/papers/content/${LATEX_PAPER}/page-pdf`, () => new HttpResponse(null, { status: 500 }), { once: true }),
+    );
+    render(<CitationCanvas />);
+    act(() => useCanvasStore.getState().openPaper(LATEX_PAPER));
+    await user.click(await screen.findByRole("tab", { name: "PDF" }));
+    await waitFor(() => expect(dropReveal.mock.calls).toEqual([[LATEX_PAPER]]));
+    expect(screen.queryByTestId("pdf-view")).toBeNull();
+
+    dropReveal.mockReset();
+    await user.click(screen.getByRole("tab", { name: "PDF" })); // tried again
+    await screen.findByTestId("pdf-view");
+    expect(dropReveal).not.toHaveBeenCalled();
   });
 
   it("the track slides for a tab change, not for a paper switch", async () => {

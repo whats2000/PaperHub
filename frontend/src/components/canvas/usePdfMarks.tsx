@@ -562,7 +562,7 @@ export function usePdfMarks({
   }, [cardShown]);
   const quiet = useRef<{ markId: string; stop: () => void } | null>(null);
   const scrollTo = useCallback(
-    (markId: string) => {
+    (markId: string, until = Date.now() + REVEAL_WAIT_MS) => {
       if (quiet.current?.markId === markId) return; // on its way
       quiet.current?.stop();
       const root = readerRef.current;
@@ -581,7 +581,6 @@ export function usePdfMarks({
                 typeof p.page === "number" &&
                 (p.box || (!mark.lang && Array.isArray(p.rects) && p.rects.length > 0)),
             );
-      const started = Date.now();
       const asked = useTranslationStore.getState().reveal?.n;
       let toPage = false;
       let renderedAt: number | null = null;
@@ -600,7 +599,7 @@ export function usePdfMarks({
         const view = useCanvasStore.getState().readerView;
         const elsewhere = view !== null && (view.paperId !== paperId || view.kind !== "pdf");
         const reveal = useTranslationStore.getState().reveal;
-        if (elsewhere || (reveal && reveal.n !== asked) || Date.now() - started >= REVEAL_WAIT_MS) return request.stop();
+        if (elsewhere || (reveal && reveal.n !== asked) || Date.now() >= until) return request.stop();
         const el = drawnEls(markId)[0];
         if (el) {
           request.stop();
@@ -646,6 +645,9 @@ export function usePdfMarks({
       kind: "pdf",
       viewport: () => readerRef.current?.getBoundingClientRect() ?? null,
       scrollTo,
+      stopScrollTo: (markId) => {
+        if (quiet.current?.markId === markId) quiet.current.stop();
+      },
       find: (markId) => {
         const root = readerRef.current;
         if (!root) return null;

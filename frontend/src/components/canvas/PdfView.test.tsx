@@ -7,13 +7,28 @@ import { PdfView } from "@/components/canvas/PdfView";
 // How often each page's text layer was (re)built.
 const textLayerRenders: Record<number, number> = {};
 
+const { dropReveal, broken } = vi.hoisted(() => ({
+  dropReveal: vi.fn(),
+  broken: { how: null as "load" | "source" | null },
+}));
+vi.mock("@/store/markNav", async (orig) => ({ ...(await orig<typeof import("@/store/markNav")>()), dropReveal }));
+
 // react-pdf doesn't run under jsdom. The stand-in keeps the one behaviour
 // this file is about: like react-pdf's TextLayer, a page rebuilds its text
 // layer whenever `onRenderTextLayerSuccess` changes identity, then calls it.
 vi.mock("react-pdf", () => ({
   pdfjs: { GlobalWorkerOptions: {}, Util: { transform: () => [] } },
-  Document: ({ children, onLoadSuccess }: { children: ReactNode; onLoadSuccess: (pdf: unknown) => void }) => {
-    useEffect(() => onLoadSuccess({ numPages: 2 }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  Document: ({ children, onLoadSuccess, onLoadError, onSourceError }: {
+    children: ReactNode;
+    onLoadSuccess: (pdf: unknown) => void;
+    onLoadError?: () => void;
+    onSourceError?: () => void;
+  }) => {
+    useEffect(() => {
+      if (broken.how === "load") onLoadError?.();
+      else if (broken.how === "source") onSourceError?.();
+      else onLoadSuccess({ numPages: 2 });
+    }, []); // eslint-disable-line react-hooks/exhaustive-deps
     return <div>{children}</div>;
   },
   Page: ({ pageNumber, onRenderTextLayerSuccess, children }: {
@@ -37,5 +52,15 @@ describe("PdfView", () => {
     // A rebuilt text layer drops the reader's selection and every
     // text-anchored mark until it is drawn again.
     expect(textLayerRenders).toEqual({ 1: 1, 2: 1 });
+  });
+
+  it.each(["load", "source"] as const)("a PDF that can't be read (%s) drops the mark waited for there", (how) => {
+    broken.how = how;
+    render(<PdfView data={new Uint8Array(8)} marks={{ paperId: 3 }} />);
+    expect(dropReveal.mock.calls).toEqual([[3]]);
+    broken.how = null;
+    dropReveal.mockReset();
+    render(<PdfView data={new Uint8Array(8)} marks={{ paperId: 3 }} />);
+    expect(dropReveal).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,6 @@
 /** A pick made in a note brings its mark into view in the reader on screen
  * (board item mark-restyle), and does nothing else. */
+import { StrictMode } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,9 +10,10 @@ import { listPaperBlocks } from "@/lib/api";
 import { chunkMap } from "@/lib/marks/anchor";
 import { attachHtmlMarks, type HtmlMarksHandle } from "@/lib/marks/htmlMarks";
 import { useCanvasStore } from "@/store/canvas";
-import { revealIfAway, useMarkNavStore } from "@/store/markNav";
+import { dropReveal, registerMarkAnchors, revealIfAway, useMarkNavStore } from "@/store/markNav";
 import { useMarksStore } from "@/store/marks";
-import { useTranslationStore } from "@/store/translation";
+import { useNotesPaneStore } from "@/store/notesPane";
+import { REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
 import type { Mark, PaperPageBlock } from "@/types/notes";
 
 vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), listPaperBlocks: vi.fn() }));
@@ -59,7 +61,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  useCanvasStore.setState({ open: false, readerView: null });
+  useCanvasStore.setState({ open: false, readerView: null, activePaperId: null });
 });
 
 const LATER = { pieces: [{ quote: "Later words", page: 1, rects: [[0.1, 0.5, 0.5, 0.52] as [number, number, number, number]] }] };
@@ -202,6 +204,259 @@ describe("a mark on a PDF page", () => {
     expect(Math.abs(top - CENTRED)).toBeLessThanOrEqual(20);
     expect(useTranslationStore.getState().enabledByPaper).toEqual({});
     expect(useTranslationStore.getState().reveal).toBeNull();
+  });
+});
+
+describe("a pick made before the PDF reader is there", () => {
+  const FIRST = { pieces: [{ quote: "Robots", page: 0, rects: [[0.1, 0.45, 0.4, 0.47] as [number, number, number, number]] }] };
+
+  /** The reader's place, with or without a reader in it yet. In StrictMode,
+   * as the app runs: every reader registers, leaves and registers again. */
+  function Place({ page2 }: { page2?: "loading" | "ready" }) {
+    return (
+      <StrictMode>
+        <div data-reader-body data-testid="place">
+          {page2 ? <Reader page2={page2} /> : "Loading"}
+        </div>
+        <button type="button">In the note</button>
+      </StrictMode>
+    );
+  }
+  function early(readerView: ReturnType<typeof useCanvasStore.getState>["readerView"] = null, marks = [pdfMark(LATER)]) {
+    resetStores(marks);
+    useTranslationStore.setState({ reveal: null, enabledByPaper: {} });
+    useCanvasStore.setState({
+      open: true,
+      activePaperId: 3,
+      readerView,
+      readerTabRequest: null,
+      requestedPaperId: null,
+    });
+    const view = render(<Place />);
+    return {
+      /** The reader appears, as CitationCanvas does it: its view is
+       * published once the reader has registered. */
+      mount: async () => {
+        view.rerender(<Place page2="loading" />);
+        scrolls(screen.getByTestId("reader"));
+        act(() => useCanvasStore.getState().setReaderView({ paperId: 3, kind: "pdf" }));
+        await pass(400);
+      },
+      ready: async () => {
+        view.rerender(<Place page2="ready" />);
+        await pass(2500);
+      },
+    };
+  }
+  const centred = () => Math.abs(top - CENTRED) <= 1;
+
+  it("the PDF still on its way, no reader published: it is shown once it can be, and nothing else changes", async () => {
+    const r = early();
+    reveal();
+    await pass(2000);
+    const before = { tr: useTranslationStore.getState(), canvas: useCanvasStore.getState() };
+    await r.mount();
+    expect(moves).toEqual([PAGE_2]);
+    await r.ready();
+    expect(centred()).toBe(true);
+    expect(useTranslationStore.getState()).toEqual(before.tr);
+    expect(useCanvasStore.getState()).toEqual({ ...before.canvas, readerView: { paperId: 3, kind: "pdf" } });
+    expect(useMarkNavStore.getState().card).toBeNull();
+    expect(toastFn).not.toHaveBeenCalled();
+  });
+
+  it("the PDF tab of an HTML paper: its HTML reader does not take it, its PDF reader does", async () => {
+    const html = vi.fn();
+    const off = registerMarkAnchors(3, { kind: "html", viewport: () => null, find: () => null, scrollTo: html });
+    const r = early({ paperId: 3, kind: "pdf" });
+    reveal();
+    await r.mount();
+    await r.ready();
+    expect(html).not.toHaveBeenCalled();
+    expect(centred()).toBe(true);
+    off();
+  });
+
+  it("only the newest pick counts", async () => {
+    const r = early(null, [pdfMark(LATER), pdfMark({ id: "mk_0", ...FIRST })]);
+    reveal();
+    reveal("mk_0");
+    await r.mount();
+    await r.ready();
+    expect(Math.abs(top - (360 + 8 - 200))).toBeLessThanOrEqual(1);
+    expect(moves.some((m) => m >= PAGE_2)).toBe(false);
+  });
+
+  it("what is done elsewhere, and the page drawing the same mark again, keep it", async () => {
+    const r = early();
+    reveal();
+    const note = screen.getByRole("button", { name: "In the note" });
+    fireEvent.wheel(note);
+    fireEvent.pointerDown(note);
+    fireEvent.keyDown(note, { key: "ArrowDown" });
+    act(() => void useMarksStore.setState({ marksByPaper: { 3: [pdfMark({ ...LATER, color: "pink" })] } }));
+    act(() => useCanvasStore.getState().selectPaper(3));
+    await r.mount();
+    await r.ready();
+    expect(centred()).toBe(true);
+  });
+
+  const canvas = (s: Partial<ReturnType<typeof useCanvasStore.getState>>) => useCanvasStore.setState(s);
+  const drops: [string, () => void][] = [
+    ["another paper was shown, and this one again", () => (canvas({ activePaperId: 8 }), canvas({ activePaperId: 3 }))],
+    ["the reader closed and opened again", () => (canvas({ open: false }), canvas({ open: true }))],
+    ["the notes tab came in front, then the reader's", () => {
+      useNotesPaneStore.setState({ open: true, activeTab: "notes" });
+      useNotesPaneStore.setState({ open: false, activeTab: "reader" });
+    }],
+    ["the paper turned out to open in its HTML view", () => (canvas({ readerView: { paperId: 3, kind: "html" } }), canvas({ readerView: { paperId: 3, kind: "pdf" } }))],
+    ["the user turned the wheel where the reader will be", () => void fireEvent.wheel(screen.getByTestId("place"))],
+    ["the user dragged there by touch", () => void fireEvent.touchMove(screen.getByTestId("place"))],
+    ["the user pressed there", () => void fireEvent.pointerDown(screen.getByTestId("place"))],
+    ["the user pressed a key there", () => void fireEvent.keyDown(screen.getByTestId("place"), { key: "PageDown" })],
+    ["the mark was deleted and came back", () => {
+      useMarksStore.setState({ marksByPaper: { 3: [] } });
+      useMarksStore.setState({ marksByPaper: { 3: [pdfMark(LATER)] } });
+    }],
+    ["its colour was hidden and shown again", () => {
+      useMarksStore.setState({ colors: [{ color: "green", name: "Key result", visible: false }, { color: "blue", name: "Method", visible: false }] });
+      useMarksStore.setState({ colors: [] });
+    }],
+    ["Show my marks went off and on", () => (useMarksStore.setState({ showMarks: false }), useMarksStore.setState({ showMarks: true }))],
+    ["a newer pick is of a mark that can't be shown", () => revealIfAway("mk_gone")],
+    ["a source chip asked for another mark", () => useTranslationStore.setState({ reveal: { paperId: 3, markId: "mk_9", n: 999 } })],
+    ["a citation in the chat was opened", () => canvas({ requestNonce: useCanvasStore.getState().requestNonce + 1 })],
+    ["the PDF failed to load", () => dropReveal(3)],
+  ];
+  const settle = (act_: () => void) =>
+    act(() => {
+      act_();
+      useTranslationStore.setState({ reveal: null });
+    });
+
+  it.each(drops)("dropped, the reader left alone: %s", async (_why, did) => {
+    const r = early();
+    reveal();
+    settle(did);
+    await r.mount();
+    await r.ready();
+    expect(moves).toEqual([]);
+  });
+
+  it("dropped in the HTML paper's PDF tab when the user goes to its HTML tab and back", async () => {
+    const r = early({ paperId: 3, kind: "pdf" });
+    reveal();
+    act(() => { canvas({ readerView: { paperId: 3, kind: "html" } }); canvas({ readerView: { paperId: 3, kind: "pdf" } }); });
+    await r.mount();
+    await r.ready();
+    expect(moves).toEqual([]);
+  });
+
+  it("another paper's PDF failing does not drop it", async () => {
+    const r = early();
+    reveal();
+    act(() => dropReveal(8));
+    await r.mount();
+    expect(moves).toEqual([PAGE_2]);
+  });
+
+  it("a reader that opens much later is left alone", async () => {
+    const r = early();
+    reveal();
+    await pass(REVEAL_WAIT_MS);
+    await r.mount();
+    await r.ready();
+    expect(moves).toEqual([]);
+  });
+
+  it("the wait for the reader and for its page are one wait", async () => {
+    const r = early();
+    reveal();
+    await pass(REVEAL_WAIT_MS - 1000);
+    await r.mount();
+    expect(moves).toEqual([PAGE_2]);
+    await pass(1000);
+    top = 40;
+    await r.ready();
+    expect(top).toBe(40);
+  });
+
+  describe("what its PDF reader is asked for", () => {
+    const scrollTo = vi.fn();
+    let offs: (() => void)[] = [];
+    const register = () =>
+      void offs.push(registerMarkAnchors(3, { kind: "pdf", viewport: () => null, find: () => null, scrollTo }));
+    beforeEach(() => void scrollTo.mockReset());
+    afterEach(() => {
+      offs.forEach((off) => off());
+      offs = [];
+    });
+
+    it("once, when it registers with its view already published (an HTML paper's PDF tab)", async () => {
+      early({ paperId: 3, kind: "pdf" });
+      const until = Date.now() + REVEAL_WAIT_MS;
+      reveal();
+      await pass(1000);
+      register();
+      register(); // registered again: it was taken already
+      await pass(1000);
+      expect(scrollTo.mock.calls).toEqual([["mk_1", until]]);
+    });
+
+    it("nothing, once the wait is over", async () => {
+      early({ paperId: 3, kind: "pdf" });
+      reveal();
+      await pass(REVEAL_WAIT_MS);
+      register();
+      await pass(1000);
+      expect(scrollTo).not.toHaveBeenCalled();
+    });
+
+    it("nothing, for a pick made in the HTML view (its reader not there either)", async () => {
+      early({ paperId: 3, kind: "html" });
+      reveal();
+      act(() => useCanvasStore.getState().setReaderView({ paperId: 3, kind: "pdf" }));
+      register();
+      await pass(1000);
+      expect(scrollTo).not.toHaveBeenCalled();
+    });
+  });
+
+  it("a pick on another paper than the one being opened asks for nothing", async () => {
+    resetStores([pdfMark(LATER)]);
+    useCanvasStore.setState({ open: true, activePaperId: 8, readerView: null });
+    const view = render(<Place />);
+    reveal();
+    act(() => { canvas({ activePaperId: 3 }); });
+    view.rerender(<Place page2="loading" />);
+    scrolls(screen.getByTestId("reader"));
+    act(() => { canvas({ readerView: { paperId: 3, kind: "pdf" } }); });
+    await pass(1000);
+    expect(moves).toEqual([]);
+  });
+
+  // The reader has it and waits for the mark's page: the same things end it.
+  const late = drops.filter(([why]) => !why.startsWith("the user") && !why.startsWith("the paper turned out"));
+  it.each(late)("taken, its page still loading, then dropped: %s", async (_why, did) => {
+    const r = early();
+    reveal();
+    await r.mount();
+    expect(moves).toEqual([PAGE_2]);
+    settle(did);
+    top = 40;
+    await r.ready();
+    expect(top).toBe(40);
+  });
+
+  it("taken, then a newer pick of a mark already in view: the reader stays there", async () => {
+    const r = early(null, [pdfMark(LATER), pdfMark({ id: "mk_0", ...FIRST })]);
+    reveal();
+    await r.mount();
+    top = 200;
+    moves = [];
+    reveal("mk_0");
+    await r.ready();
+    expect(moves).toEqual([]);
   });
 });
 

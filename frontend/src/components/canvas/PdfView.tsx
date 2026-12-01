@@ -20,6 +20,7 @@ import {
   markerPageToPageNumber,
 } from "@/lib/bboxHighlight";
 import type { TranslationQueueStatus } from "@/lib/translationQueue";
+import { dropReveal } from "@/store/markNav";
 import type { ParagraphsResponse, PdfParagraph } from "@/types/translation";
 
 // pdf.js needs a worker; resolve it from the installed pdfjs-dist via Vite's
@@ -295,9 +296,15 @@ export function PdfView({
     if (el) scrollWithin(el, { behavior: "smooth", block: "center" });
   }, []);
 
+  const loadFailed = () => {
+    if (marks) dropReveal(marks.paperId);
+  };
+
   const pdfDocument = (
     <Document
       file={file}
+      onLoadError={loadFailed}
+      onSourceError={loadFailed}
       onLoadSuccess={(pdf) => {
         pdfRef.current = pdf;
         pageTextRef.current = null;
