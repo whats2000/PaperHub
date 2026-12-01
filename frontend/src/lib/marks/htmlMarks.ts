@@ -25,6 +25,7 @@
  * the marks.
  */
 import { prefersReducedMotion } from "@/lib/motion";
+import { rangeBox, rangeRects } from "@/lib/rangeRects";
 import { readerTrackSliding } from "@/lib/readerTrack";
 import { glidingTo, scrollIntoViewStable } from "@/lib/findAndHighlight";
 import { sameLanguage } from "@/lib/language";
@@ -556,7 +557,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       const boxes: Box[] = [];
       const boxPiece: (number | null)[] = [];
       if (d.whole) {
-        for (const r of [...d.ranges, ...d.targets].map((x) => x.getBoundingClientRect())) {
+        for (const r of [...d.ranges.map(rangeBox), ...d.targets.map((x) => x.getBoundingClientRect())]) {
           if (r.width > 0 && r.height > 0) {
             boxes.push({ left: r.left - at.left, top: r.top - at.top, width: r.width, height: r.height });
             boxPiece.push(null);
@@ -564,7 +565,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         }
       } else {
         d.ranges.forEach((range, ri) => {
-          for (const r of lineBoxes(Array.from(range.getClientRects()))) {
+          for (const r of lineBoxes(rangeRects(range))) {
             boxes.push({ left: r.left - at.left, top: r.top - at.top, width: r.width, height: r.height });
             boxPiece.push(d.rangePiece[ri] ?? null);
           }
@@ -576,7 +577,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         if (!block) continue;
         const line = doc.createRange();
         line.selectNodeContents(block);
-        const first = lineBoxes(Array.from(line.getClientRects()))[0] ?? block.getBoundingClientRect();
+        const first = lineBoxes(rangeRects(line))[0] ?? block.getBoundingClientRect();
         const right = block.getBoundingClientRect().right - at.left + ICON_GAP;
         const left = Math.max(0, viewRight > 0 ? Math.min(right, viewRight - ICON_SIZE - 4) : right);
         const top = first.top - at.top + (first.height - ICON_SIZE) / 2;
@@ -656,7 +657,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       if (!d.marker) continue;
       const line = doc.createRange();
       line.selectNodeContents(d.marker);
-      const first = lineBoxes(Array.from(line.getClientRects()))[0] ?? d.marker.getBoundingClientRect();
+      const first = lineBoxes(rangeRects(line))[0] ?? d.marker.getBoundingClientRect();
       const right = d.marker.getBoundingClientRect().right - at.left + ICON_GAP;
       const left = Math.max(0, viewRight > 0 ? Math.min(right, viewRight - ICON_SIZE - 6) : right);
       const key = `${Math.round(left)}:${Math.round(first.top - at.top)}`;

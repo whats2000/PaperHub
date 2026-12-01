@@ -10,6 +10,7 @@ import { usePresence } from "@/hooks/usePresence";
 import { contentScrollTop, type CardPlacement } from "@/lib/cardPlacement";
 import { cardIndex, findInTranslation } from "@/lib/marks/translationMarks";
 import { prefersReducedMotion } from "@/lib/motion";
+import { rangeRects } from "@/lib/rangeRects";
 import { cn } from "@/lib/utils";
 import { registerMarkAnchors } from "@/store/markNav";
 import type { Mark, MarkStyle } from "@/types/notes";
@@ -209,8 +210,7 @@ export function TranslationCard({
       if (!live.length || ranges.some((r) => r === null)) continue;
       shown.add(m.id);
       ranges.forEach((r, ri) =>
-        Array.from(r!.getClientRects()).forEach((rect, li) => {
-          if (rect.width <= 0 || rect.height <= 0) return;
+        rangeRects(r!).forEach((rect, li) => {
           next.push({
             // Drawn another way: another drawing, cross-faded.
             id: `${m.id}:${ri}:${li}|${kindAndStyle(m).style ?? ""}|${m.color ?? ""}`,

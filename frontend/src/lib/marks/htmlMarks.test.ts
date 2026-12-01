@@ -532,6 +532,49 @@ describe("figures and display equations", () => {
     expect(boxes[0]!.style.width).toBe("300px");
     expect(doc.getElementById(MK_STYLE_ID)!.textContent).toContain('.ph-mk[data-kind="figure"]');
   });
+
+  it("boxes an equation alone, not MathJax's hidden copy of it", () => {
+    const doc = makeDoc(
+      '<p id="p1"><span id="phchunk-1"></span>We use <span class="math display">' +
+        '<mjx-container display="true"><mjx-assistive-mml><math><semantics><mi>W</mi>' +
+        '<annotation encoding="application/x-tex">W_t</annotation></semantics></math></mjx-assistive-mml>' +
+        "</mjx-container></span> where it holds.</p>",
+    );
+    const hidden = doc.querySelector("mjx-assistive-mml")!;
+    const copy = [new DOMRect(12, 100, 15, 17), new DOMRect(12, 190, 13, 17)];
+    rangeRects.mockImplementation(function (this: Range) {
+      const only = this.startContainer === hidden.parentNode;
+      return (only ? copy : [new DOMRect(12, 100, 455, 21), ...copy]) as unknown as DOMRectList;
+    });
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value: () => new DOMRect(12, 100, 455, 107),
+    });
+    try {
+      attachHtmlMarks(doc, opts({ marks: [mark("eq", "$W_t$", 102, { kind: "equation", style: null })] }));
+    } finally {
+      Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
+    }
+    const [box] = rects(doc, "eq");
+    expect([box!.style.left, box!.style.top, box!.style.width, box!.style.height]).toEqual(["12px", "100px", "455px", "21px"]);
+  });
+
+  it("draws no box over a text mark's hidden formula copy", () => {
+    const doc = makeDoc(
+      '<p id="p1"><span id="phchunk-1"></span>so <span class="math inline">' +
+        "<mjx-container><mjx-assistive-mml><math><semantics><mi>d</mi>" +
+        '<annotation encoding="application/x-tex">d</annotation></semantics></math></mjx-assistive-mml>' +
+        "</mjx-container></span> holds.</p>",
+    );
+    const hidden = doc.querySelector("mjx-assistive-mml")!;
+    const copy = [new DOMRect(20, 40, 15, 17)];
+    rangeRects.mockImplementation(function (this: Range) {
+      const only = this.startContainer === hidden.parentNode;
+      return (only ? copy : [new DOMRect(0, 20, 90, 16), ...copy]) as unknown as DOMRectList;
+    });
+    attachHtmlMarks(doc, opts({ marks: [mark("t", "so $d$ holds", 102)] }));
+    expect(rects(doc, "t").map((el) => [el.style.top, el.style.width])).toEqual([["20px", "90px"]]);
+  });
 });
 
 describe("an image block that is not a <figure>", () => {

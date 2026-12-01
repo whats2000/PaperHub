@@ -33,6 +33,7 @@ import { inTranslation, translationSelection, type PlacedTranslationPiece } from
 import { langShort } from "@/components/notes/blocks/markProps";
 import { explainUnshown, REVEAL_EVERY_MS, REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
 import { hasOpenLayer } from "@/lib/openLayer";
+import { rangeBox, rangeRects } from "@/lib/rangeRects";
 import { useCanvasStore } from "@/store/canvas";
 import { activateMark, activateMarker, hoverMark, registerMarkAnchors, useMarkNavStore } from "@/store/markNav";
 import { undoKey, useMarkFocusIds, useMarksStore } from "@/store/marks";
@@ -211,7 +212,7 @@ function objectGroup(doc: Document, obj: HtmlObject, map: ChunkMap): MarkGroup |
 }
 
 function boxOf(range: Range): SelectionBox {
-  const r = range.getBoundingClientRect();
+  const r = rangeBox(range);
   return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
 }
 
@@ -653,7 +654,7 @@ export function useHtmlMarks({
       const range = sel && !sel.isCollapsed && sel.rangeCount ? sel.getRangeAt(0) : null;
       const inSel =
         range !== null &&
-        Array.from(range.getClientRects()).some(
+        rangeRects(range).some(
           (r) => e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2,
         );
       const fig = inSel

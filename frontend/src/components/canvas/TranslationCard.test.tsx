@@ -19,14 +19,24 @@ const PLACEMENT: CardPlacement = {
 
 const noop = () => undefined;
 
-function Card({ placement, scroll, marks }: { placement: CardPlacement; scroll: CardScroll; marks?: Mark[] }) {
+function Card({
+  placement,
+  scroll,
+  marks,
+  html = "<p>long translation</p>",
+}: {
+  placement: CardPlacement;
+  scroll: CardScroll;
+  marks?: Mark[];
+  html?: string;
+}) {
   return (
     <TranslationCard
       open
       contentKey="p:1"
       language="繁體中文"
       status="ok"
-      html="<p>long translation</p>"
+      html={html}
       pinned
       placement={placement}
       scroll={scroll}
@@ -117,6 +127,29 @@ describe("a restyled mark on the card's words", () => {
     expect(place(now[0]!)).toEqual(place(old[0]!));
     for (const el of [...old, ...now]) expect(el.className).toContain("duration-150");
     await waitFor(() => expect(drawings()).toEqual(now));
+  });
+});
+
+describe("a mark over a formula on the card", () => {
+  it("draws no box over the formula's hidden copy", () => {
+    Range.prototype.getClientRects = function (this: Range) {
+      const copy = [new DOMRect(40, 60, 15, 17)];
+      const only = this.startContainer.childNodes[this.startOffset];
+      const hidden = only instanceof Element && only.matches(".katex-mathml");
+      return (hidden ? copy : [new DOMRect(20, 30, 80, 18), ...copy]) as unknown as DOMRectList;
+    };
+    const mark = {
+      id: "mk_f", paper_content_id: 3, block_id: "b", kind: "text", style: "highlight", color: "green", view: "pdf",
+      pieces: [{ quote: "a $d$ word" }], lang: "zh-TW", source_ref: "p:1", section_key: null, status: "ok",
+      created_at: "", deleted_at: null,
+    } as Mark;
+    const html =
+      '<p>a <span class="katex"><span class="katex-mathml"><math><semantics><mi>d</mi>' +
+      '<annotation encoding="application/x-tex">d</annotation></semantics></math></span>' +
+      '<span class="katex-html">d</span></span> word</p>';
+    render(<Card placement={PLACEMENT} scroll={at(0)} marks={[mark]} html={html} />);
+    const boxes = Array.from(document.querySelectorAll<HTMLElement>('[data-card-mark="mk_f"]'));
+    expect(boxes.map((el) => [el.style.top, el.style.width])).toEqual([["30px", "80px"]]);
   });
 });
 

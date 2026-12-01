@@ -26,6 +26,7 @@ import { bboxToRect, markerPageToPageNumber } from "@/lib/bboxHighlight";
 import { describeBreak, glidesBetween, placeCard, type CardPlacement } from "@/lib/cardPlacement";
 import { cardSelection, paragraphBlock } from "@/lib/marks/translationMarks";
 import { prefersReducedMotion } from "@/lib/motion";
+import { rangeBox } from "@/lib/rangeRects";
 import { sameLanguage } from "@/lib/language";
 import { mathToKatexHtml } from "@/lib/pdfTranslation";
 import {
@@ -646,7 +647,7 @@ ${next.side}`;
         pinnedKeyRef.current = shown.key;
         setPinned(shown.key);
       }
-      openCard({ piece, rect: range.getBoundingClientRect(), keyboard });
+      openCard({ piece, rect: rangeBox(range), keyboard });
     },
     [shown, openCard, marksCtx?.blocks, language],
   );
