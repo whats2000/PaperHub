@@ -2,12 +2,16 @@
 turn: no ``runs`` row."""
 from __future__ import annotations
 
+import aiosqlite
 from fastapi import APIRouter, HTTPException, Request
 
 from paperhub.api.deps import get_llm
 from paperhub.config import flagship_tier_model, load_settings
 from paperhub.db.connection import open_db
+from paperhub.translation.align import align_translations
 from paperhub.translation.models import (
+    AlignRequest,
+    AlignResponse,
     TranslateConfig,
     TranslateRequest,
     TranslateResponse,
@@ -40,15 +44,24 @@ async def translation_config() -> TranslateConfig:
     return TranslateConfig(full_paper=load_settings().translate_full_paper)
 
 
+async def _require_paper(conn: aiosqlite.Connection, pid: int) -> None:
+    async with conn.execute("SELECT 1 FROM paper_content WHERE id = ?", (pid,)) as cur:
+        if await cur.fetchone() is None:
+            raise HTTPException(404, f"paper_content {pid} not found")
+
+
+@router.post("/align", response_model=AlignResponse)
+async def align(req: AlignRequest) -> AlignResponse:
+    """The reader calls this before it translates an HTML paper: a re-render
+    may have renumbered the paragraphs the cache is stored under."""
+    async with open_db(load_settings().db_path) as conn:
+        await _require_paper(conn, req.paper_content_id)
+        return await align_translations(conn, req.paper_content_id, req.blocks)
+
+
 @router.post("", response_model=TranslateResponse)
 async def translate(req: TranslateRequest, request: Request) -> TranslateResponse:
     settings = load_settings()
     async with open_db(settings.db_path) as conn:
-        async with conn.execute(
-            "SELECT 1 FROM paper_content WHERE id = ?", (req.paper_content_id,),
-        ) as cur:
-            if await cur.fetchone() is None:
-                raise HTTPException(
-                    404, f"paper_content {req.paper_content_id} not found",
-                )
+        await _require_paper(conn, req.paper_content_id)
         return await get_translation_service(request).translate(conn, req)

@@ -161,3 +161,36 @@ async def test_invalid_blocks_are_422(
         })
     assert r.status_code == 422
     assert stub.calls == []
+
+
+@pytest.mark.asyncio
+async def test_align_moves_cached_rows_to_their_paragraphs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from paperhub.translation.placeholders import source_hash
+
+    monkeypatch.setenv("PAPERHUB_WORKSPACE", str(tmp_path))
+    pcid = await _seed(tmp_path)
+    async with aiosqlite.connect(tmp_path / "paperhub.db") as conn:
+        await conn.execute(
+            "INSERT INTO translations (paper_content_id, block_key, language, source_hash, "
+            "memory_hash, text, model) VALUES (?, 'h:0', 'ja', ?, 'm', 'T', 'x')",
+            (pcid, source_hash("hello")))
+        await conn.commit()
+    body = {"paper_content_id": pcid, "blocks": [{"key": "h:1", "text": "hello"}]}
+    async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://t") as c:
+        first = await c.post("/translations/align", json=body)
+        again = await c.post("/translations/align", json=body)
+        missing = await c.post("/translations/align", json={**body, "paper_content_id": 999})
+        bad = [await c.post("/translations/align", json={**body, "blocks": b}) for b in (
+            [], [{"key": "p:/page/0/Text/1", "text": "x"}],
+            [{"key": "h:1", "text": "a"}, {"key": "h:1", "text": "b"}])]
+    assert first.json() == {"moved": 1, "dropped": 0, "marks_changed": []}
+    assert again.json()["moved"] == 0
+    assert missing.status_code == 404
+    assert [r.status_code for r in bad] == [422, 422, 422]
+    async with (
+        aiosqlite.connect(tmp_path / "paperhub.db") as conn,
+        conn.execute("SELECT block_key, text FROM translations") as cur,
+    ):
+        assert await cur.fetchall() == [("h:1", "T")]

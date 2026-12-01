@@ -5,6 +5,7 @@ carries ``⟦n⟧`` placeholders for protected inline content (math, anchors,
 inline code); ``⟦BR⟧`` marks a page/column break inside one PDF paragraph.
 """
 
+import re
 from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
@@ -47,6 +48,29 @@ class TranslateResponse(BaseModel):
     results: list[TranslateResult]
     # Marks made on these blocks whose status this batch changed (their
     # words left the new translation, or came back): the reader refetches.
+    marks_changed: list[str] = Field(default_factory=list)
+
+
+class AlignRequest(BaseModel):
+    """Every paragraph of an HTML paper as it is rendered now (its source
+    text, as a translation request sends it)."""
+
+    paper_content_id: int
+    blocks: list[TranslateBlock] = Field(min_length=1, max_length=20_000)
+
+    @model_validator(mode="after")
+    def _check_blocks(self) -> Self:
+        keys = [b.key for b in self.blocks]
+        if any(re.fullmatch(r"h:[0-9]+", k) is None for k in keys):
+            raise ValueError("align takes HTML paragraph keys (h:<n>)")
+        if len(set(keys)) != len(keys):
+            raise ValueError("duplicate block keys")
+        return self
+
+
+class AlignResponse(BaseModel):
+    moved: int = 0  # cached translations that followed their paragraph
+    dropped: int = 0  # of text no longer in the paper, its number taken
     marks_changed: list[str] = Field(default_factory=list)
 
 
