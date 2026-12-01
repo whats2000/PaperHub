@@ -39,6 +39,7 @@ import { applyOpsLocally, blockText } from "@/lib/notes/ops";
 import { MARK_TYPES } from "@/lib/marks/blockTypes";
 import type {
   ApplyResult,
+  MarkLook,
   Note,
   NoteBlock,
   NoteBlockIn,
@@ -138,6 +139,13 @@ interface NotesStore {
   renameNote: (noteId: number, title: string) => Promise<void>;
   applyLocal: (noteId: number, ops: NoteOp[], origin?: string) => void;
   flush: (noteId: number) => Promise<void>;
+  /** Draws a mark's blocks in the loaded notes in `look`, here only: a
+   * mark's look is saved with the mark, never with the note. */
+  showMarkLook: (markId: string, look: MarkLook) => void;
+  /** The server redrew these blocks of a note with their mark: the next
+   * edit builds on that revision. When something else changed the note in
+   * between, it is loaded again once everything typed is saved. */
+  markBlocksRedrawn: (noteId: number, revision: number, blockIds: readonly string[]) => void;
   onConflict: (noteId: number, rejected: RejectedOp[]) => Promise<void>;
 
   activePart: Record<number, string | null>;
@@ -398,6 +406,13 @@ export function onMarkBlocksChanged(fn: MarkBlocksListener): () => void {
  * that note's paper are fetched again. */
 export function noteMarksChanged(noteId: number): void {
   markBlockListeners.forEach((fn) => fn(noteId, null));
+}
+
+/** The loaded notes with a block showing this mark. */
+export function notesShowingMark(markId: string): number[] {
+  return Object.entries(useNotesStore.getState().notes)
+    .filter(([, n]) => n.blocks.some((b) => MARK_TYPES.has(b.type) && b.props.markId === markId))
+    .map(([id]) => Number(id));
 }
 
 /** Who redraws the reader when marks change colour (the marks store). */
@@ -1453,6 +1468,50 @@ export const useNotesStore = create<NotesStore>()(
             schedule(noteId);
           }
           void reloadWhenSaved(noteId);
+        },
+
+        showMarkLook: (markId, look) =>
+          set((s) => {
+            const notes = { ...s.notes };
+            let changed = false;
+            for (const id of notesShowingMark(markId)) {
+              const cur = notes[id]!;
+              const blocks = cur.blocks.map((b) => {
+                if (!MARK_TYPES.has(b.type) || b.props.markId !== markId) return b;
+                if ((b.props.style ?? null) === look.style && (b.props.color ?? null) === look.color) return b;
+                const props = { ...b.props };
+                delete props.style;
+                delete props.color;
+                if (look.style) props.style = look.style;
+                if (look.color) props.color = look.color;
+                changed = true;
+                return { ...b, props };
+              });
+              notes[id] = { ...cur, blocks };
+            }
+            return changed ? { notes } : {};
+          }),
+
+        markBlocksRedrawn: (noteId, revision, blockIds) => {
+          const cur = get().notes[noteId];
+          if (!cur || cur.revision >= revision) return;
+          if (cur.revision !== revision - 1) {
+            reloadDue.add(noteId);
+            void reloadWhenSaved(noteId);
+            return;
+          }
+          const ids = new Set(blockIds);
+          set((s) => ({
+            notes: {
+              ...s.notes,
+              [noteId]: {
+                ...cur,
+                revision,
+                note: { ...cur.note, revision },
+                blocks: cur.blocks.map((b) => (ids.has(b.id) ? { ...b, changed_rev: revision } : b)),
+              },
+            },
+          }));
         },
 
         onConflict: (noteId, rejected) => resolveConflict(noteId, rejected, []),

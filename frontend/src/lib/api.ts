@@ -69,6 +69,8 @@ import type {
   MarkColorPatch,
   MarkCreated,
   MarkIn,
+  MarkLookPatch,
+  MarkRestyled,
   NoteComment,
   NoteCommentStatus,
   NoteDetail,
@@ -1480,6 +1482,15 @@ export async function erasePiece(markId: string, index: number, signal?: AbortSi
 export async function restorePiece(markId: string, index: number, signal?: AbortSignal): Promise<Mark> {
   return apiFetch<Mark>(`/marks/${encodeURIComponent(markId)}/pieces/${index}/restore`, {
     method: "POST",
+    signal,
+  });
+}
+
+/** Changes how a mark is drawn, on the paper and in every note showing it. */
+export async function restyleMark(markId: string, patch: MarkLookPatch, signal?: AbortSignal): Promise<MarkRestyled> {
+  return apiFetch<MarkRestyled>(`/marks/${encodeURIComponent(markId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
     signal,
   });
 }

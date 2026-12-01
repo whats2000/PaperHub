@@ -22,14 +22,22 @@ import {
   reorderMarkColors,
   restoreMark,
   restorePiece,
+  restyleMark,
   splitMark,
 } from "@/lib/api";
 import i18n from "@/lib/i18n";
 import { chunkMap, type ChunkMap } from "@/lib/marks/anchor";
 import { citeBlockOf } from "@/lib/marks/cites";
 import { livePieceIndexes, type PenMark } from "@/lib/marks/pieces";
-import { DEFAULT_PALETTE } from "@/lib/marks/palette";
-import { keepCaretLine, onMarkBlocksChanged, onPaperMarksChanged, useNotesStore } from "@/store/notes";
+import { MARK_TYPES } from "@/lib/marks/blockTypes";
+import { DEFAULT_PALETTE, kindAndStyle } from "@/lib/marks/palette";
+import {
+  keepCaretLine,
+  notesShowingMark,
+  onMarkBlocksChanged,
+  onPaperMarksChanged,
+  useNotesStore,
+} from "@/store/notes";
 import type {
   CiteAt,
   Mark,
@@ -38,6 +46,9 @@ import type {
   MarkColorPatch,
   MarkCreated,
   MarkIn,
+  MarkKind,
+  MarkLook,
+  MarkLookPatch,
   MarkStyle,
   SplitResult,
 } from "@/types/notes";
@@ -66,6 +77,15 @@ export type MarkAction =
   | { kind: "join"; paperId: number; markId: string; indexes: number[] }
   /** One piece erased (`deleted`: that left the mark empty, so it went). */
   | { kind: "erase"; paperId: number; mark: Mark; index: number; deleted: boolean }
+  /** A mark drawn another way: only what changed, and the remembered
+   * colour before and after (the same: the pick left it alone). */
+  | {
+      kind: "restyle";
+      markId: string;
+      before: MarkLookPatch;
+      after: MarkLookPatch;
+      pen: { before: MarkColor; after: MarkColor };
+    }
   /** One user action that made several (a stroke or a selection across
    * sections): undone and redone together. */
   | { kind: "group"; actions: MarkAction[] };
@@ -81,6 +101,15 @@ let redoStack: MarkAction[] = [];
 
 /** Applies an action's inverse (`undo`) or the action again (set by the store). */
 let applyHandler: ((action: MarkAction, undo: boolean) => void) | null = null;
+
+/** Who shows a mark an undo or redo drew another way (the reader). */
+const restyledListeners = new Set<(markId: string) => void>();
+
+/** Registers `fn` to hear of marks an undo or a redo restyled. */
+export function onMarkRestyled(fn: (markId: string) => void): () => void {
+  restyledListeners.add(fn);
+  return () => restyledListeners.delete(fn);
+}
 
 /** One user action that makes several mark actions (a stroke across
  * sections): only the creates handed this group join its history entry. */
@@ -130,6 +159,12 @@ function redoLast(): void {
   applyHandler?.(action, false);
 }
 
+/** An action that never happened after all (its request failed). */
+function forgetAction(action: MarkAction): void {
+  undoStack = undoStack.filter((a) => a !== action);
+  redoStack = redoStack.filter((a) => a !== action);
+}
+
 /** "Removed from the paper and the note", with Undo (of this action) and
  * the Ctrl+Z hint. */
 function announceDeleted(action: MarkAction): void {
@@ -150,15 +185,19 @@ export function resetMarkHistory(): void {
 
 /** Ctrl+Z (Cmd+Z) outside a text field undoes the newest mark action;
  * Ctrl+Shift+Z and Ctrl+Y redo. A text field (the note editor) keeps its
- * own undo. */
-function undoKey(e: KeyboardEvent): void {
+ * own undo; a colour pill is not one, though it can sit in the editor. */
+export function undoKey(e: KeyboardEvent): void {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const key = e.key.toLowerCase();
   const redo = (key === "z" && e.shiftKey) || (key === "y" && !e.shiftKey);
   const undo = key === "z" && !e.shiftKey;
   if (!redo && !undo) return;
   const el = e.target;
-  if (el instanceof HTMLElement && (el.isContentEditable || el.closest("input, textarea, select, [contenteditable]"))) {
+  if (
+    el instanceof HTMLElement &&
+    !el.closest("[data-mark-pill]") &&
+    (el.isContentEditable || el.closest("input, textarea, select, [contenteditable]"))
+  ) {
     return;
   }
   if (undo) {
@@ -236,6 +275,12 @@ interface MarksState {
   erase: (markId: string, index: number) => Promise<void>;
   /** The newest piece of a joined mark becomes its own mark. */
   split: (markId: string) => Promise<void>;
+  /** Draws a mark another way: shown at once on the paper and in the notes,
+   * saved in the order picked, undone with Ctrl+Z (no toast). A picked
+   * colour is remembered. A highlight always has a colour: made one with
+   * none, the mark takes the remembered colour. `known`: what the mark is,
+   * when its paper's marks aren't loaded (its block says). */
+  restyle: (markId: string, patch: MarkLookPatch, known?: MarkLook & { kind: MarkKind }) => Promise<void>;
 }
 
 /** localStorage that never throws (private windows, blocked site data). */
@@ -410,6 +455,8 @@ export function queueMarkOp<T>(op: (signal: AbortSignal) => Promise<T>, opts: Ma
 
 /** Test isolation: forget pending mark operations (and set the timeout). */
 export function resetMarkOps(timeoutMs = MARK_OP_TIMEOUT_MS): void {
+  looksOut.clear();
+  looksUnder.clear();
   markOps = Promise.resolve();
   opTimeoutMs = timeoutMs;
 }
@@ -428,6 +475,25 @@ const refetchesOut: number[] = [];
 function noteLocalChange(markId: string): void {
   changeSeq += 1;
   if (refetchesOut.length > 0) changedAt.set(markId, changeSeq);
+}
+
+/** Restyles shown but not yet answered, oldest first, per mark, and the
+ * look the server last had under them: whatever else brings the mark's row
+ * in meanwhile is shown with them on top. */
+const looksOut = new Map<string, MarkLookPatch[]>();
+const looksUnder = new Map<string, MarkLook>();
+
+const lookOf = (m: { style?: MarkStyle | null; color: MarkColor | null }): MarkLook => ({
+  style: m.style ?? null,
+  color: m.color,
+});
+
+/** A mark as it came from the server, with its waiting restyles on top. */
+function withLooks(m: Mark): Mark {
+  const out = looksOut.get(m.id);
+  if (!out) return m;
+  looksUnder.set(m.id, lookOf(m));
+  return Object.assign({}, m, ...out) as Mark;
 }
 
 /** Forgets the changes no refetch in flight was sent before. */
@@ -513,7 +579,7 @@ export const useMarksStore = create<MarksState>()(
             if (signal.aborted || !isStale(err)) throw err;
             resync(paperId);
           }
-          put(paperId, (list) => (list.some((m) => m.id === mark.id) ? list : [...list, mark]));
+          put(paperId, (list) => (list.some((m) => m.id === mark.id) ? list : [...list, withLooks(mark)]));
           refreshNote(mark.note_id);
         });
 
@@ -547,6 +613,172 @@ export const useMarksStore = create<MarksState>()(
           refreshNote(prev?.note_id);
         });
 
+      /** The mark's look as it should show now: the server's with its
+       * waiting restyles on top, on the paper and in the loaded notes. */
+      const showLook = (markId: string) => {
+        const under = looksUnder.get(markId);
+        if (!under) return;
+        const look = Object.assign({}, under, ...(looksOut.get(markId) ?? [])) as MarkLook;
+        const at = find(markId);
+        if (at) {
+          noteLocalChange(markId);
+          put(at[0], (list) => list.map((m) => (m.id === markId ? { ...m, ...look } : m)));
+        }
+        useNotesStore.getState().showMarkLook(markId, look);
+      };
+
+      /** Shows a restyle now and saves it after the operations queued before
+       * it. `undone`: it never happened (its request failed). */
+      const sendLook = (
+        markId: string,
+        patch: MarkLookPatch,
+        known?: MarkLook,
+        undone?: () => void,
+      ): Promise<void> => {
+        const mine = { ...patch };
+        const here = find(markId)?.[1];
+        const now = here ? lookOf(here) : (known ?? blockLook(markId));
+        if (!looksOut.has(markId) && now) looksUnder.set(markId, now);
+        looksOut.set(markId, [...(looksOut.get(markId) ?? []), mine]);
+        showLook(markId);
+        let settled = false;
+        /** Its answer is in (`saved`: the look the server has now). */
+        const settle = (saved?: MarkLook) => {
+          if (settled) return;
+          settled = true;
+          if (saved) looksUnder.set(markId, saved);
+          const rest = (looksOut.get(markId) ?? []).filter((p) => p !== mine);
+          if (rest.length) looksOut.set(markId, rest);
+          else looksOut.delete(markId);
+          showLook(markId);
+          if (!rest.length) looksUnder.delete(markId);
+        };
+        const failed = () => {
+          settle();
+          undone?.();
+          toast.error(t("notes:marks.historyFailed", "Couldn't change the mark."));
+        };
+        const paperId = paperOf(markId);
+        return queueMarkOp(
+          async (signal) => {
+            // What was typed in the notes showing it goes first: neither
+            // change is then based on a note without the other.
+            for (const id of notesShowingMark(markId)) {
+              await useNotesStore.getState().flush(id).catch(() => undefined);
+            }
+            if (signal.aborted) return;
+            try {
+              const { mark, redrawn } = await restyleMark(markId, mine, signal);
+              if (signal.aborted) return;
+              settle(lookOf(mark));
+              const at = find(markId);
+              if (at) {
+                put(at[0], (list) => list.map((m) => (m.id === markId ? { ...m, block_props: mark.block_props } : m)));
+              }
+              for (const r of redrawn) useNotesStore.getState().markBlocksRedrawn(r.note_id, r.revision, r.blocks);
+            } catch (err) {
+              if (signal.aborted) return;
+              if (!isStale(err)) {
+                failed();
+                return;
+              }
+              // The mark is gone (its block deleted, another tab): what
+              // the server has is shown.
+              settle();
+              undone?.();
+              const pid = paperOf(markId);
+              if (pid !== null) resync(pid);
+              notesShowingMark(markId).forEach(refreshNote);
+            }
+          },
+          { onTimeout: failed, paperId },
+        ).catch(() => undefined);
+      };
+
+      /** The look of a mark whose paper isn't loaded, from a block showing it. */
+      const blockLook = (markId: string): MarkLook | undefined => {
+        for (const id of notesShowingMark(markId)) {
+          const p = useNotesStore.getState().notes[id]!.blocks.find(
+            (b) => MARK_TYPES.has(b.type) && b.props.markId === markId,
+          )!.props;
+          return {
+            style: ((p.style as MarkStyle | undefined) || null) ?? null,
+            color: ((p.color as MarkColor | undefined) || null) ?? null,
+          };
+        }
+        return undefined;
+      };
+
+      /** The remembered colour from one to another, unless another was
+       * chosen since; returns its way back. */
+      const movePen = (from: MarkColor, to: MarkColor): (() => void) => {
+        if (from === to || get().penColor !== from) return () => undefined;
+        set({ penColor: to });
+        return () => {
+          if (get().penColor === to) set({ penColor: from });
+        };
+      };
+
+      const restyle: MarksState["restyle"] = (markId, patch, known) => {
+        const here = find(markId)?.[1];
+        const now = here ? { ...lookOf(here), ...kindAndStyle(here) } : known;
+        if (!now) return Promise.resolve();
+        const next: MarkLook = { style: now.style, color: now.color };
+        if (patch.style && now.kind === "text") next.style = patch.style;
+        if (patch.color !== undefined) next.color = patch.color;
+        if (next.style === "highlight" && next.color === null) {
+          if (now.style === "highlight") return Promise.resolve(); // it needs its colour
+          const { colors, penColor } = get();
+          next.color = !colors.length || colors.some((c) => c.color === penColor) ? penColor : colors[0]!.color;
+        }
+        const before: MarkLookPatch = {};
+        const after: MarkLookPatch = {};
+        if (next.style !== now.style) {
+          before.style = now.style;
+          after.style = next.style;
+        }
+        if (next.color !== now.color) {
+          before.color = now.color;
+          after.color = next.color;
+        }
+        if (!Object.keys(after).length) return Promise.resolve();
+        // A stroke joins only marks drawn as the pen draws.
+        set((s) => ({ penSession: s.penSession.filter((m) => m.id !== markId) }));
+        const was = get().penColor;
+        const unpen = after.color ? movePen(was, after.color) : () => undefined;
+        const action: MarkAction = { kind: "restyle", markId, before, after, pen: { before: was, after: get().penColor } };
+        record(action);
+        return sendLook(markId, after, { style: now.style, color: now.color }, () => {
+          unpen();
+          forgetAction(action);
+        });
+      };
+
+      /** A note came in from the server: its blocks show their marks'
+       * waiting restyles, and a block drawn another way than its mark here
+       * means the paper's marks changed elsewhere. */
+      useNotesStore.subscribe((s, prev) => {
+        if (s.reloads === prev.reloads) return;
+        const papers = new Set<number>();
+        for (const id of Object.keys(s.reloads).map(Number)) {
+          if (s.reloads[id] === prev.reloads[id]) continue;
+          for (const b of s.notes[id]?.blocks ?? []) {
+            const markId = b.props.markId;
+            if (!MARK_TYPES.has(b.type) || typeof markId !== "string") continue;
+            if (looksOut.has(markId)) {
+              showLook(markId);
+              continue;
+            }
+            const at = find(markId);
+            if (!at) continue;
+            const look = { ...lookOf(at[1]), ...kindAndStyle(at[1]) };
+            const drawn = kindAndStyle({ kind: at[1].kind, style: (b.props.style as string | undefined) ?? null });
+            if (((b.props.color as string | undefined) || null) !== look.color || drawn.style !== look.style) papers.add(at[0]);
+          }
+        }
+        papers.forEach(resync);
+      });
+
       /** An action's inverse (`undo`), or the action again. */
       const applyAction = (action: MarkAction, undo: boolean) => {
         switch (action.kind) {
@@ -576,6 +808,14 @@ export const useMarksStore = create<MarksState>()(
           case "erase":
             pieceStep(action.paperId, action.mark.id, action.index, !undo, action.mark);
             return;
+          case "restyle": {
+            const { before, after } = action.pen;
+            const [from, to] = undo ? [after, before] : [before, after];
+            const unpen = movePen(from, to);
+            void sendLook(action.markId, undo ? action.before : action.after, undefined, unpen);
+            restyledListeners.forEach((fn) => fn(action.markId));
+            return;
+          }
         }
       };
 
@@ -645,13 +885,15 @@ export const useMarksStore = create<MarksState>()(
       /** A mark as the server returned it, keeping what only the list has. */
       const replace = (paperId: number, prev: Mark, next: Mark) =>
         put(paperId, (list) =>
-          list.map((m) => (m.id === prev.id ? { ...next, note_id: prev.note_id, part_label: prev.part_label } : m)),
+          list.map((m) =>
+            m.id === prev.id ? withLooks({ ...next, note_id: prev.note_id, part_label: prev.part_label }) : m,
+          ),
         );
 
       /** A mark the server has put back (or changed): in the list again. */
       const upsert = (paperId: number, prev: Mark, next: Mark) =>
         put(paperId, (list) => {
-          const merged = { ...next, note_id: prev.note_id, part_label: prev.part_label };
+          const merged = withLooks({ ...next, note_id: prev.note_id, part_label: prev.part_label });
           return list.some((m) => m.id === next.id)
             ? list.map((m) => (m.id === next.id ? merged : m))
             : [...list, merged];
@@ -780,7 +1022,7 @@ export const useMarksStore = create<MarksState>()(
                 marksByPaper: {
                   ...s.marksByPaper,
                   [paperId]: [
-                    ...marks.map((m) => mine.get(m.id) ?? m),
+                    ...marks.map((m) => mine.get(m.id) ?? withLooks(m)),
                     ...local.filter((m) => newer(m) && !ids.has(m.id)),
                   ],
                 },
@@ -795,7 +1037,7 @@ export const useMarksStore = create<MarksState>()(
         loadPaper: async (paperId) => {
           const chunks = get().ensureChunks(paperId).catch(() => undefined);
           const marks = await listMarks(paperId);
-          set((s) => ({ marksByPaper: { ...s.marksByPaper, [paperId]: marks } }));
+          set((s) => ({ marksByPaper: { ...s.marksByPaper, [paperId]: marks.map(withLooks) } }));
           await chunks;
         },
 
@@ -872,7 +1114,7 @@ export const useMarksStore = create<MarksState>()(
           // drag and the highlighter start from it. No colour keeps the last.
           if (body.color) set({ penColor: body.color });
           const before = (get().marksByPaper[body.paper_content_id] ?? []).find((m) => m.id === mark.id);
-          put(body.paper_content_id, (list) => [...list.filter((m) => m.id !== mark.id), mark]);
+          put(body.paper_content_id, (list) => [...list.filter((m) => m.id !== mark.id), withLooks(mark)]);
           if (body.join_to && body.join_to === mark.id) {
             // The stroke's pieces were appended: indexes past the old ones.
             const live = livePieceIndexes(mark.pieces);
@@ -897,6 +1139,7 @@ export const useMarksStore = create<MarksState>()(
         remove,
         erase,
         split,
+        restyle,
       };
     },
     {

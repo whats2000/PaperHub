@@ -300,6 +300,22 @@ export interface CitePlaced {
   new_block: boolean;
 }
 
+/** How a mark is drawn (no style: a figure, an equation or a box). */
+export interface MarkLook {
+  style: MarkStyle | null;
+  color: MarkColor | null;
+}
+
+/** A change to it: a key left out keeps its value (a null colour is none). */
+export type MarkLookPatch = Partial<MarkLook>;
+
+/** `PATCH /marks/{id}`: the mark as it now is, and each note change that
+ * redrew its blocks. */
+export interface MarkRestyled {
+  mark: Mark;
+  redrawn: { note_id: number; revision: number; blocks: string[] }[];
+}
+
 /** `POST /marks/{id}/split`: the new mark, and the original as it now is. */
 export type SplitResult = Mark & { original: Mark };
 
