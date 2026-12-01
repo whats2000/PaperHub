@@ -14,9 +14,11 @@ import { createPortal } from "react-dom";
 import { ArrowUpRight, ChevronRight, Languages, NotebookPen, PanelRightOpen, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { MarkStylePill } from "@/components/canvas/MarkStylePill";
 import { NoteEditor } from "@/components/notes/NoteEditor";
-import { colorLabel, langShort, sameName, sectionLabel } from "@/components/notes/blocks/markProps";
+import { langShort, sameName, sectionLabel } from "@/components/notes/blocks/markProps";
 import { partsOfNote, type Part } from "@/components/notes/parts";
+import { readLook } from "@/hooks/useMarkLook";
 import { usePresence } from "@/hooks/usePresence";
 import { CARD_EDGE, NOTE_MIN_SIDE_PX, placeCard, type CardPlacement } from "@/lib/cardPlacement";
 import { sameLanguage } from "@/lib/language";
@@ -143,14 +145,6 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
   const { paperId, markId } = target;
   const mark = useMarksStore((s) => s.marksByPaper[paperId]?.find((m) => m.id === markId));
   const marksLoaded = useMarksStore((s) => s.marksByPaper[paperId] !== undefined);
-  // What the mark's colour means to the user, shown as a chip on the card.
-  const liveColor = useMarksStore((s) => (mark?.color ? s.colors.find((c) => c.color === mark.color) : undefined));
-  // The chip fades out with the colour it showed (a re-point to a mark
-  // with no colour).
-  const chip = usePresence(liveColor !== undefined, 150);
-  const [lastColor, setLastColor] = useState(liveColor);
-  if (liveColor && liveColor !== lastColor) setLastColor(liveColor);
-  const colorInfo = chip.mounted ? (liveColor ?? lastColor) : undefined;
   const byTarget = useNotesStore((s) => s.byTarget[`paper:${paperId}`]);
   const noteId = mark?.note_id ?? byTarget;
   const note = useNotesStore((s) => (noteId === undefined ? undefined : s.notes[noteId]));
@@ -443,8 +437,8 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
         width: placement.width,
         maxHeight: placement.maxHeight,
         transformOrigin: origin,
-        transition: glide && !prefersReducedMotion() ? "top 200ms ease-out, left 200ms ease-out" : undefined,
-        // A sticky note in the mark's colour (a plain quote: warm paper).
+        transition: glide && !prefersReducedMotion() ? "top 200ms ease-out, left 200ms ease-out, background-color 150ms ease-out" : undefined,
+        // A sticky note in the mark's colour (no colour: warm paper).
         ["--sticky-mc" as string]: mark?.color ? `var(--hl-${mark.color})` : "var(--sticky-base)",
       }}
       className={cn(
@@ -485,17 +479,9 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
           </span>
           {where && <span className="min-w-0 shrink-[4] truncate">{where}</span>}
         </span>
-        {colorInfo && (
-          <span
-            data-testid="note-card-color"
-            data-state={chip.state}
-            aria-label={t("noteCard.colorChip", { defaultValue: "Colour: {{name}}", name: colorLabel(colorInfo.color, colorInfo.name, t) })}
-            className="inline-flex max-w-[9rem] shrink-0 items-center gap-1 rounded-full bg-foreground/[0.06] px-1.5 py-px text-[11px] font-normal text-muted-foreground duration-150 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-reduce:animate-none"
-          >
-            <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: `var(--hl-${colorInfo.color})` }} />
-            <span aria-hidden className="truncate">{colorLabel(colorInfo.color, colorInfo.name, t)}</span>
-          </span>
-        )}
+        {/* What the mark's colour means to the user, and the way to change
+            how the mark is drawn. */}
+        {mark && <MarkStylePill key={markId} markId={markId} look={readLook(mark)} at="card" testId="note-card-color" />}
         <button
           type="button"
           aria-label={t("noteCard.delete", "Delete this mark")}
@@ -517,7 +503,7 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
           <X className="size-3.5" aria-hidden />
         </button>
       </div>
-      <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto py-1.5">
+      <div ref={bodyRef} data-restyle-view="" className="min-h-0 flex-1 overflow-y-auto py-1.5">
         <div
           data-state={unplaced ? "open" : "closed"}
           className="grid grid-rows-[1fr] transition-[grid-template-rows,opacity] duration-200 ease-out data-[state=closed]:grid-rows-[0fr] data-[state=closed]:opacity-0 motion-reduce:transition-none"

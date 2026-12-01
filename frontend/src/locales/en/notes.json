@@ -518,7 +518,14 @@
     "objectAs": "Mark: {{name}}",
     "noColorHighlight": "A highlight needs a colour",
     "markAsNoColor": "{{style}}: no colour",
-    "objectNoColor": "Mark: no colour"
+    "objectNoColor": "Mark: no colour",
+    "noColor": "No colour",
+    "colorNamed": "Colour: {{name}}",
+    "restyle": "Change style and colour",
+    "restyleNamed": "Change style and colour: {{name}}",
+    "restyleColor": "Change colour",
+    "nextSame": "The next mark uses this colour too",
+    "nextKeeps": "The next mark still uses “{{name}}”"
   },
   "langShort": {
     "en": "English",
@@ -572,8 +579,7 @@
     "trSwitch": "Switch to {{lang}}",
     "offScreen": "The mark is off screen",
     "trTurnOn": "Turn on translation",
-    "partOnly": "· note {{index}} of {{count}}",
-    "colorChip": "Colour: {{name}}"
+    "partOnly": "· note {{index}} of {{count}}"
   },
   "myMarks": {
     "button": "My marks",

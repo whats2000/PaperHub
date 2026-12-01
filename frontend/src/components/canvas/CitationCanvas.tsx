@@ -43,6 +43,7 @@ import { BoxToolButton } from "@/components/canvas/BoxTool";
 import { HighlighterControl, HighlighterRow } from "@/components/canvas/HighlighterControl";
 import { ShowMarksToggle } from "@/components/canvas/ShowMarksToggle";
 import { MyMarksMenu } from "@/components/canvas/MyMarksMenu";
+import { MarkRestylePopover } from "@/components/canvas/MarkRestylePopover";
 import { NoteCard } from "@/components/canvas/NoteCard";
 import { HtmlView } from "@/components/canvas/HtmlView";
 import { PdfView } from "@/components/canvas/PdfView";
@@ -1235,6 +1236,7 @@ export function CitationCanvas({ standalone }: CitationCanvasProps = {}) {
 
       {/* The note card a click on a mark opens (the notes pane hidden). */}
       {!standalone && <NoteCard />}
+      {!standalone && <MarkRestylePopover />}
 
       {/* Full-screen figure previewer (portals to body, covers the viewport). */}
       {lightbox && (

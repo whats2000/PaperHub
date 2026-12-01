@@ -518,7 +518,14 @@
     "objectAs": "标记：{{name}}",
     "noColorHighlight": "荧光需要颜色",
     "markAsNoColor": "{{style}}：不上色",
-    "objectNoColor": "标记：不上色"
+    "objectNoColor": "标记：不上色",
+    "noColor": "无颜色",
+    "colorNamed": "颜色：{{name}}",
+    "restyle": "改样式与颜色",
+    "restyleNamed": "改样式与颜色：{{name}}",
+    "restyleColor": "改颜色",
+    "nextSame": "下一个标记也用这个颜色",
+    "nextKeeps": "下一个标记仍用“{{name}}”"
   },
   "langShort": {
     "en": "英文",
@@ -572,8 +579,7 @@
     "trSwitch": "切换到{{lang}}",
     "offScreen": "标记不在屏幕上",
     "trTurnOn": "开启翻译",
-    "partOnly": "· 第 {{index}} 条，共 {{count}} 条",
-    "colorChip": "颜色：{{name}}"
+    "partOnly": "· 第 {{index}} 条，共 {{count}} 条"
   },
   "myMarks": {
     "button": "我的标记",

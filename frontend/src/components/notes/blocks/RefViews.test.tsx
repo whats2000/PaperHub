@@ -182,7 +182,7 @@ describe("the quote caption", () => {
         props={props({ kind: "highlight", quote: "q", source: JSON.stringify({ section: "duo ", page: 0 }) })}
       />,
     );
-    expect(screen.getByText(/From the paper/).textContent).toBe("From the paper · p. 1");
+    expect(screen.getByTestId("paper-ref-b1").firstElementChild!.textContent).toBe("From the paper · No colour · p. 1");
   });
 
   it("keeps a section named otherwise", () => {
@@ -192,6 +192,6 @@ describe("the quote caption", () => {
         props={props({ kind: "highlight", quote: "q", source: JSON.stringify({ section: "2 Method", page: 0 }) })}
       />,
     );
-    expect(screen.getByText(/From the paper/).textContent).toBe("From the paper · §2 · p. 1");
+    expect(screen.getByTestId("paper-ref-b1").firstElementChild!.textContent).toBe("From the paper · No colour · §2 · p. 1");
   });
 });

@@ -518,7 +518,14 @@
     "objectAs": "マーク：{{name}}",
     "noColorHighlight": "ハイライトには色が必要です",
     "markAsNoColor": "{{style}}：色なし",
-    "objectNoColor": "マーク：色なし"
+    "objectNoColor": "マーク：色なし",
+    "noColor": "色なし",
+    "colorNamed": "色：{{name}}",
+    "restyle": "スタイルと色を変更",
+    "restyleNamed": "スタイルと色を変更：{{name}}",
+    "restyleColor": "色を変更",
+    "nextSame": "次のマークにもこの色を使います",
+    "nextKeeps": "次のマークは引き続き「{{name}}」を使います"
   },
   "langShort": {
     "en": "英語",
@@ -572,8 +579,7 @@
     "trSwitch": "{{lang}}に切り替え",
     "offScreen": "マークは画面外です",
     "trTurnOn": "翻訳をオンにする",
-    "partOnly": "· ノート {{index}} / {{count}}",
-    "colorChip": "色：{{name}}"
+    "partOnly": "· ノート {{index}} / {{count}}"
   },
   "myMarks": {
     "button": "マイマーク",

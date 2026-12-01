@@ -11,6 +11,7 @@ import { useEffect, useMemo } from "react";
 
 import { prefersReducedMotion } from "@/lib/motion";
 import { useCanvasStore } from "@/store/canvas";
+import { useMarkRestyleStore } from "@/store/markRestyle";
 import { useNotesStore } from "@/store/notes";
 
 import { sectionLabel } from "./blocks/markProps";
@@ -40,6 +41,8 @@ export function useFollowReading({ noteId, paperId, root }: FollowReadingArgs): 
 
   useEffect(() => {
     if (!followOn || noteId === null || sectionId === null || !root) return;
+    // The reader is showing a mark being restyled here: its pill stays put.
+    if (useMarkRestyleStore.getState().open) return;
     const el = root.querySelector(`.bn-block-outer[data-id="${CSS.escape(sectionId)}"]`);
     el?.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
     const store = useNotesStore.getState();

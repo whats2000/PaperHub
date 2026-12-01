@@ -547,6 +547,16 @@ export function usePdfMarks({
     return registerMarkAnchors(paperId, {
       kind: "pdf",
       viewport: () => readerRef.current?.getBoundingClientRect() ?? null,
+      scrollTo: (markId) => {
+        // Once its new drawing is there.
+        setTimeout(() => {
+          const id = CSS.escape(markId);
+          const el = readerRef.current?.querySelector<HTMLElement>(
+            `[data-pdf-marks] [data-mark="${id}"]:not([data-leaving]), [data-tr-marker="${id}"]:not([data-leaving])`,
+          );
+          if (el) scrollIntoViewStable(el, "smooth", { scroller: verticalScroller(el), reduced: prefersReducedMotion() });
+        }, 0);
+      },
       find: (markId) => {
         const root = readerRef.current;
         if (!root) return null;

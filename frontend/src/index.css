@@ -568,6 +568,14 @@
     --sticky-bg: color-mix(in srgb, var(--sticky-mc, var(--sticky-base)) var(--sticky-tint), var(--sticky-base));
     background: var(--sticky-bg);
 }
+@media (prefers-reduced-motion: no-preference) {
+    .note-card-sticky {
+        transition: background-color 150ms ease-out;
+    }
+    .note-card-sticky-arrow {
+        transition: background-color 150ms ease-out, opacity 150ms ease-out;
+    }
+}
 .note-card-sticky {
     /* The table rules mix against the note's own tint (see Table style). */
     --note-table-surface: var(--sticky-bg);

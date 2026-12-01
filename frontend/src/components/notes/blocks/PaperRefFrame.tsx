@@ -9,6 +9,8 @@ import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, FileText, Languages, Quote, Unlink } from "lucide-react";
 
+import { MarkStylePill } from "@/components/canvas/MarkStylePill";
+import { useMarkGone, useMarkLook } from "@/hooks/useMarkLook";
 import { cn } from "@/lib/utils";
 import { truncatedTitle } from "@/lib/truncatedTitle";
 import { useCanvasStore } from "@/store/canvas";
@@ -29,8 +31,8 @@ interface FrameProps {
   blockId: string;
   props: MarkProps;
   icon: ReactNode;
-  /** The tag's first words, e.g. "From the paper"; the colour name and the
-   * section / page follow. */
+  /** The tag's first words, e.g. "From the paper"; the mark's colour pill
+   * and the section / page follow. */
   label: string;
   /** Extra items at the end of the tag line. */
   tagExtra?: ReactNode;
@@ -39,14 +41,19 @@ interface FrameProps {
 
 export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children }: FrameProps) {
   const { t } = useTranslation();
-  const colorName = useColorName(props.color);
+  // Drawn as its mark is now, not as this editor's copy says.
+  const look = useMarkLook(props.markId, props);
+  const colorName = useColorName(look.color ?? "");
   const src = markSource(props);
   const pieces = markPieces(props);
   const { card, turnIntoCite } = useNoteEditorContext();
-  const { paperTitle } = useRefPaper(props);
+  const { paperId, paperTitle } = useRefPaper(props);
+  // A block whose mark is gone has no look to change.
+  const gone = useMarkGone(paperId, props.markId);
+  const restylable = props.markId !== "" && !gone;
   const where = whereLabel(src, t, paperTitle);
   const tag = [label, colorName, where].filter(Boolean).join(" · ");
-  const bar = props.color ? `var(--hl-${props.color})` : "var(--muted-foreground)";
+  const bar = look.color ? `var(--hl-${look.color})` : "var(--muted-foreground)";
   const hovered = useMarkNavStore((s) => !card && !!props.markId && s.hovered === props.markId);
   // The card's clicked reference, or (the pane) the mark under the pointer.
   const target = card ? !!props.markId && card.markId === props.markId : hovered;
@@ -55,8 +62,8 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
   return (
     <div
       data-testid={`paper-ref-${blockId}`}
-      data-color={props.color || undefined}
-      data-style={props.style || undefined}
+      data-color={look.color || undefined}
+      data-style={look.style || undefined}
       data-target={target ? "true" : undefined}
       contentEditable={false}
       className={cn(
@@ -67,7 +74,15 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
     >
       <div className="flex flex-wrap items-center gap-1 font-sans text-[10.5px] leading-4 text-muted-foreground">
         {icon}
-        <span>{tag}</span>
+        {restylable ? (
+          <>
+            <span className="shrink-0">{`${label} · `}</span>
+            <MarkStylePill markId={props.markId} look={look} at={card ? "card-note" : "pane"} blockId={blockId} />
+            {where && <span className="min-w-0">{` · ${where}`}</span>}
+          </>
+        ) : (
+          <span>{tag}</span>
+        )}
         {pieces.length > 1 && (
           <span>· {t("notes:ref.pieces", "{{count}} pieces", { count: pieces.length })}</span>
         )}

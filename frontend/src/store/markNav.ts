@@ -13,7 +13,7 @@ import i18n from "@/lib/i18n";
 import { markInNote, noteBlockOfMark } from "@/lib/marks/cites";
 
 import { useCanvasStore } from "@/store/canvas";
-import { useMarksStore } from "@/store/marks";
+import { onMarkRestyled, useMarksStore } from "@/store/marks";
 import { useNotesStore } from "@/store/notes";
 import { rightPanelLayout, useNotesPaneStore } from "@/store/notesPane";
 import { useSlidesStore } from "@/store/slides";
@@ -51,6 +51,8 @@ export interface MarkAnchorSource {
   /** Which view of the paper it is (an HTML paper has both, one on screen). */
   kind: "html" | "pdf";
   find: (markId: string) => MarkAnchor | null;
+  /** Scrolls the reader to a drawn mark, and nothing else. */
+  scrollTo?: (markId: string) => void;
   /** The reader's visible area (where an unplaced card docks). */
   viewport: () => ClientRect | null;
   /** Calls back when the marks may have moved: the reader scrolled, its box
@@ -165,6 +167,36 @@ export function notesPaneVisible(): boolean {
     notesWidth: pane.notesWidth,
   });
   return layout !== "tabs" || pane.activeTab === "notes";
+}
+
+/** Whether the reader is on screen (side by side, or its tab in front). */
+function readerVisible(): boolean {
+  const canvas = useCanvasStore.getState();
+  if (!canvas.open) return false;
+  const pane = useNotesPaneStore.getState();
+  const { layout } = rightPanelLayout({
+    primaryOpen: true,
+    notesOpen: pane.open,
+    panelWidth: canvas.width,
+    notesWidth: pane.notesWidth,
+  });
+  return layout !== "tabs" || pane.activeTab === "reader";
+}
+
+/** A mark that just changed somewhere else (its pill in a note, an undo):
+ * when the reader on screen shows its paper but not the mark, it scrolls
+ * there. It never opens a paper, a tab or the other view. */
+export function revealIfAway(markId: string): void {
+  const mark = findMark(markId);
+  if (!mark || !readerVisible()) return;
+  for (const s of onScreen(mark.paper_content_id)) {
+    const at = s.find(markId);
+    if (!at?.rects.length) continue;
+    const { top, bottom } = at.viewport;
+    const inView = at.rects.some((r) => Math.min(r.bottom, bottom) - Math.max(r.top, top) >= Math.min(12, r.height));
+    if (!inView) s.scrollTo?.(markId);
+    return;
+  }
 }
 
 function findMark(markId: string): Mark | null {
@@ -312,6 +344,9 @@ export async function openMarkInReader(markId: string, opts: OpenInReaderOptions
   else useTranslationStore.getState().requestReveal(paperId, markId, { fallback: true });
   return true;
 }
+
+// Ctrl+Z / redo of a restyle shows what changed.
+onMarkRestyled(revealIfAway);
 
 // The card belongs to the paper in the reader: closing the reader, or
 // showing another paper there, closes it (with its exit).

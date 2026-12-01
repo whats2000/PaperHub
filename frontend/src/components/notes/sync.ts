@@ -50,6 +50,18 @@ function encodeProps(b: NoteBlock): Record<string, unknown> {
   return out;
 }
 
+/** A mark block's props that are its mark's (saved with the mark, drawn
+ * from it): an edit of the block neither compares nor sends them, so an
+ * old look the editor still holds (its undo) never reaches the mark. */
+const MARK_OWNED = ["color", "style"] as const;
+
+function ownProps(b: EditorBlock): Record<string, unknown> {
+  if (!MARK_TYPES.has(b.type)) return b.props;
+  const out = { ...b.props };
+  for (const k of MARK_OWNED) delete out[k];
+  return out;
+}
+
 function decodeProps(type: string, props: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(props)) {
@@ -92,6 +104,7 @@ function updateBlock(old: EditorBlock, b: EditorBlock): NoteBlockIn {
   if (old.type !== b.type) return out;
   const props: Record<string, unknown> = { ...out.props };
   for (const k of Object.keys(decodeProps(old.type, old.props))) if (!(k in props)) props[k] = null;
+  if (MARK_TYPES.has(b.type)) for (const k of MARK_OWNED) delete props[k];
   return { ...out, props };
 }
 
@@ -245,7 +258,7 @@ export function diffDocuments(prev: EditorBlock[], next: EditorBlock[]): NoteOp[
         const old = p.byId.get(b.id)!.block;
         if (
           old.type !== b.type ||
-          !deepEqual(old.props, b.props) ||
+          !deepEqual(ownProps(old), ownProps(b)) ||
           !deepEqual(old.content, b.content)
         ) {
           ops.push({ op: "update", block_id: b.id, block: updateBlock(old, b) });

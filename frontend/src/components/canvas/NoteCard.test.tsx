@@ -257,7 +257,7 @@ describe("the note card", () => {
     await waitFor(() => expect(card.style.getPropertyValue("--sticky-mc")).toBe("var(--sticky-base)"));
   });
 
-  it("shows what the mark's colour means as a chip; a custom colour tints it too", async () => {
+  it("shows what the mark's colour means on its pill; a custom colour tints it too", async () => {
     seed([mark("mk_1", "q1", { color: "c_teal" }), mark("mk_2", "q2", { color: null, kind: "text", style: "wavy" })]);
     useMarksStore.setState({
       colors: [
@@ -267,10 +267,11 @@ describe("the note card", () => {
     });
     const card = await openCard();
     expect(card.style.getPropertyValue("--sticky-mc")).toBe("var(--hl-c_teal)");
-    expect(within(card).getByTestId("note-card-color")).toHaveAccessibleName("Colour: To verify");
-    // No colour: neutral paper and no chip.
+    expect(within(card).getByTestId("note-card-color")).toHaveAccessibleName("Change style and colour: To verify");
+    // No colour: neutral paper, and the pill says so (it can still be changed).
     act(() => useMarkNavStore.getState().openCard(3, "mk_2"));
-    await waitFor(() => expect(within(card).queryByTestId("note-card-color")).toBeNull());
+    await waitFor(() => expect(within(card).getByTestId("note-card-color")).toHaveTextContent("No colour"));
+    expect(card.style.getPropertyValue("--sticky-mc")).toBe("var(--sticky-base)");
   });
 
   it("opened after a highlight, the caret is on a new empty line under the quote; left empty, nothing is saved", async () => {
