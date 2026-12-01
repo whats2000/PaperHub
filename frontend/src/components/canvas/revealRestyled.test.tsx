@@ -122,7 +122,7 @@ describe("a mark on a PDF page", () => {
     open(mark, "ready");
     await pass(50);
     for (const color of ["pink", "purple", "green", "blue"]) {
-      act(() => useMarksStore.setState({ marksByPaper: { 3: [{ ...mark, color }] } }));
+      act(() => void useMarksStore.setState({ marksByPaper: { 3: [{ ...mark, color }] } }));
       reveal();
       await pass(250); // longer than the old drawing stays
     }
@@ -160,7 +160,7 @@ describe("a mark on a PDF page", () => {
     const { ready } = open(pdfMark(LATER));
     reveal();
     await pass(200);
-    act(() => useCanvasStore.setState({ readerView: { paperId: 3, kind: "html" } }));
+    act(() => void useCanvasStore.setState({ readerView: { paperId: 3, kind: "html" } }));
     top = 40;
     ready();
     await pass(3000);
@@ -227,7 +227,7 @@ describe("a mark the view on screen cannot show: the reader stays where it is", 
 
   it("drawn, but hidden with Show my marks", async () => {
     open(pdfMark(LATER), "ready");
-    act(() => useMarksStore.setState({ showMarks: false }));
+    act(() => void useMarksStore.setState({ showMarks: false }));
     reveal();
     await pass(2000);
     expect(moves).toEqual([]);

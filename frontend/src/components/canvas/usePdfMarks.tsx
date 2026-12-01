@@ -586,7 +586,6 @@ export function usePdfMarks({
       let toPage = false;
       let renderedAt: number | null = null;
       let timer: ReturnType<typeof setInterval> | undefined;
-      let first: ReturnType<typeof setTimeout> | undefined;
       const hands = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
       const request = {
         markId,
@@ -629,7 +628,7 @@ export function usePdfMarks({
       // The user's own scroll (or anything else done here) comes first.
       for (const type of hands) root.addEventListener(type, request.stop, { passive: true });
       // Once its new drawing is there.
-      first = setTimeout(() => {
+      const first = setTimeout(() => {
         timer = setInterval(tick, 150);
         tick();
       }, 0);
