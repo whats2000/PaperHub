@@ -107,6 +107,29 @@ describe("a mark whose translated words are gone", () => {
     }
   });
 
+  it("paints nothing twice: an element that wraps is listed with its own text, a formula with its parts", () => {
+    const doc = makeDoc();
+    rects.mockImplementation(
+      () =>
+        [
+          new DOMRect(50, 40, 200, 20), // text
+          new DOMRect(250, 40, 100, 20), // <em>, on two lines
+          new DOMRect(50, 64, 80, 20),
+          new DOMRect(250, 40, 100, 20), // its text
+          new DOMRect(50, 64, 80, 20),
+          new DOMRect(140, 60, 60, 28), // a formula
+          new DOMRect(145, 66, 10, 12), // its parts
+          new DOMRect(160, 62, 30, 24),
+        ] as unknown as DOMRectList,
+    );
+    attach(doc);
+    expect(drawn(doc).map(box)).toEqual([
+      [50, 40, 300, 20],
+      [50, 64, 80, 20],
+      [140, 60, 60, 28],
+    ]);
+  });
+
   it("is where the note card points: its lines, not the 文", () => {
     const doc = makeDoc();
     const h = attach(doc);

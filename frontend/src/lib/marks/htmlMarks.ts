@@ -403,7 +403,12 @@ function drawable(m: Mark, hidden: ReadonlySet<string>): boolean {
   return kind === "text" || kind === "figure" || kind === "equation";
 }
 
-/** One box per line: line boxes of the same line that touch are merged. */
+const encloses = (a: DOMRect, b: DOMRect) =>
+  a.left <= b.left + 1 && a.top <= b.top + 1 && a.right >= b.right - 1 && a.bottom >= b.bottom - 1;
+
+/** One box per line: line boxes of the same line that touch are merged. A
+ * range lists an element as well as what is in it (a wrapped `<em>` and its
+ * text, a formula and its parts): a box inside another is left out. */
 function lineBoxes(rects: Iterable<DOMRect>): DOMRect[] {
   const out: DOMRect[] = [];
   for (const r of rects) {
@@ -415,7 +420,7 @@ function lineBoxes(rects: Iterable<DOMRect>): DOMRect[] {
       out.push(new DOMRect(r.left, r.top, r.width, r.height));
     }
   }
-  return out;
+  return out.filter((b, i) => !out.some((a, j) => j !== i && encloses(a, b) && (j < i || !encloses(b, a))));
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
