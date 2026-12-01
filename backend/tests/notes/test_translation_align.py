@@ -19,41 +19,52 @@ def test_plan_moves_shifts_by_text_not_by_number():
     rows = {"h:3": "a", "h:4": "b", "h:5": "c"}
     # One paragraph added before all of them: every number is one higher.
     assert plan_moves(rows, {"h:4": "a", "h:5": "b", "h:6": "c"}) == (
-        {"h:3": "h:4", "h:4": "h:5", "h:5": "h:6"}, set())
+        {"h:3": "h:4", "h:4": "h:5", "h:5": "h:6"}, {})
 
 
 def test_plan_moves_is_a_no_op_when_the_numbers_match():
     rows = {"h:1": "a", "h:2": "b"}
-    assert plan_moves(rows, {"h:1": "a", "h:2": "b", "h:3": "new"}) == ({}, set())
+    assert plan_moves(rows, {"h:1": "a", "h:2": "b", "h:3": "new"}) == ({}, {})
 
 
 def test_plan_moves_leaves_an_edited_paragraph_where_it_is():
     # h:2's source text changed: its row is not another paragraph's.
-    assert plan_moves({"h:1": "a", "h:2": "old"}, {"h:1": "a", "h:2": "edited"}) == ({}, set())
+    assert plan_moves({"h:1": "a", "h:2": "old"}, {"h:1": "a", "h:2": "edited"}) == ({}, {})
 
 
 def test_plan_moves_drops_only_a_gone_paragraph_whose_number_is_taken():
     # "gone" is no longer in the paper, and "a" now has its number.
     assert plan_moves({"h:1": "a", "h:2": "gone"}, {"h:2": "a"}) == (
-        {"h:1": "h:2"}, {"h:2"})
+        {"h:1": "h:2"}, {"h:2": None})
 
 
 def test_plan_moves_keeps_repeated_text_in_order():
     rows = {"h:1": "same", "h:2": "x", "h:3": "same", "h:10": "same"}
     moves, drops = plan_moves(rows, {"h:2": "same", "h:3": "x", "h:4": "same", "h:11": "same"})
     assert moves == {"h:1": "h:2", "h:2": "h:3", "h:3": "h:4", "h:10": "h:11"}
-    assert drops == set()
+    assert drops == {}
 
 
 def test_plan_moves_never_moves_a_row_that_is_already_right():
     # h:3 holds "same" and still should; only h:9 is out of place.
     assert plan_moves({"h:3": "same", "h:9": "same"}, {"h:3": "same", "h:7": "same"}) == (
-        {"h:9": "h:7"}, set())
+        {"h:9": "h:7"}, {})
 
 
 def test_plan_moves_handles_a_swap():
     moves, drops = plan_moves({"h:1": "a", "h:2": "b"}, {"h:1": "b", "h:2": "a"})
-    assert moves == {"h:1": "h:2", "h:2": "h:1"} and drops == set()
+    assert moves == {"h:1": "h:2", "h:2": "h:1"} and drops == {}
+
+
+def test_plan_moves_keeps_the_newer_of_two_rows_for_one_paragraph():
+    # "a" is in the paper once but cached twice: an old row left by an earlier
+    # numbering (h:1) and a later translation (h:2). The newer one is kept,
+    # and the old one, whose number "b" needs, hands its marks to it.
+    rows = {"h:0": "b", "h:1": "a", "h:2": "a"}
+    moves, drops = plan_moves(rows, {"h:1": "b", "h:5": "a"},
+                              {"h:0": "2026-11-19", "h:1": "2026-11-07", "h:2": "2026-11-19"})
+    assert moves == {"h:0": "h:1", "h:2": "h:5"}
+    assert drops == {"h:1": "h:5"}
 
 
 async def _paper(conn, tmp_path, pid=1):
@@ -73,11 +84,11 @@ async def _paper(conn, tmp_path, pid=1):
     return cur.lastrowid
 
 
-async def _cache(conn, key, source, text, pid=1, language=LANG):
+async def _cache(conn, key, source, text, pid=1, language=LANG, at="2026-11-19"):
     await conn.execute(
         "INSERT INTO translations (paper_content_id, block_key, language, source_hash, "
-        "memory_hash, text, model, created_at) VALUES (?, ?, ?, ?, 'm', ?, 'x', '2026-11-19')",
-        (pid, key, language, source_hash(source), text))
+        "memory_hash, text, model, created_at) VALUES (?, ?, ?, ?, 'm', ?, 'x', ?)",
+        (pid, key, language, source_hash(source), text, at))
     await conn.commit()
 
 
@@ -110,6 +121,7 @@ async def test_rows_and_marks_follow_their_paragraphs(conn, tmp_path):
 
     got = await align_translations(conn, 1, _blocks(h_1="The cat sat.", h_2="The dog ran."))
     assert got.moved == 3 and got.marks_changed == []
+    assert sorted(got.marks_moved) == sorted([cat["id"], dog["id"]])
     # The same text in both languages, not re-translated (its time is kept).
     assert await _rows(conn) == [
         ("h:1", "日本語", "猫が座った。", "2026-11-19"),
@@ -142,6 +154,33 @@ async def test_a_gone_paragraph_whose_number_is_taken_changes_its_marks(conn, tm
     # Its words are gone, its quote is kept.
     assert marks[gone["id"]]["status"] == "translation_changed"
     assert marks[gone["id"]]["pieces"][0]["quote"] == "已刪除"
+
+
+async def test_marks_on_a_repeated_row_follow_the_text_and_are_judged_there(conn, tmp_path):
+    c = await _paper(conn, tmp_path)
+    await _cache(conn, "h:0", "The dog ran.", "狗跑了。")
+    await _cache(conn, "h:1", "The cat sat.", "貓坐著。", at="2026-11-07")
+    await _cache(conn, "h:2", "The cat sat.", "那隻貓坐著。")
+    still = await _mark(conn, c, "h:1", "貓坐著")  # also in the newer translation
+    await _cache(conn, "h:7", "Other.", "其他。")
+    got = await align_translations(conn, 1, _blocks(h_1="The dog ran.", h_5="The cat sat."))
+    assert (got.moved, got.dropped) == (2, 1)
+    assert got.marks_moved == [still["id"]] and got.marks_changed == []
+    [m] = await list_marks(conn, 1)
+    assert (m["source_ref"], m["status"]) == ("h:5", "ok")
+    assert [r[:3:2] for r in await _rows(conn) if r[0] == "h:5"] == [("h:5", "那隻貓坐著。")]
+
+
+async def test_a_mark_whose_words_are_not_in_the_kept_row_says_so(conn, tmp_path):
+    c = await _paper(conn, tmp_path)
+    await _cache(conn, "h:0", "The dog ran.", "狗跑了。")
+    await _cache(conn, "h:1", "The cat sat.", "貓咪待著。", at="2026-11-07")
+    await _cache(conn, "h:2", "The cat sat.", "貓坐著。")
+    m = await _mark(conn, c, "h:1", "貓咪待著")
+    got = await align_translations(conn, 1, _blocks(h_1="The dog ran.", h_5="The cat sat."))
+    assert got.marks_moved == got.marks_changed == [m["id"]]
+    [now] = await list_marks(conn, 1)
+    assert (now["source_ref"], now["status"]) == ("h:5", "translation_changed")
 
 
 async def test_an_edited_paragraph_keeps_its_row_and_its_mark(conn, tmp_path):

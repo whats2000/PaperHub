@@ -185,7 +185,8 @@ async def test_align_moves_cached_rows_to_their_paragraphs(
         bad = [await c.post("/translations/align", json={**body, "blocks": b}) for b in (
             [], [{"key": "p:/page/0/Text/1", "text": "x"}],
             [{"key": "h:1", "text": "a"}, {"key": "h:1", "text": "b"}])]
-    assert first.json() == {"moved": 1, "dropped": 0, "marks_changed": []}
+    assert first.json() == {
+        "moved": 1, "dropped": 0, "marks_moved": [], "marks_changed": []}
     assert again.json()["moved"] == 0
     assert missing.status_code == 404
     assert [r.status_code for r in bad] == [422, 422, 422]

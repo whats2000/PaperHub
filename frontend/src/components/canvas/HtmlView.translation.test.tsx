@@ -15,7 +15,14 @@ const translateBlocks = vi.fn((req: TranslateRequest) =>
   }),
 );
 vi.mock("@/lib/api", () => ({
+  API_BASE_URL: "http://test",
   translateBlocks: (req: TranslateRequest) => translateBlocks(req),
+}));
+// Nothing to move: these tests are about the overlay (lib/translationAlign).
+vi.mock("@/lib/translationAlign", async (original) => ({
+  ...(await original<typeof import("@/lib/translationAlign")>()),
+  alignTranslations: () =>
+    Promise.resolve({ moved: 0, dropped: 0, marks_moved: [], marks_changed: [] }),
 }));
 
 import { HtmlView } from "@/components/canvas/HtmlView";

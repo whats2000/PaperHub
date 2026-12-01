@@ -1,9 +1,12 @@
+import { translateBlocks } from "@/lib/api";
 import { HIGHLIGHT_CLASS } from "@/lib/findAndHighlight";
 import { prefersReducedMotion } from "@/lib/motion";
+import { alignFirst, alignTranslations } from "@/lib/translationAlign";
 import {
   createTranslationQueue,
   type TranslationQueueStatus,
 } from "@/lib/translationQueue";
+import { marksChanged } from "@/store/marks";
 import type {
   TranslateRequest,
   TranslateResponse,
@@ -190,7 +193,9 @@ export function isMetaText(text: string): boolean {
 
 /** Translatable blocks of a rendered paper, in document order. Keys are
  *  `h:<index>` over candidate blocks (before the empty filter), so a block's
- *  key doesn't depend on whether MathJax has typeset its neighbours yet. */
+ *  key doesn't depend on whether MathJax has typeset its neighbours yet. A
+ *  re-render can still renumber them all (an anchor-only paragraph counts):
+ *  `alignFirst` moves the cached translations along. */
 export function extractBlocks(doc: Document): HtmlBlock[] {
   const root = doc.body ?? doc.documentElement;
   const candidates = Array.from(root.querySelectorAll(BLOCK_SELECTOR)).filter(
@@ -496,7 +501,9 @@ export interface HtmlTranslationOptions {
   language: string;
   fullPaper: boolean;
   labels?: TranslationLabels;
+  /** Injected for tests; without `align` beside it, nothing is aligned. */
   send?: (req: TranslateRequest) => Promise<TranslateResponse>;
+  align?: typeof alignTranslations;
   /** Injected for tests; defaults to the document's own window's. */
   IntersectionObserver?: typeof IntersectionObserver;
   /** Whether any visible block's translation predates the current
@@ -545,11 +552,22 @@ export function attachHtmlTranslation(
     opts.onStaleChange?.(now);
   };
 
+  // A re-render may have renumbered the paragraphs the cache is stored under:
+  // the server moves the cached text first, knowing the whole paper.
+  const align = opts.align ?? (opts.send ? null : alignTranslations);
+  const send = opts.send ?? translateBlocks;
   const queue = createTranslationQueue({
     paperId: opts.paperId,
     language: opts.language,
     fullPaper: opts.fullPaper,
-    send: opts.send,
+    send: align
+      ? alignFirst(send, {
+          paperId: opts.paperId,
+          blocks: blocks.map(({ key, text }) => ({ key, text })),
+          align,
+          onMarks: (ids) => marksChanged(opts.paperId, ids),
+        })
+      : send,
   });
   /** Renders a block's translation, tagged with its language (a mark made
    * on it records the language; one made in another is not drawn on it). */

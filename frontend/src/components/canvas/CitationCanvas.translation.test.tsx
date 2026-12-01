@@ -60,6 +60,8 @@ const PAPER_BODY =
   "<p>The encoder maps tokens.</p><p>The decoder emits words.</p>";
 
 const requests: TranslateRequest[] = [];
+// Each align call's paragraphs, and how many translations were sent before it.
+const aligned: { texts: string[]; after: number }[] = [];
 // Server state: the cached translations predate the terminology memory until
 // a forced re-translate runs with the current one.
 let forcedReply: "fresh" | "fail" = "fresh";
@@ -90,6 +92,11 @@ const server = setupServer(
   http.get(`${API_BASE_URL}/translations/config`, () =>
     HttpResponse.json({ full_paper: fullPaperConfig }),
   ),
+  http.post(`${API_BASE_URL}/translations/align`, async ({ request }) => {
+    const body = (await request.json()) as { blocks: { text: string }[] };
+    aligned.push({ texts: body.blocks.map((b) => b.text), after: requests.length });
+    return HttpResponse.json({ moved: 0, dropped: 0, marks_moved: [], marks_changed: [] });
+  }),
   http.post(`${API_BASE_URL}/translations`, async ({ request }) => {
     const body = (await request.json()) as TranslateRequest;
     requests.push(body);
@@ -122,6 +129,7 @@ afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => {
   requests.length = 0;
+  aligned.length = 0;
   forcedReply = "fresh";
   paragraphs = { status: "no_blocks", paragraphs: [] };
   paragraphsGate = null;
@@ -199,6 +207,10 @@ describe("CitationCanvas bilingual reading (HTML)", () => {
     });
     expect(requests[0]!.force).toBeUndefined();
     expect(requests[0]!.blocks.map((b) => b.key)).toEqual(["h:0", "h:1"]);
+    // The whole paper was aligned once, before anything was translated.
+    expect(aligned).toEqual([
+      { texts: ["The encoder maps tokens.", "The decoder emits words."], after: 0 },
+    ]);
 
     // The stale results surface the re-translate action in the menu.
     await openMenu(user);

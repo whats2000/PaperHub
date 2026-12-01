@@ -71,6 +71,8 @@ class AlignRequest(BaseModel):
 class AlignResponse(BaseModel):
     moved: int = 0  # cached translations that followed their paragraph
     dropped: int = 0  # of text no longer in the paper, its number taken
+    # The reader refetches both, and the notes that hold them.
+    marks_moved: list[str] = Field(default_factory=list)
     marks_changed: list[str] = Field(default_factory=list)
 
 

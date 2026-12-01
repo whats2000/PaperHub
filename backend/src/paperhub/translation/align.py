@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -24,14 +24,20 @@ import aiosqlite
 
 from paperhub.notes.marks import MARK_COLS, mark_from_row, write_row
 from paperhub.notes.papers import tx
-from paperhub.notes.translated import CHANGED, push_block, save_status
+from paperhub.notes.translated import (
+    CHANGED,
+    TranslationCheck,
+    push_block,
+    save_status,
+)
 from paperhub.translation.models import AlignResponse, TranslateBlock
 from paperhub.translation.placeholders import normalize_language, source_hash
 
 logger = logging.getLogger(__name__)
 
-# language -> (moves: old key -> new key, drops)
-_Plan = dict[str, tuple[dict[str, str], set[str]]]
+# One language's plan. Moves: old key -> new key. Drops: key -> where its text
+# is now (a repeated row gives way to a newer one), or None: not in the paper.
+_Moves = tuple[dict[str, str], dict[str, str | None]]
 
 
 def _number(key: str) -> int:
@@ -39,41 +45,57 @@ def _number(key: str) -> int:
 
 
 def plan_moves(
-    rows: Mapping[str, str], paper: Mapping[str, str],
-) -> tuple[dict[str, str], set[str]]:
+    rows: Mapping[str, str],
+    paper: Mapping[str, str],
+    made: Mapping[str, str] | None = None,
+) -> _Moves:
     """Where one language's rows belong. ``rows`` and ``paper`` map a paragraph
-    key to its text's hash (as cached / as it is now). Returns the moves (old
-    key -> new key) and the keys to drop: rows of text no longer in the paper,
-    whose number another paragraph's row needs."""
+    key to its text's hash (as cached / as it is now); ``made`` says when each
+    row was written. A row at its text's number stays. The others move to
+    their text's free numbers, in order (a heading used twice); with fewer
+    numbers than rows the newest are kept. A row that could not move is
+    dropped only when another needs its number."""
+    when = made or {}
     right = {k for k, h in rows.items() if paper.get(k) == h}
-    free: dict[str, deque[str]] = defaultdict(deque)
+    places: dict[str, list[str]] = defaultdict(list)
     for key in sorted(paper, key=_number):
+        places[paper[key]].append(key)
+    loose: dict[str, list[str]] = defaultdict(list)
+    for key in rows:
         if key not in right:
-            free[paper[key]].append(key)
+            loose[rows[key]].append(key)
     moves: dict[str, str] = {}
-    for key in sorted(rows, key=_number):
-        # Repeated text (a heading used twice) keeps its order.
-        if key not in right and free[rows[key]]:
-            moves[key] = free[rows[key]].popleft()
-    drops = {k for k in moves.values() if k in rows and k not in moves}
+    for digest, keys in loose.items():
+        free = [k for k in places.get(digest, ()) if k not in right]
+        newest = sorted(keys, key=lambda k: (when.get(k, ""), -_number(k)), reverse=True)
+        moves.update(zip(sorted(newest[:len(free)], key=_number), free, strict=False))
+    drops: dict[str, str | None] = {}
+    for key in moves.values():
+        if key in rows and key not in moves:
+            now = places.get(rows[key], [])
+            drops[key] = min(now, key=lambda k: abs(_number(k) - _number(key)), default=None)
     return moves, drops
 
 
 async def _plan(
     conn: aiosqlite.Connection, pid: int, paper: Mapping[str, str],
-) -> _Plan:
+) -> dict[str, _Moves]:
     rows: dict[str, dict[str, str]] = defaultdict(dict)
+    made: dict[str, dict[str, str]] = defaultdict(dict)
     async with conn.execute(
-        "SELECT language, block_key, source_hash FROM translations "
+        "SELECT language, block_key, source_hash, created_at FROM translations "
         "WHERE paper_content_id = ? AND block_key GLOB 'h:[0-9]*'", (pid,),
     ) as cur:
-        async for language, key, digest in cur:
+        async for language, key, digest, at in cur:
             rows[str(language)][str(key)] = str(digest)
-    plan = {language: plan_moves(have, paper) for language, have in rows.items()}
-    return {language: p for language, p in plan.items() if p[0]}
+            made[str(language)][str(key)] = str(at)
+    plan = {lang: plan_moves(have, paper, made[lang]) for lang, have in rows.items()}
+    return {lang: p for lang, p in plan.items() if p[0]}
 
 
-async def _move_rows(conn: aiosqlite.Connection, pid: int, plan: _Plan) -> None:
+async def _move_rows(
+    conn: aiosqlite.Connection, pid: int, plan: Mapping[str, _Moves],
+) -> None:
     where = "paper_content_id = ? AND language = ? AND block_key = ?"
     for language, (moves, drops) in plan.items():
         for key in drops:
@@ -98,30 +120,40 @@ def _follow(m: dict[str, Any], old: str, new: str) -> None:
 
 
 async def _move_marks(
-    conn: aiosqlite.Connection, pid: int, plan: _Plan,
+    conn: aiosqlite.Connection, pid: int, plan: Mapping[str, _Moves],
 ) -> tuple[list[str], list[str]]:
-    """The marks on moved rows follow them; those on dropped rows are
+    """After the rows moved: the marks made on them follow. A mark on a
+    dropped row follows its text to the row kept for it and is judged there
+    (is it still worded so?); with its text gone it is
     ``translation_changed``. Deleted marks too: Undo brings them back."""
     async with conn.execute(
         f"SELECT {MARK_COLS} FROM note_marks WHERE paper_content_id = ? "  # noqa: S608
         "AND lang IS NOT NULL AND source_ref IS NOT NULL", (pid,),
     ) as cur:
         marks = [mark_from_row(r) for r in await cur.fetchall()]
+    check = TranslationCheck(conn, pid)
     moved: list[str] = []
     changed: list[str] = []
     for m in marks:
-        moves, drops = plan.get(normalize_language(m["lang"]), ({}, set()))
+        moves, drops = plan.get(normalize_language(m["lang"]), ({}, {}))
         key = m["source_ref"]
-        if key in moves:
-            _follow(m, key, moves[key])
+        if key not in moves and key not in drops:
+            continue
+        before = m["status"]
+        target = moves.get(key) or drops.get(key)
+        if target is not None:
+            _follow(m, key, target)
             await write_row(
                 conn, "UPDATE note_marks SET source_ref = ?, pieces_json = ? WHERE id = ?",
                 (m["source_ref"], json.dumps(m["pieces"], ensure_ascii=False), m["id"]))
-            await push_block(conn, m, "Translation moved")
             moved.append(m["id"])
-        elif key in drops and m["status"] in ("ok", "partly_lost"):
-            await save_status(conn, m, CHANGED, "Translation changed")
+        if key in drops and before in ("ok", "partly_lost"):
+            m["status"] = CHANGED if target is None else await check.status(m, before)
+        if m["status"] != before:
+            await save_status(conn, m, m["status"], "Translation changed")
             changed.append(m["id"])
+        elif target is not None:
+            await push_block(conn, m, "Translation moved")
     return moved, changed
 
 
@@ -145,4 +177,5 @@ async def align_translations(
         "translations aligned: paper=%s moved=%s dropped=%s marks_moved=%s marks_changed=%s",
         pid, moved, {lang: sorted(d, key=_number) for lang, (_, d) in plan.items() if d},
         marks, changed)
-    return AlignResponse(moved=moved, dropped=dropped, marks_changed=changed)
+    return AlignResponse(moved=moved, dropped=dropped, marks_moved=marks,
+                         marks_changed=changed)
