@@ -775,7 +775,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
           source && m.status !== "translation_changed" && sameLanguage(o.translation, m.lang) ? translationUnder(source, m.lang) : null;
         if (box) {
           const tIndex = translationIndex(box);
-          placeEach((p) => findInTranslation(tIndex, p));
+          placeEach((p) => findInTranslation(tIndex, p, box));
         }
         if (!box || ranges.length < shown.length) {
           ranges.length = 0;

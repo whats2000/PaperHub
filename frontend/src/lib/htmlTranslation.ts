@@ -34,7 +34,8 @@ const EXCLUDED_ANCESTOR = `math, .math.display, pre, .${TR_CLASS}`;
 // Pandoc wraps display math in `<p><span class="math display">`: protecting it
 // keeps the equation out of the text (an equation-only paragraph then has no
 // letters and is skipped; a mixed one reuses the typeset equation).
-const PROTECTED_SELECTOR =
+/** Inline content a translation carries as a copy, never translated. */
+export const PROTECTED_SELECTOR =
   'span.math.inline, .math.display, a.citation, a[href^="#"], span.citation, code';
 const SKIPPED_ELEMENT = `script, style, .${TR_CLASS}`;
 // Ingest sentinels that may survive rendering as text: the whole token, or a

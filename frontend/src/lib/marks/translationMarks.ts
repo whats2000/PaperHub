@@ -16,13 +16,14 @@
 import {
   buildTextIndexIn,
   findPiece,
+  rangeAt,
   rangeSpan,
   selectionToPieces,
   type ChunkMap,
   type HtmlPiece,
   type TextIndex,
 } from "@/lib/marks/anchor";
-import { TR_CLASS, TR_LANG_ATTR } from "@/lib/htmlTranslation";
+import { PROTECTED_SELECTOR, TR_CLASS, TR_LANG_ATTR } from "@/lib/htmlTranslation";
 import { sameLanguage } from "@/lib/language";
 import type { Mark, MarkPiece } from "@/types/notes";
 
@@ -156,20 +157,28 @@ export function translationSelection(doc: Document, range: Range, chunks: ChunkM
 }
 
 /** The paragraph a mark's piece translates, found by that paragraph's own
- * text (`orig`) in the paper's reading text. */
+ * text (`orig`) in the paper's reading text: the block its translation sits
+ * under (a list item, not the paragraph inside it). */
 export function sourceParagraph(index: TextIndex, piece: MarkPiece, chunks: ChunkMap | null): Element | null {
   const orig = typeof piece.orig === "string" ? piece.orig : "";
   if (!orig) return null;
   const range = findPiece(index, { ...piece, quote: orig }, chunks);
   const start = range?.startContainer;
   const el = start ? (start.nodeType === 1 ? (start as Element) : start.parentElement) : null;
-  return el?.closest(PARAGRAPH) ?? null;
+  let block = el?.closest(PARAGRAPH) ?? null;
+  for (let up = block; up; up = up.parentElement?.closest(PARAGRAPH) ?? null) block = up;
+  return block;
 }
 
 /** Where a piece's words are in a translation (null: not there — the
- * paragraph was translated again since). */
-export function findInTranslation(index: TextIndex, piece: MarkPiece): Range | null {
-  return findPiece(
+ * paragraph was translated again since). Judged as the server does
+ * (`notes/translated.in_translation`): blind to spacing, and under an HTML
+ * paragraph (`box`, its translation) a formula, reference or code it carries
+ * stands for any text between the piece's own words. A copied formula reads
+ * as its TeX or as nothing depending on whether MathJax had typeset it, and
+ * a re-render renumbers references: neither is a change. */
+export function findInTranslation(index: TextIndex, piece: MarkPiece, box?: Element): Range | null {
+  const exact = findPiece(
     index,
     {
       quote: piece.quote,
@@ -178,6 +187,82 @@ export function findInTranslation(index: TextIndex, piece: MarkPiece): Range | n
     },
     null,
   );
+  const quote = (piece.quote ?? "").replace(/\s+/g, "");
+  if (exact || !quote) return exact;
+  const near = typeof piece.tr_start === "number" ? piece.tr_start : 0;
+  return findUnspaced(index, quote, near) ?? (box ? findAroundCopies(box.querySelector(TR_INNER) ?? box, quote, near) : null);
+}
+
+/** The words (`quote`, unspaced) in an index, blind to its spaces: the place
+ * nearest `near`. */
+function findUnspaced(index: TextIndex, quote: string, near: number): Range | null {
+  const at: number[] = [];
+  let text = "";
+  for (let i = 0; i < index.text.length; i++) {
+    if (/\s/.test(index.text[i]!)) continue;
+    at.push(i);
+    text += index.text[i]!;
+  }
+  let best = -1;
+  for (let s = text.indexOf(quote); s >= 0; s = text.indexOf(quote, s + 1)) {
+    if (best < 0 || Math.abs(at[s]! - near) < Math.abs(at[best]! - near)) best = s;
+  }
+  return best < 0 ? null : rangeAt(index, at[best]!, at[best + quote.length - 1]! + 1);
+}
+
+/** The words (`quote`, unspaced) in a translation whose copied inline
+ * content (formulas, references, code) stands for any of the quote's text
+ * between its words: it starts and ends on translated characters. */
+function findAroundCopies(root: Element, quote: string, near: number): Range | null {
+  // Each translated character and its place; null: copied content.
+  const chars: ({ node: Text; at: number; c: string } | null)[] = [];
+  const visit = (el: Element) => {
+    for (const n of Array.from(el.childNodes)) {
+      if (n.nodeType === 3) {
+        const node = n as Text;
+        for (let at = 0; at < node.data.length; at++) {
+          if (!/\s/.test(node.data[at]!)) chars.push({ node, at, c: node.data[at]! });
+        }
+      } else if (n.nodeType === 1 && !(n as Element).matches(BOX_SKIP)) {
+        if ((n as Element).matches(`${PROTECTED_SELECTOR}, mjx-container, math`)) chars.push(null);
+        else visit(n as Element);
+      }
+    }
+  };
+  visit(root);
+  if (!chars.includes(null)) return null;
+  // `words[i]` / `copy[i]`: where a match of the quote's first i characters
+  // that ends here starts (-1: none), its last item a character / a copy.
+  const n = quote.length;
+  let words = new Array<number>(n + 1).fill(-1);
+  let copy = new Array<number>(n + 1).fill(-1);
+  let best: [number, number] | null = null;
+  chars.forEach((x, end) => {
+    const nextWords = new Array<number>(n + 1).fill(-1);
+    const nextCopy = new Array<number>(n + 1).fill(-1);
+    if (x === null) {
+      let start = -1;
+      for (let i = 1; i <= n; i++) {
+        start = Math.max(start, words[i]!, copy[i]!);
+        nextCopy[i] = start;
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        if (quote[i] === x.c) nextWords[i + 1] = i === 0 ? end : Math.max(words[i]!, copy[i]!);
+      }
+    }
+    words = nextWords;
+    copy = nextCopy;
+    const start = words[n]!;
+    if (start >= 0 && (!best || Math.abs(start - near) < Math.abs(best[0] - near))) best = [start, end];
+  });
+  if (!best) return null;
+  const first = chars[best[0]]!;
+  const last = chars[best[1]]!;
+  const range = root.ownerDocument.createRange();
+  range.setStart(first.node, first.at);
+  range.setEnd(last.node, last.at + 1);
+  return range;
 }
 
 // ---- PDF: the hover / pin translation card ------------------------------
