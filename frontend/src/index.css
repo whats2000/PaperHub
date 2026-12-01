@@ -9,6 +9,18 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Reduced motion: every opening and closing animation (animate-in/-out)
+   takes no time. A state's class (data-open:, data-[state=open]:) is more
+   specific than motion-reduce:animate-none; a rule outside Tailwind's layers
+   wins over both. The animation still runs and ends, so what waits for its
+   end goes on. Spinners don't use these two. */
+@media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+        --tw-animation-duration: 0s;
+        --tw-animation-delay: 0s;
+    }
+}
+
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: 'Geist Variable', sans-serif;
