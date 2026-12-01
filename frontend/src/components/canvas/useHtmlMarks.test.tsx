@@ -68,6 +68,30 @@ function select(doc: Document, from: string, to: string, how: "mouse" | "keyboar
   });
 }
 
+describe("Ctrl+Z with the focus in the paper", () => {
+  it("undoes the newest mark action (the paper is its own document)", async () => {
+    const doc = frameDoc(PAPER);
+    const mark = { ...created("2 Method", "b1").mark, id: "mk_z", kind: "text" as const, style: "wavy" as const };
+    useMarksStore.setState({
+      marksByPaper: { 3: [mark] },
+      loadPaper: vi.fn(() => Promise.resolve()),
+      loadColors: vi.fn(() => Promise.resolve()),
+    });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({ mark, redrawn: [] }), { status: 200 })),
+    );
+    render(<Host doc={doc} />);
+    act(() => void useMarksStore.getState().restyle("mk_z", { color: "blue" }));
+    expect(useMarksStore.getState().marksByPaper[3]![0]!.color).toBe("blue");
+    const e = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
+    act(() => void doc.body.dispatchEvent(e));
+    expect(e.defaultPrevented).toBe(true);
+    expect(useMarksStore.getState().marksByPaper[3]![0]!.color).toBe(mark.color);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    fetchMock.mockRestore();
+  });
+});
+
 function created(section: string, block: string): MarkCreated {
   return {
     mark: {

@@ -35,7 +35,7 @@ import { explainUnshown, REVEAL_EVERY_MS, REVEAL_WAIT_MS, useTranslationStore } 
 import { hasOpenLayer } from "@/lib/openLayer";
 import { useCanvasStore } from "@/store/canvas";
 import { activateMark, activateMarker, hoverMark, registerMarkAnchors, useMarkNavStore } from "@/store/markNav";
-import { useMarkFocusIds, useMarksStore } from "@/store/marks";
+import { undoKey, useMarkFocusIds, useMarksStore } from "@/store/marks";
 import type { Mark, MarkColor, MarkStyle } from "@/types/notes";
 
 const NO_MARKS: Mark[] = [];
@@ -311,6 +311,7 @@ export function useHtmlMarks({
     const off = registerMarkAnchors(paperId, {
       kind: "html",
       viewport: () => frame?.getBoundingClientRect() ?? null,
+      scrollTo: (markId) => handleRef.current?.scrollTo(markId),
       find: (markId) => {
         const handle = handleRef.current;
         if (!handle || !frame) return null;
@@ -350,9 +351,13 @@ export function useHtmlMarks({
     doc.addEventListener("click", onClick);
     // Before the reader's own Escape (the pen), on the way down.
     doc.addEventListener("keydown", onKey, true);
+    // The paper is its own document: its keys never reach the app's window,
+    // so Ctrl+Z after a click on the paper is heard here.
+    doc.addEventListener("keydown", undoKey);
     return () => {
       off();
       doc.removeEventListener("click", onClick);
+      doc.removeEventListener("keydown", undoKey);
       doc.removeEventListener("keydown", onKey, true);
     };
   }, [doc, paperId]);
