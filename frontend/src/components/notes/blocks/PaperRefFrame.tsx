@@ -10,7 +10,8 @@ import { useTranslation } from "react-i18next";
 import { ArrowUpRight, FileText, Languages, Quote, Unlink } from "lucide-react";
 
 import { MarkStylePill } from "@/components/canvas/MarkStylePill";
-import { useMarkGone, useMarkLook } from "@/hooks/useMarkLook";
+import { TranslationChanged } from "@/components/notes/TranslationChanged";
+import { useMarkGone, useMarkLook, useWordsGone } from "@/hooks/useMarkLook";
 import { cn } from "@/lib/utils";
 import { truncatedTitle } from "@/lib/truncatedTitle";
 import { useCanvasStore } from "@/store/canvas";
@@ -58,6 +59,11 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
   // The card's clicked reference, or (the pane) the mark under the pointer.
   const target = card ? !!props.markId && card.markId === props.markId : hovered;
   const jumper = card && props.markId && !target ? card : null;
+  const translationChanged = useWordsGone(props.markId, props.translationChanged);
+  const several = pieces.length > 1;
+  // Before the number of pieces, in what comes before it (it never starts
+  // a line). The margins are the row's gap, on this side of the dot.
+  const piecesDot = several && <span className="-mr-1 ml-1 whitespace-pre">{"\u2060· "}</span>;
 
   return (
     <div
@@ -82,21 +88,27 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
                 back the row's gap (the dot's own space is the gap). */}
             <span className="inline-flex shrink-0 items-center gap-1">
               <MarkStylePill markId={props.markId} look={look} at={card ? "card-note" : "pane"} blockId={blockId} />
-              {where && (
+              {(where || several) && (
                 <>
                   {" "}
                   <span className="-mr-1 whitespace-pre">{"· "}</span>
                 </>
               )}
             </span>
-            {where && <span className="min-w-0">{where}</span>}
+            {where && (
+              <span className="min-w-0">
+                {where}
+                {piecesDot}
+              </span>
+            )}
           </>
         ) : (
-          <span>{tag}</span>
+          <span>
+            {tag}
+            {piecesDot}
+          </span>
         )}
-        {pieces.length > 1 && (
-          <span>· {t("notes:ref.pieces", "{{count}} pieces", { count: pieces.length })}</span>
-        )}
+        {several && <span>{t("notes:ref.pieces", "{{count}} pieces", { count: pieces.length })}</span>}
         {props.lang && (
           <span
             className="ml-1 inline-flex items-center gap-0.5 rounded border border-border px-1"
@@ -145,17 +157,18 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
           )}
         </div>
       )}
-      {!props.anchorLost && props.lang && props.translationChanged && (
-        <div
-          data-testid={`translation-changed-${blockId}`}
-          className="mt-1 flex items-center gap-1 rounded-md border border-dashed border-amber-500/60 bg-amber-500/10 px-2 py-1 font-sans text-xs text-amber-700 dark:text-amber-300"
+      {/* The note card says it itself for the mark it is for. */}
+      {!props.anchorLost && props.lang && (
+        <TranslationChanged
+          open={translationChanged && !(card && target)}
+          testId={`translation-changed-${blockId}`}
+          className="mt-1"
         >
-          <Languages className="size-3 shrink-0" aria-hidden />
-          {t("notes:ref.translationChanged", {
-            defaultValue: "Translation changed: these words are no longer in the {{lang}} translation. Your quote is kept.",
-            lang: langShort(props.lang),
-          })}
-        </div>
+          {t(
+            "notes:ref.translationChanged",
+            "The translation has changed, so the original is marked in the paper. Below is the translation you marked.",
+          )}
+        </TranslationChanged>
       )}
       {!props.anchorLost && props.piecesLost > 0 && (
         <div className="mt-1 inline-flex items-center gap-1 rounded-md border border-dashed border-amber-500/60 bg-amber-500/10 px-2 py-0.5 font-sans text-[11px] text-amber-700 dark:text-amber-300">

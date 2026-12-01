@@ -14,6 +14,7 @@ import {
   useMarkNavStore,
   type ClientRect,
 } from "@/store/markNav";
+import { sawWords, useTrWordsStore } from "@/lib/marks/trWords";
 import { resetMarkOps, useMarksStore } from "@/store/marks";
 import { useNotesPaneStore } from "@/store/notesPane";
 import { clearPendingNoteOps, pendingNoteOps, useNotesStore } from "@/store/notes";
@@ -439,6 +440,39 @@ describe("the note card", () => {
     fireEvent.click(screen.getByRole("button", { name: "Switch to 繁中" }));
     expect(showMark).toHaveBeenCalledWith("mk_1");
     showMark.mockRestore();
+  });
+});
+
+describe("a mark whose translated words are gone", () => {
+  const changed = () => mark("mk_1", "q1", { lang: "繁體中文", view: "html", status: "translation_changed" });
+  beforeEach(() => useTrWordsStore.setState({ seen: {} }));
+
+  it("says so once, keeps the marked translation, and offers no switch", async () => {
+    seed([changed(), mark("mk_3", "q3")]);
+    useTranslationStore.setState({ enabledByPaper: { 3: false }, language: "English" });
+    const card = await openCard();
+    for (const [on, language] of [
+      [false, "English"],
+      [true, "日本語"],
+    ] as const) {
+      act(() => void useTranslationStore.setState({ enabledByPaper: { 3: on }, language }));
+      expect(within(card).getByTestId("note-card-changed")).toHaveTextContent("The translation has changed. The original is shown now.");
+      const offer = within(card).getByTestId("note-card-translation").closest<HTMLElement>("[data-state]")!;
+      expect(offer.dataset.state).toBe("closed");
+      expect(offer.hasAttribute("inert")).toBe(true);
+    }
+  });
+
+  it("trades the notice for the offer once its words are found again", async () => {
+    const m = changed();
+    seed([m, mark("mk_3", "q3")]);
+    useTranslationStore.setState({ enabledByPaper: { 3: false }, language: "English" });
+    const card = await openCard();
+    const row = within(card).getByTestId("note-card-changed").closest<HTMLElement>("[data-state]")!;
+    expect(row.dataset.state).toBe("open");
+    act(() => sawWords(useMarksStore.getState().marksByPaper[3]!.find((x) => x.id === "mk_1")!, true));
+    expect(row.dataset.state).toBe("closed");
+    expect(within(card).getByTestId("note-card-translation").closest<HTMLElement>("[data-state]")!.dataset.state).toBe("open");
   });
 });
 

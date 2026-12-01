@@ -5,6 +5,7 @@ import { useEffect } from "react";
 
 import { MARK_TYPES } from "@/lib/marks/blockTypes";
 import { kindAndStyle } from "@/lib/marks/palette";
+import { useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
 import { useMarksStore } from "@/store/marks";
 import { useNotesStore } from "@/store/notes";
 import type { Mark, MarkKind, MarkLook } from "@/types/notes";
@@ -40,6 +41,13 @@ export function useMarkLook(
     return undefined;
   });
   return readLook(mark ?? saved ?? fallback);
+}
+
+/** Whether a mark's translated words are gone, as its paper shows it; else
+ * (its paper's marks aren't loaded) `fallback`. */
+export function useWordsGone(markId: string, fallback: boolean): boolean {
+  const mark = useMarksStore((s) => findMark(s.marksByPaper, markId));
+  return useTrWordsStore((s) => (mark ? wordsGone(mark, s.seen) : fallback));
 }
 
 const asked = new Set<number>();

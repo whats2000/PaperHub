@@ -41,7 +41,7 @@
     "page": "p. {{page}}",
     "openInPaper": "論文で開く",
     "openInPaperNamed": "論文で開く：{{where}}",
-    "translationChanged": "訳文が変わりました：{{lang}}の訳文にこの文はもうありません。引用は残っています。"
+    "translationChanged": "訳文が変わったため、論文では現在、原文にマークしています。下はマークしたときの訳文です。"
   },
   "math": {
     "edit": "クリックして LaTeX を編集",

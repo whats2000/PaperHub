@@ -1,5 +1,9 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { sawWords, useTrWordsStore } from "@/lib/marks/trWords";
+import { useMarksStore } from "@/store/marks";
+import type { Mark } from "@/types/notes";
 
 import { NoteEditorContext, type MarkProps } from "./markProps";
 import { PaperEquationView, PaperFigureView, PaperQuoteView } from "./RefViews";
@@ -167,14 +171,91 @@ describe("a quote marked on a translation", () => {
     expect(screen.queryByTestId("translation-changed-b1")).toBeNull();
   });
 
-  it("keeps its quote and says so when the translation changed", () => {
+  beforeEach(() => {
+    useTrWordsStore.setState({ seen: {} });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    useMarksStore.setState({ marksByPaper: {} });
+  });
+  const NOTICE = "The translation has changed, so the original is marked in the paper. Below is the translation you marked.";
+  const marked = (status: Mark["status"]) =>
+    ({ id: "mk_1", lang: "繁體中文", status, pieces: [{ quote: "預測代理的姿態" }] }) as unknown as Mark;
+
+  it("keeps its quote and Show original, and says the original is marked, when the translation changed", () => {
     inNote(<PaperQuoteView id="b1" props={props({ ...tr, translationChanged: true })} />);
-    expect(screen.getByTestId("translation-changed-b1").textContent).toContain("no longer in the 繁中 translation");
+    expect(screen.getByTestId("translation-changed-b1")).toHaveTextContent(NOTICE);
     expect(screen.getByText("預測代理的姿態")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Show original/ })).toBeTruthy();
+  });
+
+  it("says so as the paper shows the mark, not as this copy of the block does", () => {
+    // Its mark changed, and the block was never told.
+    useMarksStore.setState({ marksByPaper: { 9: [marked("translation_changed")] } });
+    const { unmount } = inNote(<PaperQuoteView id="b1" props={props(tr)} />);
+    expect(screen.getByTestId("translation-changed-b1")).toHaveTextContent(NOTICE);
+    unmount();
+    useMarksStore.setState({ marksByPaper: { 9: [marked("ok")] } });
+    inNote(<PaperQuoteView id="b1" props={props({ ...tr, translationChanged: true })} />);
+    expect(screen.queryByTestId("translation-changed-b1")).toBeNull();
+  });
+
+  it("leaves it to the note card for the mark the card is for, not for its other references", () => {
+    for (const [markId, says] of [
+      ["mk_1", false],
+      ["mk_2", true],
+    ] as const) {
+      const { unmount } = render(
+        <NoteEditorContext.Provider value={{ noteId: 1, paperContentId: 3, paperTitle: "Duo", card: { markId, onJump: vi.fn() } }}>
+          <PaperQuoteView id="b1" props={props({ ...tr, translationChanged: true })} />
+        </NoteEditorContext.Provider>,
+      );
+      expect(screen.queryByTestId("translation-changed-b1") !== null).toBe(says);
+      unmount();
+    }
+  });
+
+  it("the notice opens and closes with its height, as the loaded translation says", () => {
+    vi.useFakeTimers();
+    const mark = marked("translation_changed");
+    useMarksStore.setState({ marksByPaper: { 9: [mark] } });
+    inNote(<PaperQuoteView id="b1" props={props(tr)} />);
+    const row = screen.getByTestId("translation-changed-b1").closest<HTMLElement>("[data-state]")!;
+    expect(row.dataset.state).toBe("open");
+    expect(row.className).toContain("transition-[grid-template-rows,opacity] duration-200");
+    expect(row.className).toContain("motion-reduce:transition-none");
+    act(() => sawWords(mark, true));
+    // Still there, closing, and out of reach meanwhile.
+    expect(row.dataset.state).toBe("closed");
+    expect(row.hasAttribute("inert")).toBe(true);
+    expect(screen.getByTestId("translation-changed-b1")).toBeTruthy();
+    act(() => void vi.advanceTimersByTime(250));
+    expect(screen.queryByTestId("translation-changed-b1")).toBeNull();
+    act(() => sawWords(mark, false));
+    expect(row.dataset.state).toBe("open");
+    expect(screen.getByTestId("translation-changed-b1")).toHaveTextContent(NOTICE);
   });
 });
 
 describe("the quote caption", () => {
+  const pieces = JSON.stringify([{ quote: "a" }, { quote: "b" }]);
+
+  it.each([
+    ["the section", "mk_1", JSON.stringify({ section: "2 Method", page: 0 }), "From the paper · No colour · §2 · p. 1· 2 pieces"],
+    ["the colour", "mk_1", "{}", "From the paper · No colour · 2 pieces"],
+    ["a mark that is gone", "", JSON.stringify({ section: "2 Method" }), "From the paper · §2· 2 pieces"],
+  ])("a wrapped number of pieces starts with the number: its dot stays with %s", (_what, markId, source, text) => {
+    inNote(<PaperQuoteView id="b1" props={props({ kind: "highlight", quote: "a b", markId, source, pieces })} />);
+    const row = screen.getByTestId("paper-ref-b1").firstElementChild!;
+    expect(row.textContent.replace(/\u2060/g, "")).toBe(text);
+    const count = screen.getByText("2 pieces");
+    expect(count.parentElement).toBe(row);
+    expect(count.textContent).toBe("2 pieces");
+    // Never alone at the start of a line inside the section's own lines.
+    const before = count.previousElementSibling!;
+    expect(before.textContent.endsWith("· ")).toBe(true);
+  });
+
   it("does not repeat a section named like the paper", () => {
     inNote(
       <PaperQuoteView

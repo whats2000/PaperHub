@@ -41,7 +41,7 @@
     "page": "p. {{page}}",
     "openInPaper": "Open in the paper",
     "openInPaperNamed": "Open in the paper: {{where}}",
-    "translationChanged": "Translation changed: these words are no longer in the {{lang}} translation. Your quote is kept."
+    "translationChanged": "The translation has changed, so the original is marked in the paper. Below is the translation you marked."
   },
   "math": {
     "edit": "Click to edit the LaTeX",
