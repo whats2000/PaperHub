@@ -34,7 +34,12 @@ const WRAP_ATTR = "data-ph-cite";
 
 // One in-flight glide per scroller, so a new citation cancels the previous one
 // instead of two rAF loops fighting over scrollTop.
-const activeGlide = new WeakMap<Element, number>();
+const activeGlide = new WeakMap<Element, { frame: number; key: string | null }>();
+
+/** Whether `scroller` is still gliding to what `key` names. */
+export function glidingTo(scroller: Element | null | undefined, key: string): boolean {
+  return !!scroller && activeGlide.get(scroller)?.key === key;
+}
 
 /**
  * Smoothly scroll `el` to the vertical center, tracking it as the layout settles.
@@ -63,6 +68,11 @@ export interface StableScrollOptions {
   /** Runs at the start of every frame, before measuring (e.g. to lay out an
    *  overlay whose boxes the target is drawn from). */
   onFrame?: () => void;
+  /** What it glides to, looked up every frame: the target may be drawn
+   *  again (another element) on the way. Null: not drawn now, it waits. */
+  live?: () => Element | null;
+  /** Names the target (`glidingTo`). */
+  key?: string;
 }
 
 export function scrollIntoViewStable(
@@ -72,7 +82,7 @@ export function scrollIntoViewStable(
 ): void {
   const doc = el.ownerDocument;
   const win = doc?.defaultView;
-  const { scroller: given, reduced = false, onFrame } = opts;
+  const { scroller: given, reduced = false, onFrame, live, key = null } = opts;
   const scroller = given ?? doc?.scrollingElement;
   const isRoot = scroller != null && (scroller === doc?.scrollingElement || scroller === doc?.documentElement);
   if (!win?.requestAnimationFrame || !scroller) {
@@ -83,13 +93,21 @@ export function scrollIntoViewStable(
     return;
   }
   const prev = activeGlide.get(scroller);
-  if (prev != null) win.cancelAnimationFrame(prev);
+  if (prev != null) win.cancelAnimationFrame(prev.frame);
 
   let frames = 0;
   let still = 0;
+  const next = () => activeGlide.set(scroller, { frame: win.requestAnimationFrame(tick), key });
   const tick = (): void => {
     onFrame?.();
-    const rect = el.getBoundingClientRect();
+    const target = live ? live() : el;
+    if (!target) {
+      frames += 1;
+      if (frames > 90) activeGlide.delete(scroller);
+      else next();
+      return;
+    }
+    const rect = target.getBoundingClientRect();
     const box = isRoot ? { top: 0, height: win.innerHeight } : scroller.getBoundingClientRect();
     // Distance from the target's center to the viewport's center (>0 ⇒ below).
     const delta = rect.top + rect.height / 2 - (box.top + box.height / 2);
@@ -102,9 +120,9 @@ export function scrollIntoViewStable(
       return; // centered, or safety cap (~1.5s) so a never-settling page can't loop
     }
     if (still === 0) scroller.scrollTop += reduced ? delta : delta * 0.2; // ease-out: 20% of the gap per frame
-    activeGlide.set(scroller, win.requestAnimationFrame(tick));
+    next();
   };
-  activeGlide.set(scroller, win.requestAnimationFrame(tick));
+  next();
 }
 
 function scheduleClear(doc: Document, fn: () => void): void {

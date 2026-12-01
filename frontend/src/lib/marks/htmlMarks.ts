@@ -26,7 +26,7 @@
  */
 import { prefersReducedMotion } from "@/lib/motion";
 import { readerTrackSliding } from "@/lib/readerTrack";
-import { scrollIntoViewStable } from "@/lib/findAndHighlight";
+import { glidingTo, scrollIntoViewStable } from "@/lib/findAndHighlight";
 import { sameLanguage } from "@/lib/language";
 import { buildTextIndex, findPiece, rangeAt, type ChunkMap, type TextIndex } from "@/lib/marks/anchor";
 import { TR_LANG_ATTR } from "@/lib/htmlTranslation";
@@ -956,17 +956,23 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
   /** Glides to the LIVE drawn element, re-measured each frame (lazy
    * `content-visibility` blocks, math and images shift it as they
    * render) — the citation jump's technique. Started after the reader
-   * settled: a macrotask, then once its HTML/PDF track stops sliding. */
-  const glideTo = (markId: string) => {
+   * settled: a macrotask, then once its HTML/PDF track stops sliding.
+   * `quiet`: one already on its way there goes on. */
+  const glideTo = (markId: string, quiet = false) => {
     let waits = 0;
     const start = () => {
       const target = elsOf(markId)[0];
       if (detached || !target?.isConnected) return;
       if (readerTrackSliding() && waits++ < 40) return later(start, 50);
+      const scroller = doc.scrollingElement ?? doc.documentElement;
+      if (quiet && glidingTo(scroller, markId)) return;
       scrollIntoViewStable(target, "smooth", {
-        scroller: doc.scrollingElement ?? doc.documentElement,
+        scroller,
         reduced: prefersReducedMotion(),
         onFrame: layout,
+        key: markId,
+        // A restyle on the way draws it again.
+        live: () => elsOf(markId)[0] ?? null,
       });
     };
     later(start, 0);
@@ -988,7 +994,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       if (scroll) glideTo(markId);
       return true;
     },
-    scrollTo: glideTo,
+    scrollTo: (markId) => glideTo(markId, true),
     rects: (markId) =>
       elsOf(markId)
         .map((el) => el.getBoundingClientRect())

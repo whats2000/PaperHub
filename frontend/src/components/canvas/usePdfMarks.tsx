@@ -20,7 +20,7 @@
  * Marker block otherwise.
  */
 import { scrollWithin, verticalScroller } from "@/lib/scrollWithin";
-import { scrollIntoViewStable } from "@/lib/findAndHighlight";
+import { glidingTo, scrollIntoViewStable } from "@/lib/findAndHighlight";
 import {
   createContext,
   useCallback,
@@ -539,6 +539,105 @@ export function usePdfMarks({
     [paperId],
   );
 
+  /** What draws a mark now (its boxes, its 文 marker). */
+  const drawnEls = useCallback(
+    (markId: string): HTMLElement[] => {
+      const id = CSS.escape(markId);
+      return Array.from(
+        readerRef.current?.querySelectorAll<HTMLElement>(
+          `[data-pdf-marks] [data-mark="${id}"]:not([data-leaving]), [data-tr-marker="${id}"]:not([data-leaving])`,
+        ) ?? [],
+      );
+    },
+    [readerRef],
+  );
+  /** Whether a page has drawn what it draws (its marks and its text). */
+  const pageRendered = (host: Element | null | undefined) =>
+    !!host?.querySelector("[data-pdf-marks]") && !!host.querySelector(".textLayer");
+
+  // A mark asked for quietly (`scrollTo`), while its page is on the way.
+  const cardShownRef = useRef(cardShown);
+  useEffect(() => {
+    cardShownRef.current = cardShown;
+  }, [cardShown]);
+  const quiet = useRef<{ markId: string; stop: () => void } | null>(null);
+  const scrollTo = useCallback(
+    (markId: string) => {
+      if (quiet.current?.markId === markId) return; // on its way
+      quiet.current?.stop();
+      const root = readerRef.current;
+      const mark = paperId === null ? undefined : useMarksStore.getState().marksByPaper[paperId]?.find((m) => m.id === markId);
+      if (!root || !mark) return;
+      // The page it will surely be on once that has loaded: made here, with
+      // its place (a mark made in the HTML is found on a loaded page only).
+      const place =
+        mark.view !== "pdf" || (mark.lang && cardShownRef.current.has(markId))
+          ? undefined
+          : mark.pieces.find(
+              (p) =>
+                !p.erased &&
+                !p.removed &&
+                !p.lost &&
+                typeof p.page === "number" &&
+                (p.box || (!mark.lang && Array.isArray(p.rects) && p.rects.length > 0)),
+            );
+      const started = Date.now();
+      const asked = useTranslationStore.getState().reveal?.n;
+      let toPage = false;
+      let renderedAt: number | null = null;
+      let timer: ReturnType<typeof setInterval> | undefined;
+      let first: ReturnType<typeof setTimeout> | undefined;
+      const hands = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+      const request = {
+        markId,
+        stop: () => {
+          clearInterval(timer);
+          clearTimeout(first);
+          for (const type of hands) root.removeEventListener(type, request.stop);
+          if (quiet.current === request) quiet.current = null;
+        },
+      };
+      const tick = () => {
+        const view = useCanvasStore.getState().readerView;
+        const elsewhere = view !== null && (view.paperId !== paperId || view.kind !== "pdf");
+        const reveal = useTranslationStore.getState().reveal;
+        if (elsewhere || (reveal && reveal.n !== asked) || Date.now() - started >= REVEAL_WAIT_MS) return request.stop();
+        const el = drawnEls(markId)[0];
+        if (el) {
+          request.stop();
+          const scroller = verticalScroller(el);
+          if (glidingTo(scroller, markId)) return;
+          scrollIntoViewStable(el, "smooth", {
+            scroller,
+            reduced: prefersReducedMotion(),
+            key: markId,
+            // A restyle on the way draws it again.
+            live: () => drawnEls(markId)[0] ?? null,
+          });
+          return;
+        }
+        if (!place) return request.stop();
+        const page = pageEl(place.page!);
+        if (page && !toPage) {
+          toPage = true;
+          scrollWithin(page, { block: "start", behavior: "auto" });
+        }
+        if (renderedAt === null && pageRendered(page)) renderedAt = Date.now();
+        if (renderedAt !== null && Date.now() - renderedAt >= NOT_HERE_MS) request.stop();
+      };
+      quiet.current = request;
+      // The user's own scroll (or anything else done here) comes first.
+      for (const type of hands) root.addEventListener(type, request.stop, { passive: true });
+      // Once its new drawing is there.
+      first = setTimeout(() => {
+        timer = setInterval(tick, 150);
+        tick();
+      }, 0);
+    },
+    [paperId, readerRef, pageEl, drawnEls],
+  );
+  useEffect(() => () => quiet.current?.stop(), [paperId]);
+
   // Where each mark is on screen, for the note card's arrow.
   const movedListeners = useRef(new Set<() => void>());
   const marksMoved = useCallback(() => movedListeners.current.forEach((f) => f()), []);
@@ -547,24 +646,14 @@ export function usePdfMarks({
     return registerMarkAnchors(paperId, {
       kind: "pdf",
       viewport: () => readerRef.current?.getBoundingClientRect() ?? null,
-      scrollTo: (markId) => {
-        // Once its new drawing is there.
-        setTimeout(() => {
-          const id = CSS.escape(markId);
-          const el = readerRef.current?.querySelector<HTMLElement>(
-            `[data-pdf-marks] [data-mark="${id}"]:not([data-leaving]), [data-tr-marker="${id}"]:not([data-leaving])`,
-          );
-          if (el) scrollIntoViewStable(el, "smooth", { scroller: verticalScroller(el), reduced: prefersReducedMotion() });
-        }, 0);
-      },
+      scrollTo,
       find: (markId) => {
         const root = readerRef.current;
         if (!root) return null;
-        const id = CSS.escape(markId);
-        const els = root.querySelectorAll(
-          `[data-pdf-marks] [data-mark="${id}"]:not([data-leaving]), [data-tr-marker="${id}"]:not([data-leaving])`,
-        );
-        return { rects: Array.from(els, (el) => el.getBoundingClientRect()), viewport: root.getBoundingClientRect() };
+        return {
+          rects: drawnEls(markId).map((el) => el.getBoundingClientRect()),
+          viewport: root.getBoundingClientRect(),
+        };
       },
       subscribe: (onMove) => {
         // Scrolling, the reader's box resizing, and a page drawing its marks
@@ -581,7 +670,7 @@ export function usePdfMarks({
         };
       },
     });
-  }, [paperId, readerRef]);
+  }, [paperId, readerRef, scrollTo, drawnEls]);
 
   // Asked to show a mark (a source chip, My marks, a jumper): scroll to it
   // and flash it. A mark on a translation is the translation layer's; one
@@ -632,7 +721,7 @@ export function usePdfMarks({
         }
       }
       const host = mark?.view === "pdf" && typeof page === "number" ? pageEl(page) : root;
-      if (renderedAt === null && mark && host?.querySelector("[data-pdf-marks]") && host.querySelector(".textLayer")) {
+      if (renderedAt === null && mark && pageRendered(host)) {
         renderedAt = Date.now();
       }
       if (renderedAt === null) {

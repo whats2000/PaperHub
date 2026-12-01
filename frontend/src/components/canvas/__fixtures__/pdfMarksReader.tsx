@@ -11,7 +11,10 @@ export function Reader({
   onReading,
   thirdLine,
   fourthLine,
+  page2,
 }: {
+  /** A second page: still loading (an empty box), or ready. */
+  page2?: "loading" | "ready";
   hasText?: boolean;
   /** A third line of text on the page (the text below the top lines). */
   thirdLine?: string;
@@ -55,6 +58,18 @@ export function Reader({
             </div>
             <PdfMarksPage pageNumber={1} hasTextLayer={hasText} />
           </div>
+          {page2 && (
+            <div className="react-pdf__Page" data-page-number="2" data-testid="page-2">
+              {page2 === "ready" && (
+                <>
+                  <div className="react-pdf__Page__textContent textLayer">
+                    <span>Later words.</span>
+                  </div>
+                  <PdfMarksPage pageNumber={2} />
+                </>
+              )}
+            </div>
+          )}
         </PdfMarksProvider>
       </div>
       {popover}

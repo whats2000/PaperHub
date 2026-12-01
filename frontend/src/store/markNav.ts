@@ -51,7 +51,9 @@ export interface MarkAnchorSource {
   /** Which view of the paper it is (an HTML paper has both, one on screen). */
   kind: "html" | "pdf";
   find: (markId: string) => MarkAnchor | null;
-  /** Scrolls the reader to a drawn mark, and nothing else. */
+  /** Scrolls the reader to a mark this view can show, and nothing else (a
+   * page still loading comes first). Asked again for the same mark, what
+   * is on its way goes on. */
   scrollTo?: (markId: string) => void;
   /** The reader's visible area (where an unplaced card docks). */
   viewport: () => ClientRect | null;
@@ -184,17 +186,21 @@ function readerVisible(): boolean {
 }
 
 /** A mark that just changed somewhere else (its pill in a note, an undo):
- * when the reader on screen shows its paper but not the mark, it scrolls
- * there. It never opens a paper, a tab or the other view. */
+ * when the reader on screen can show it but doesn't, it scrolls there. It
+ * never opens a paper, a tab or the other view, turns translation on or
+ * takes the focus, and stays put for a mark that view can't show. */
 export function revealIfAway(markId: string): void {
   const mark = findMark(markId);
   if (!mark || !readerVisible()) return;
+  const { showMarks, colors } = useMarksStore.getState();
+  if (!showMarks || colors.some((c) => c.color === mark.color && !c.visible)) return;
   for (const s of onScreen(mark.paper_content_id)) {
     const at = s.find(markId);
-    if (!at?.rects.length) continue;
-    const { top, bottom } = at.viewport;
-    const inView = at.rects.some((r) => Math.min(r.bottom, bottom) - Math.max(r.top, top) >= Math.min(12, r.height));
-    if (!inView) s.scrollTo?.(markId);
+    if (at?.rects.length) {
+      const { top, bottom } = at.viewport;
+      if (at.rects.some((r) => Math.min(r.bottom, bottom) - Math.max(r.top, top) >= Math.min(12, r.height))) return;
+    }
+    s.scrollTo?.(markId);
     return;
   }
 }
