@@ -294,7 +294,9 @@ describe("Turn into inline citation, shown on hover", () => {
     );
     expect(layer.className).toContain("motion-reduce:transition-none");
     expect(layer.className).not.toContain("pointer-events-none");
-    expect(layer.style.backgroundColor).toContain("var(--background)");
+    // The pane's own surface or the sticky note's tint (index.css): in the
+    // dark theme neither is --background.
+    expect(layer.style.backgroundColor).toBe("var(--note-table-surface, var(--background))");
     button.click();
     expect(turnIntoCite).toHaveBeenCalledWith("b1", "mk_1");
   });

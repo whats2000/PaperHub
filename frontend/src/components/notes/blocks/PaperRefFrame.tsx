@@ -134,8 +134,8 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
               className="absolute top-0 right-1 flex rounded opacity-0 transition-[opacity,background-color] duration-150 group-hover/ref:opacity-100 has-[:focus-visible]:opacity-100 motion-reduce:transition-none"
               style={{
                 backgroundColor: target
-                  ? "color-mix(in srgb, var(--mc) 16%, var(--sticky-bg, var(--background)))"
-                  : "var(--sticky-bg, var(--background))",
+                  ? "color-mix(in srgb, var(--mc) 16%, var(--note-table-surface, var(--background)))"
+                  : "var(--note-table-surface, var(--background))",
               }}
             >
               <button
