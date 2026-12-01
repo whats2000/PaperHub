@@ -130,7 +130,7 @@ function drawOriginals(marks: readonly Mark[], lines: Lines, there: readonly Dra
 
 /** Where a bar on an original paragraph goes. */
 function originalBarLeft(boxes: readonly Frac[], share: Share): number {
-  return barPlace(minLeft(boxes), share.lane, { width: BAR_WIDTH, gap: BAR_GAP, step: BAR_STEP });
+  return barPlace(minLeft(boxes), share.lane, { width: BAR_WIDTH, gap: BAR_GAP, step: BAR_STEP, edge: 0 });
 }
 
 /** How a mark's box is drawn on the (always white) page, in its style. */

@@ -70,7 +70,9 @@ const BAR_HIT_SLOP = 3;
  * and from one bar to the next. */
 const LINE_STEP = 5;
 const BAR_STEP = 5;
-const BAR_PLACE = { width: BAR_WIDTH, gap: BAR_GAP, step: BAR_STEP };
+/** The panel's resize handle covers this much of the reader's left edge. */
+const EDGE = 6;
+const BAR_PLACE = { width: BAR_WIDTH, gap: BAR_GAP, step: BAR_STEP, edge: EDGE };
 /** How much of a shared line or bar takes a click. */
 const LINE_HIT = 4;
 const SHARED_BAR_SLOP = 1;
