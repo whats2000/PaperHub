@@ -8,7 +8,7 @@ from typing import Any
 
 import aiosqlite
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from paperhub.config import load_settings
 from paperhub.db.connection import open_db
@@ -38,6 +38,27 @@ class MarkCreated(BaseModel):
 
 class RestoreIn(BaseModel):
     cite_at: CiteAt | None = None
+
+
+class Restyle(BaseModel):
+    """How to draw the mark now. A field left out keeps its value; a
+    ``color`` sent as null is no colour."""
+    model_config = ConfigDict(extra="forbid")
+
+    style: str | None = None
+    color: str | None = None
+
+    @model_validator(mode="after")
+    def _something(self) -> Restyle:
+        if not self.model_fields_set:
+            raise ValueError("send a style, a color, or both")
+        return self
+
+
+class Restyled(BaseModel):
+    mark: dict[str, Any]
+    # What changed in the notes with it: {note_id, revision, blocks}.
+    redrawn: list[dict[str, Any]]
 
 
 def _out(m: dict[str, Any]) -> dict[str, Any]:
@@ -132,6 +153,14 @@ async def delete_color(color: str) -> list[dict[str, Any]]:
 async def list_marks(paper_content_id: int) -> list[dict[str, Any]]:
     async with _db() as conn:
         return await marks_store.list_marks(conn, paper_content_id)
+
+
+@router.patch("/{mark_id}", response_model=Restyled)
+async def restyle_mark(mark_id: str, body: Restyle) -> Restyled:
+    async with _db() as conn:
+        mark, redrawn = await marks_store.restyle_mark(
+            conn, mark_id, body.model_dump(exclude_unset=True))
+        return Restyled(mark=_out(mark), redrawn=redrawn)
 
 
 @router.delete("/{mark_id}", response_model=ApplyResult)

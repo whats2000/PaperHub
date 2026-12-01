@@ -170,3 +170,41 @@ async def test_short_mark_lands_as_an_inline_citation_and_undo_redo(
     # A plain restore (no body) still works.
     await client.delete(f"/marks/{mark['id']}")
     assert (await client.post(f"/marks/{mark['id']}/restore")).status_code == 200
+
+
+async def test_restyle_via_api(client: AsyncClient) -> None:
+    mark = (await client.post("/marks", json=_body(kind="text", style="underline"))
+            ).json()["mark"]
+    url = f"/marks/{mark['id']}"
+    r = await client.patch(url, json={"style": "wavy", "color": "blue"})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert (out["mark"]["style"], out["mark"]["color"]) == ("wavy", "blue")
+    assert out["mark"]["block_props"]["color"] == "blue"
+    assert out["redrawn"][0]["blocks"] == [mark["block_id"]]
+    # null is a colour (none); a field not sent keeps its value.
+    r = await client.patch(url, json={"color": None})
+    assert (r.json()["mark"]["style"], r.json()["mark"]["color"]) == ("wavy", None)
+    r = await client.patch(url, json={"style": "bar"})
+    assert (r.json()["mark"]["style"], r.json()["mark"]["color"]) == ("bar", None)
+    listed = (await client.get("/marks", params={"paper_content_id": 1})).json()
+    assert (listed[0]["style"], listed[0]["color"]) == ("bar", None)
+
+
+async def test_restyle_refusals_via_api(client: AsyncClient) -> None:
+    mark = (await client.post("/marks", json=_body())).json()["mark"]
+    url = f"/marks/{mark['id']}"
+    assert (await client.patch(url, json={"color": None})).status_code == 422
+    assert (await client.patch(url, json={"color": "teal"})).status_code == 422
+    assert (await client.patch(url, json={})).status_code == 422
+    assert (await client.patch(url, json={"colour": "blue"})).status_code == 422
+    assert (await client.patch("/marks/mk_nope", json={"color": "blue"})
+            ).status_code == 404
+    await client.delete(url)
+    assert (await client.patch(url, json={"color": "blue"})).status_code == 409
+
+
+async def test_the_palette_route_is_not_taken_for_a_mark(client: AsyncClient) -> None:
+    r = await client.patch("/marks/colors/green", json={"name": "Finding"})
+    assert r.status_code == 200
+    assert next(c for c in r.json() if c["color"] == "green")["name"] == "Finding"

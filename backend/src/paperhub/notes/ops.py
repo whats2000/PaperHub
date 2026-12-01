@@ -577,18 +577,20 @@ async def _drawing_problem(conn: aiosqlite.Connection, kind: str,
 LIVE_NOTE_SQL = ("note_id IN (SELECT id FROM notes WHERE deleted_at IS NULL)")
 
 
-async def redraw_ops(conn: aiosqlite.Connection, note_id: int) -> list[Op]:
+async def redraw_ops(conn: aiosqlite.Connection, note_id: int,
+                     mark_id: str | None = None) -> list[Op]:
     """Updates that redraw ``note_id``'s live mark blocks from their mark
     rows (colour and style), one per block that differs; a block whose
-    mark has no row is left alone."""
+    mark has no row is left alone. ``mark_id``: only that mark's blocks."""
     types = sorted(MARK_BLOCK_TYPES)
     async with conn.execute(
         "SELECT b.id, b.type, b.payload_json, m.color, m.style "
         "FROM note_blocks b JOIN note_marks m "
         "ON m.id = json_extract(b.payload_json, '$.props.markId') "
         f"WHERE b.note_id = ? AND b.deleted_at IS NULL AND b.type IN "
-        f"({','.join('?' for _ in types)}) ORDER BY b.id",  # noqa: S608
-        (note_id, *types),
+        f"({','.join('?' for _ in types)}) "  # noqa: S608
+        "AND (? IS NULL OR m.id = ?) ORDER BY b.id",
+        (note_id, *types, mark_id, mark_id),
     ) as cur:
         rows = await cur.fetchall()
     ops: list[Op] = []
@@ -714,6 +716,11 @@ async def _placement(
 async def _insert_row(ctx: _Ctx, block_id: str, blk: BlockIn,
                       parent: str | None, key: str) -> None:
     author = "ai" if ctx.actor == "agent" else "user"
+    if blk.type in MARK_BLOCK_TYPES:
+        # A copy of a mark's block (a paste) may carry an older look.
+        mark = await _mark_row(ctx.conn, blk.props.get("markId"))
+        if mark is not None:
+            blk = blk.model_copy(update={"props": drawn_props(blk.props, mark)})
     await ctx.conn.execute(
         "INSERT INTO note_blocks (id, note_id, parent_id, order_key, type, "
         "payload_json, text, author, section_key, changed_rev, changed_by, "

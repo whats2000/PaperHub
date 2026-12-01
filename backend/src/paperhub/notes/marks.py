@@ -33,6 +33,7 @@ from paperhub.notes.inline_cite import (
 from paperhub.notes.inline_cite import (
     remove_cite as cut_cite,
 )
+from paperhub.notes.inline_merge import MARK_BLOCK_TYPES
 from paperhub.notes.mark_colors import (
     BUILTIN,
     clean_name,
@@ -42,11 +43,13 @@ from paperhub.notes.mark_colors import (
 from paperhub.notes.mark_pieces import erased, live_pieces, revive_latest, unerased
 from paperhub.notes.models import Block
 from paperhub.notes.ops import (
+    LIVE_NOTE_SQL,
     ApplyResult,
     BlockIn,
     Op,
     _apply_in_tx,
     _restore_in_tx,
+    redraw_ops,
 )
 from paperhub.notes.papers import (
     paper_note,
@@ -455,6 +458,77 @@ async def _update_block(conn: aiosqlite.Connection, m: dict[str, Any]) -> None:
            block=BlockIn(type=BLOCK_TYPE[m["kind"]],
                          props=block_props(m))),
         "Edit mark", m["block_id"])
+
+
+async def _notes_showing(conn: aiosqlite.Connection, mark_id: str) -> list[int]:
+    """The live notes with a live block showing the mark."""
+    types = sorted(MARK_BLOCK_TYPES)
+    async with conn.execute(
+        "SELECT DISTINCT note_id FROM note_blocks WHERE deleted_at IS NULL "
+        f"AND type IN ({','.join('?' for _ in types)}) "  # noqa: S608
+        "AND json_extract(payload_json, '$.props.markId') = ? "
+        f"AND {LIVE_NOTE_SQL} ORDER BY note_id", (*types, mark_id),
+    ) as cur:
+        return [int(r[0]) for r in await cur.fetchall()]
+
+
+async def restyle_mark(
+    conn: aiosqlite.Connection, mark_id: str, changes: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Change how a mark is drawn: ``changes`` holds ``style`` and / or
+    ``color`` (a key left out keeps its value; a ``None`` colour is no
+    colour). Returns the mark and what was redrawn with it, one
+    ``{note_id, revision, blocks}`` per change to a note.
+
+    Its reference block's update carries the change: the op engine writes
+    the row and redraws every other block showing the mark, so the note's
+    history holds the look it had. With no block of its own in its note
+    (an inline citation), or a block that already shows the new look (it
+    was behind the row), the row is written here and only this mark's
+    blocks are redrawn from it."""
+    async with tx(conn):
+        m = await _with_cross(conn, await _get(conn, mark_id))
+        if m["deleted_at"] is not None:
+            # Deleted elsewhere (its block in the note): a stale view.
+            raise MarkConflict(f"mark {mark_id} is deleted")
+        style = changes.get("style", m["style"])
+        color = changes.get("color", m["color"])
+        problem = await drawing_problem(conn, m["kind"], color, style)
+        if problem is not None:
+            raise MarkInputError(problem)
+        if (style, color) == (m["style"], m["color"]):
+            return m, []
+        m["style"], m["color"] = style, color
+        redrawn: list[dict[str, Any]] = []
+        if await _has_block(conn, m):
+            note_id = await _note_id(conn, m)
+            # A whole-props update, as the other mark edits do.
+            res = await _apply(
+                conn, note_id,
+                Op(op="update", block_id=m["block_id"], block=BlockIn(
+                    type=BLOCK_TYPE[m["kind"]], props=block_props(m))),
+                "Restyle mark", m["block_id"])
+            redrawn.append({"note_id": note_id, "revision": res.revision,
+                            "blocks": res.applied})
+            redrawn += [{k: r[k] for k in ("note_id", "revision", "blocks")}
+                        for r in res.redrawn]
+        row = await _get(conn, mark_id)
+        if (row["style"], row["color"]) != (style, color):
+            await write_row(
+                conn, "UPDATE note_marks SET style = ?, color = ? WHERE id = ?",
+                (style, color, mark_id))
+            for nid in await _notes_showing(conn, mark_id):
+                ops = await redraw_ops(conn, nid, mark_id)
+                note = await get_note(conn, nid)
+                if not ops or note is None:
+                    continue
+                res = await _apply_in_tx(
+                    conn, nid, base_revision=note.revision, ops=ops,
+                    actor="system", run_id=None, summary="Redraw mark",
+                    redraw=True)
+                redrawn.append({"note_id": nid, "revision": res.revision,
+                                "blocks": res.applied})
+        return m, redrawn
 
 
 async def save_pieces(conn: aiosqlite.Connection, m: dict[str, Any]) -> None:
