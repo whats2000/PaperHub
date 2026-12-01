@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TranslationCard, type CardScroll } from "@/components/canvas/TranslationCard";
 import type { CardPlacement } from "@/lib/cardPlacement";
+import type { Mark } from "@/types/notes";
 
 const PLACEMENT: CardPlacement = {
   side: "left",
@@ -18,7 +19,7 @@ const PLACEMENT: CardPlacement = {
 
 const noop = () => undefined;
 
-function Card({ placement, scroll }: { placement: CardPlacement; scroll: CardScroll }) {
+function Card({ placement, scroll, marks }: { placement: CardPlacement; scroll: CardScroll; marks?: Mark[] }) {
   return (
     <TranslationCard
       open
@@ -29,6 +30,7 @@ function Card({ placement, scroll }: { placement: CardPlacement; scroll: CardScr
       pinned
       placement={placement}
       scroll={scroll}
+      marks={marks}
       onTogglePin={noop}
       onClose={noop}
       onRetry={noop}
@@ -87,6 +89,34 @@ describe("TranslationCard scroll sync", () => {
     content().scrollTop = 50; // e.g. a scrollbar drag
     rerender(<Card placement={{ ...PLACEMENT, top: 104 }} scroll={at(0.5)} />);
     expect(content().scrollTop).toBe(50);
+  });
+});
+
+describe("a restyled mark on the card's words", () => {
+  it("keeps its old drawing, leaving, under the new one in the same place", async () => {
+    Range.prototype.getClientRects = () => [new DOMRect(20, 30, 80, 18)] as unknown as DOMRectList;
+    const mark = {
+      id: "mk_1", paper_content_id: 3, block_id: "b", kind: "text", style: "highlight", color: "green", view: "pdf",
+      pieces: [{ quote: "translation" }], lang: "zh-TW", source_ref: "p:1", section_key: null, status: "ok",
+      created_at: "", deleted_at: null,
+    } as Mark;
+    const { rerender } = render(<Card placement={PLACEMENT} scroll={at(0)} marks={[mark]} />);
+    const drawings = () => Array.from(document.querySelectorAll<HTMLElement>('[data-card-mark="mk_1"]'));
+    const [first] = drawings();
+    expect(drawings()).toHaveLength(1);
+    const place = (el: HTMLElement) => [el.style.left, el.style.top, el.style.width, el.style.height];
+    rerender(<Card placement={PLACEMENT} scroll={at(0)} marks={[{ ...mark, style: "underline", color: "pink" }]} />);
+    const old = drawings().filter((el) => el.dataset.leaving !== undefined);
+    const now = drawings().filter((el) => el.dataset.leaving === undefined);
+    expect(old).toHaveLength(1);
+    expect(old[0]).toBe(first);
+    expect(old[0]!.className).toContain("opacity-0");
+    expect(old[0]!.style.background).toContain("--hl-green");
+    expect(now).toHaveLength(1);
+    expect(now[0]!.style.borderBottom).toContain("--hl-pink");
+    expect(place(now[0]!)).toEqual(place(old[0]!));
+    for (const el of [...old, ...now]) expect(el.className).toContain("duration-150");
+    await waitFor(() => expect(drawings()).toEqual(now));
   });
 });
 

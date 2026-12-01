@@ -1,7 +1,7 @@
 /** A mark's look is its mark's, never the editor's (board item
  * mark-restyle): the editor neither sends a look nor shows another one
  * than the paper, whatever its own undo brings back. */
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { redo, undo } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
@@ -9,9 +9,11 @@ import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MarkRestylePopover } from "@/components/canvas/MarkRestylePopover";
 import { NoteEditor } from "@/components/notes/NoteEditor";
 import { diffDocuments, toEditorBlocks, type EditorBlock } from "@/components/notes/sync";
 import { API_BASE_URL } from "@/lib/api";
+import { useMarkRestyleStore } from "@/store/markRestyle";
 import { resetMarkHistory, resetMarkOps, useMarksStore } from "@/store/marks";
 import { clearPendingNoteOps, pendingNoteOps, useNotesStore } from "@/store/notes";
 import type { Mark, NoteBlock } from "@/types/notes";
@@ -139,7 +141,12 @@ describe("the editor's sync leaves a mark's look alone", () => {
 
 async function mount() {
   act(() => {
-    render(<NoteEditor noteId={7} variant="pane" />);
+    render(
+      <>
+        <NoteEditor noteId={7} variant="pane" />
+        <MarkRestylePopover />
+      </>,
+    );
   });
   const ref = await screen.findByTestId("paper-ref-q1");
   const dom = document.querySelector<HTMLElement & { pmViewDesc?: { view?: EditorView }; editor?: { view: EditorView } }>(
@@ -168,6 +175,89 @@ const restyle = (patch: Partial<Pick<Mark, "style" | "color">>) =>
   act(async () => {
     await useMarksStore.getState().restyle("mk_1", patch);
   });
+
+describe("using the pill inside the editor", () => {
+  beforeEach(() => useMarkRestyleStore.setState({ open: null }));
+
+  /** The user's word "Mine" selected: any key or press the editor took
+   * would replace it, move it or drop it. */
+  async function selected() {
+    const { ref, view } = await mount();
+    act(() => {
+      let at = 0;
+      view.state.doc.descendants((n, pos) => {
+        if (n.isText && n.text === "Mine") at = pos;
+      });
+      view.focus();
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at, at + 4)));
+    });
+    const pill = ref.querySelector<HTMLElement>("[data-mark-pill]")!;
+    const doc = view.state.doc;
+    const { selection } = view.state;
+    expect(view.dom.contains(pill)).toBe(true);
+    return {
+      view,
+      pill,
+      untouched: () => {
+        expect(view.state.doc.eq(doc)).toBe(true);
+        expect(view.state.selection.eq(selection)).toBe(true);
+        expect(view.state.selection).toBeInstanceOf(TextSelection);
+        expect(view.dragging).toBeNull();
+        expect(pendingNoteOps(7)).toEqual([]);
+      },
+    };
+  }
+
+  it("a mouse press opens the row; the note, its selection and its drag stay as they were", async () => {
+    const { view, pill, untouched } = await selected();
+    fireEvent.pointerDown(pill, { button: 0 });
+    // The browser's own press (caret, selection, block drag) is stopped.
+    expect(fireEvent.mouseDown(pill, { button: 0, detail: 1 })).toBe(false);
+    const block = pill.closest<HTMLElement>(".bn-block-content");
+    expect(block?.draggable ?? false).toBe(false);
+    fireEvent.mouseUp(pill, { button: 0, detail: 1 });
+    fireEvent.click(pill, { button: 0, detail: 1 });
+    expect(screen.getByRole("dialog", { name: "Change style and colour" })).toBeInTheDocument();
+    expect(document.activeElement).toBe(pill);
+    untouched();
+    // A press in the row is the same.
+    const wavy = screen.getByRole("button", { name: "Wavy" });
+    expect(fireEvent.mouseDown(wavy)).toBe(false);
+    expect(view.dom.contains(wavy)).toBe(false);
+    untouched();
+  });
+
+  it("keys on the pill are the pill's: none reaches the note", async () => {
+    const { pill, untouched } = await selected();
+    act(() => pill.focus());
+    for (const key of ["Enter", " ", "Backspace", "Delete", "x", "Tab", "ArrowDown", "ArrowLeft", "/"]) {
+      // Not taken by the editor, so Enter and Space still press the button.
+      expect([key, fireEvent.keyDown(pill, { key, code: key === " " ? "Space" : key })]).toEqual([key, true]);
+      fireEvent.keyUp(pill, { key });
+      untouched();
+    }
+    fireEvent.click(pill, { detail: 0 }); // what Enter or Space then does
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Highlight" }));
+    untouched();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(document.activeElement).toBe(pill);
+    untouched();
+  });
+
+  it("a pick, then Ctrl+Z on the pill: the mark changes and changes back, the note never does", async () => {
+    const { pill, untouched } = await selected();
+    fireEvent.click(pill, { detail: 1 });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Wavy" }));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(srv.patches).toEqual([{ style: "wavy" }]));
+    untouched();
+    expect(fireEvent.keyDown(pill, { key: "z", ctrlKey: true })).toBe(false);
+    await waitFor(() => expect(srv.patches).toEqual([{ style: "wavy" }, { style: "highlight" }]));
+    untouched();
+  });
+});
 
 describe("a restyle and the note editor", () => {
   it("what was typed and the restyle both stay; the caret does not move", async () => {

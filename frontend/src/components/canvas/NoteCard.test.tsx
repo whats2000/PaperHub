@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MarkRestylePopover } from "@/components/canvas/MarkRestylePopover";
 import { NoteCard } from "@/components/canvas/NoteCard";
 import { NoteEditor } from "@/components/notes/NoteEditor";
-import { deleteMark, restoreMark } from "@/lib/api";
+import { deleteMark, restoreMark, restyleMark } from "@/lib/api";
 import { CANVAS_DEFAULT_WIDTH, useCanvasStore } from "@/store/canvas";
 import {
   activateMark,
@@ -31,6 +32,7 @@ vi.mock("@/lib/api", async (orig) => ({
   ),
   deleteMark: vi.fn(() => Promise.resolve({})),
   restoreMark: vi.fn(() => Promise.resolve({})),
+  restyleMark: vi.fn(),
 }));
 const { toastFn } = vi.hoisted(() => ({ toastFn: vi.fn() }));
 vi.mock("sonner", () => ({
@@ -771,6 +773,45 @@ describe("inline citations: a form of the same mark [user, 2026-11-21]", () => {
     (document.querySelector(".ProseMirror") as unknown as { editor: { view: EditorView } }).editor.view;
   const editorUndo = () => act(() => void undo(pm().state, pm().dispatch));
   const ids = () => [...document.querySelectorAll(".bn-block-outer")].map((e) => e.getAttribute("data-id"));
+
+  it("a mark that is only an inline citation is restyled from its card; its note is left alone", async () => {
+    const m = mark("mk_1", "b_not_in_the_note", {
+      style: "underline", pieces: [{ quote: QUOTE, page: 1 }], cite_block_id: "p4", note_paper_id: 3,
+    });
+    seed([m]);
+    const blocks = [...BLOCKS.filter((b) => b.id !== "q1"), cited()];
+    useNotesStore.setState((s) => ({ notes: { 7: { ...s.notes[7]!, blocks } } }));
+    let now = m;
+    vi.mocked(restyleMark).mockImplementation((_id, patch) => {
+      now = { ...now, ...patch };
+      return Promise.resolve({ mark: now, redrawn: [] });
+    });
+    const card = await openCard();
+    render(<MarkRestylePopover />);
+    const pill = within(card).getByTestId("note-card-color");
+    const before = useNotesStore.getState().notes[7]!;
+    fireEvent.click(pill, { detail: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Bar" }));
+    fireEvent.click(screen.getByRole("button", { name: "No colour" }));
+    expect(useMarksStore.getState().marksByPaper[3]![0]).toMatchObject({ style: "bar", color: null, cite_block_id: "p4" });
+    expect(pill).toHaveTextContent("No colour");
+    expect(card.style.getPropertyValue("--sticky-mc")).toBe("var(--sticky-base)");
+    await waitFor(() =>
+      expect(vi.mocked(restyleMark).mock.calls.map((c) => c.slice(0, 2))).toEqual([
+        ["mk_1", { style: "bar" }],
+        ["mk_1", { color: null }],
+      ]),
+    );
+    // Its citation, every block and the note's revision: untouched.
+    expect(useNotesStore.getState().notes[7]!.blocks).toEqual(before.blocks);
+    expect(useNotesStore.getState().notes[7]!.revision).toBe(before.revision);
+    expect(pendingNoteOps(7)).toEqual([]);
+    expect(chip()).not.toBeNull();
+    // The card stays open, also when Escape closes the row.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(useMarkNavStore.getState().card?.markId).toBe("mk_1");
+    expect(pill).toHaveAttribute("aria-expanded", "false");
+  });
 
   it("the note card has no Cite inline button any more", async () => {
     seed(marks());

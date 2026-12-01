@@ -1,11 +1,16 @@
 """Changing a mark's style and colour after it was made (board item
 mark-restyle): the mark's row and every block showing it change in one
 transaction, through the notes' normal revision path."""
+import io
 import json
+import re
+import shutil
+import zipfile
 
 import pytest
 
 from paperhub.notes import marks as marks_mod
+from paperhub.notes.export import export_sources, note_to_markdown
 from paperhub.notes.marks import (
     CiteAt,
     MarkConflict,
@@ -16,7 +21,14 @@ from paperhub.notes.marks import (
     restore_mark,
     restyle_mark,
 )
-from paperhub.notes.ops import BlockIn, Op, apply_ops, undo_change_set
+from paperhub.notes.ops import (
+    BlockIn,
+    Op,
+    apply_ops,
+    redraw_from_rows,
+    undo_change_set,
+)
+from paperhub.notes.pandoc import markdown_to_docx
 from paperhub.notes.store import get_note, get_or_create_note, list_blocks
 from tests.notes.test_marks_cross_note import LONG, _b_with_text, _in, _papers, _piece
 
@@ -256,3 +268,91 @@ async def test_a_pasted_copy_is_drawn_from_its_mark(conn):
     chat = await _copy(conn, m)
     props = await _props(conn, chat, "copy1")
     assert (props["style"], props["color"]) == ("bar", "purple")
+
+
+async def _trash(conn, note_id, at="then"):
+    await conn.execute("UPDATE notes SET deleted_at = ? WHERE id = ?", (at, note_id))
+    await conn.commit()
+
+
+@pytest.mark.parametrize("cited", [False, True])
+async def test_a_copy_in_a_trashed_note_waits_until_the_note_is_back(conn, cited):
+    """With its own block, and as an inline citation (no block of its own)."""
+    await _papers(conn)
+    await _b_with_text(conn)
+    extra = ({"note_paper_id": 2, "cite_at": CiteAt(block_id="b1", offset=0)}
+             if cited else {})
+    m, _ = await create_mark(conn, _in([_piece("short" if cited else LONG)], **extra))
+    live = await _copy(conn, m)
+    trashed = await _copy(conn, m, target_id="6", block_id="copy2")
+    await _trash(conn, trashed)
+    rev = (await get_note(conn, trashed)).revision
+    _, redrawn = await restyle_mark(conn, m["id"], {"style": "bar", "color": "pink"})
+    notes = [r["note_id"] for r in redrawn]
+    assert live in notes and trashed not in notes
+    assert (await get_note(conn, trashed)).revision == rev
+    assert (await _props(conn, trashed, "copy2"))["color"] == "green"
+    # Back from the trash, it is drawn as its mark is now.
+    await _trash(conn, trashed, None)
+    await redraw_from_rows(conn, trashed)
+    props = await _props(conn, trashed, "copy2")
+    assert (props["style"], props["color"]) == ("bar", "pink")
+    assert await _look(conn, m["id"]) == ("bar", "pink")
+
+
+async def _exported(conn, note_id):
+    """The note's Markdown, as the export writes it."""
+    note = await get_note(conn, note_id)
+    sources = await export_sources(conn, note, await list_blocks(conn, note_id))
+    papers, chunks, marks, cites = sources
+    md, images, _ = note_to_markdown(
+        note, await list_blocks(conn, note_id), papers, chunk_papers=chunks,
+        mark_papers=marks, mark_cites=cites)
+    assert images == {}
+    return md
+
+
+async def _restyled_exports(conn):
+    """One note with a quote, an equation and an inline citation: its
+    Markdown before and after all three marks are restyled."""
+    await _papers(conn)
+    quote, saved = await create_mark(conn, _in([_piece(LONG)]))
+    eq, _ = await create_mark(conn, _in(
+        [{**_piece("E = mc^2"), "latex": "E = mc^2"}], kind="equation", style=None))
+    cite, _ = await create_mark(conn, _in(
+        [_piece("short")], cite_at=CiteAt(block_id=None, offset=None)))
+    before = await _exported(conn, saved.note_id)
+    await restyle_mark(conn, quote["id"], {"style": "bar", "color": "purple"})
+    await restyle_mark(conn, eq["id"], {"color": "pink"})
+    await restyle_mark(conn, cite["id"], {"style": "wavy", "color": None})
+    # All three really changed.
+    assert await _look(conn, quote["id"]) == ("bar", "purple")
+    assert await _look(conn, eq["id"]) == (None, "pink")
+    assert await _look(conn, cite["id"]) == ("wavy", None)
+    return before, await _exported(conn, saved.note_id)
+
+
+async def test_a_restyle_leaves_the_markdown_export_as_it_was(conn):
+    """The exports show a mark's words and source, never its style or
+    colour: a restyle must change nothing in them, and lose nothing."""
+    before, after = await _restyled_exports(conn)
+    assert after == before
+    for words in (LONG.strip(), "E = mc^2", "short", "Paper A"):
+        assert words in after
+    for look in ("purple", "pink", "wavy", "Disagree", "Question", "color:"):
+        assert look not in after
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc not installed")
+async def test_a_restyle_leaves_the_word_export_as_it_was(conn):
+    before, after = await _restyled_exports(conn)
+
+    def xml(md):
+        with zipfile.ZipFile(io.BytesIO(markdown_to_docx(md, {}))) as z:
+            return z.read("word/document.xml").decode(), z.read("word/footnotes.xml").decode()
+    body, notes = xml(after)
+    assert (body, notes) == xml(before)
+    text = "".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", body))
+    assert LONG.split(" chip")[0] in text
+    for hex_ in ("8b5cd6", "d6457e", "2f9e63"):
+        assert hex_ not in body.lower() + notes.lower()
