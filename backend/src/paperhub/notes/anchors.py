@@ -31,9 +31,7 @@ from paperhub.notes.html_text import TextIndex, build_text_index
 from paperhub.notes.locate import Prepared, chunks_in, match_text, prepare
 from paperhub.notes.mark_pieces import live_pieces
 from paperhub.notes.marks import (
-    BLOCK_TYPE,
     MARK_COLS,
-    block_props,
     mark_from_row,
     save_pieces,
     write_row,
@@ -41,7 +39,12 @@ from paperhub.notes.marks import (
 from paperhub.notes.ops import BlockIn, Op, _apply_in_tx
 from paperhub.notes.papers import tx
 from paperhub.notes.store import get_note, list_blocks
-from paperhub.notes.translated import CHANGED, TranslationCheck, save_status
+from paperhub.notes.translated import (
+    CHANGED,
+    TranslationCheck,
+    push_block,
+    save_status,
+)
 
 _Piece = dict[str, Any]
 _Norm = tuple[str, list[int]]
@@ -343,13 +346,9 @@ async def reanchor_paper(conn: aiosqlite.Connection, paper_content_id: int,
             await save_pieces(conn, m)
             await write_row(conn, "UPDATE note_marks SET status = ? WHERE id = ?",
                          (status, m["id"]))
-            if m["deleted_at"] is None and note_id is not None:
-                await _system_update(
-                    conn, note_id, m["block_id"],
-                    BlockIn(type=BLOCK_TYPE[m["kind"]],
-                            props=block_props(m)), "Re-anchor mark")
+            await push_block(conn, m, "Re-anchor mark")
         if not dry_run and reading is not None:
-            await _relocate_pdf_marks(conn, paper_content_id, *reading, note_id)
+            await _relocate_pdf_marks(conn, paper_content_id, *reading)
         # Marks on translations not placed above (PDF marks, or the HTML
         # not rendered for these chunks yet).
         for m in await _mark_rows(conn, paper_content_id, html_only=False):
@@ -360,7 +359,7 @@ async def reanchor_paper(conn: aiosqlite.Connection, paper_content_id: int,
             status = await check.status(m, base)
             stats["translation_changed"] += status == CHANGED
             if not dry_run and status != m["status"]:
-                await save_status(conn, m, status, note_id,
+                await save_status(conn, m, status,
                                   "Translation found" if status != CHANGED
                                   else "Translation changed")
         if not dry_run and note_id is not None:
@@ -385,8 +384,7 @@ def _relocate(p: _Piece, index: TextIndex, ids: dict[str, int], words: Prepared)
 
 
 async def _relocate_pdf_marks(conn: aiosqlite.Connection, pcid: int,
-                              index: TextIndex, ids: dict[str, int],
-                              note_id: int | None) -> None:
+                              index: TextIndex, ids: dict[str, int]) -> None:
     """Marks made on the PDF of an HTML paper store where their text is in
     the reading text (the HTML reader draws them there): find it again.
     Their status never changes — the PDF geometry is what they mark. Their
@@ -401,11 +399,7 @@ async def _relocate_pdf_marks(conn: aiosqlite.Connection, pcid: int,
             continue
         m["pieces"] = pieces
         await save_pieces(conn, m)
-        if m["deleted_at"] is None and note_id is not None:
-            await _system_update(
-                conn, note_id, m["block_id"],
-                BlockIn(type=BLOCK_TYPE[m["kind"]], props=block_props(m)),
-                "Re-anchor mark")
+        await push_block(conn, m, "Re-anchor mark")
 
 
 async def flag_lost_sections(conn: aiosqlite.Connection, paper_content_id: int,
@@ -445,11 +439,11 @@ async def rename_note_sections(conn: aiosqlite.Connection,
 
     Runs inside the caller's transaction. Returns the headings renamed.
     """
+    # A paper without a note of its own may have marks in other notes.
     note_id = await _find_note(conn, paper_content_id)
-    if note_id is None:
-        return 0
     renamed = 0
-    for b in await list_blocks(conn, note_id):
+    for b in await list_blocks(conn, note_id) if note_id is not None else []:
+        assert note_id is not None
         if b.type == "section" and b.section_key in mapping:
             new = mapping[b.section_key]
             await _system_update(
@@ -464,10 +458,7 @@ async def rename_note_sections(conn: aiosqlite.Connection,
         m["section_key"] = mapping[m["section_key"]]
         await write_row(conn, "UPDATE note_marks SET section_key = ? WHERE id = ?",
                      (m["section_key"], m["id"]))
-        if m["deleted_at"] is None:
-            await _system_update(
-                conn, note_id, m["block_id"],
-                BlockIn(type=BLOCK_TYPE[m["kind"]], props=block_props(m)),
-                "Section renamed")
-    await flag_lost_sections(conn, paper_content_id, note_id)
+        await push_block(conn, m, "Section renamed")
+    if note_id is not None:
+        await flag_lost_sections(conn, paper_content_id, note_id)
     return renamed

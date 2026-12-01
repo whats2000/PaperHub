@@ -87,3 +87,66 @@ async def test_recheck_after_a_cache_rewrite(conn, tmp_path):
     await _cache(conn, "貓 ⟦0⟧ 坐著。")
     assert await recheck_translation_marks(conn, 1, ["h:0"], LANG) == [m["id"]]
     assert (await list_marks(conn, 1))[0]["status"] == "ok"
+
+
+async def _cross_filed(conn, tmp_path):
+    """A mark on paper 1's translation, filed in paper 2's note."""
+    c = await _paper(conn, tmp_path)
+    await conn.execute(
+        "INSERT INTO paper_content (id, content_key, kind, arxiv_id, title, "
+        "sections_json, source_path, source_dir_path, html_path) "
+        "VALUES (2, 'arxiv:2', 'arxiv', '2', 'Paper B', '[]', 's', 'd', 'x')")
+    await conn.commit()
+    await _cache(conn, "貓坐著。")
+    m, _ = await create_mark(conn, MarkIn(
+        paper_content_id=1, kind="highlight", color="green", view="html",
+        pieces=[{"quote": "貓坐著", "orig": "The cat sat.", "lang": LANG,
+                 "source_ref": "h:0", "chunk_start": c, "chunk_end": c}],
+        lang=LANG, source_ref="h:0", section_key="Intro", note_paper_id=2))
+    return m
+
+
+async def _block(conn, m):
+    [lm] = await list_marks(conn, 1)
+    [b] = [b for b in await list_blocks(conn, lm["note_id"]) if b.id == m["block_id"]]
+    return lm, b
+
+
+async def test_a_mark_filed_in_another_papers_note_says_its_translation_changed(conn, tmp_path):
+    # Live (2026-12-01): the mark was translation_changed, its block was not.
+    m = await _cross_filed(conn, tmp_path)
+    assert (await _block(conn, m))[1].props["paperId"] == 1
+    await _cache(conn, "那隻狗待著。")
+    assert await recheck_translation_marks(conn, 1, ["h:0"], LANG) == [m["id"]]
+    lm, b = await _block(conn, m)
+    assert lm["status"] == "translation_changed" and b.props["translationChanged"] is True
+    # It still names the paper it was made on.
+    assert b.props["paperId"] == 1
+
+
+async def test_reanchor_updates_a_block_filed_in_another_papers_note(conn, tmp_path):
+    from paperhub.notes.anchors import reanchor_paper
+    from paperhub.notes.papers import paper_note
+
+    m = await _cross_filed(conn, tmp_path)
+    await paper_note(conn, 1)  # paper 1 has a note of its own too
+    await conn.commit()
+    await _cache(conn, "那隻狗待著。")
+    await reanchor_paper(conn, 1)
+    lm, b = await _block(conn, m)
+    assert lm["status"] == "translation_changed" and b.props["translationChanged"] is True
+
+
+async def test_a_section_rename_reaches_a_mark_filed_in_another_papers_note(conn, tmp_path):
+    from paperhub.notes.anchors import rename_note_sections
+    from paperhub.notes.papers import tx
+
+    m = await _cross_filed(conn, tmp_path)
+    await conn.execute("UPDATE notes SET deleted_at = 'x' WHERE target_kind = 'paper' "
+                       "AND target_id = '1'")  # paper 1 has no note of its own
+    await conn.commit()
+    async with tx(conn):
+        await rename_note_sections(conn, 1, {"Intro": "Introduction"})
+    lm, b = await _block(conn, m)
+    assert lm["section_key"] == b.props["source"]["section"] == "Introduction"
+    assert b.props["paperId"] == 1

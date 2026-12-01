@@ -30,6 +30,9 @@ from paperhub.notes.mark_pieces import live_pieces
 from paperhub.notes.marks import (
     BLOCK_TYPE,
     MARK_COLS,
+    _has_block,
+    _note_id,
+    _with_cross,
     block_props,
     mark_from_row,
     write_row,
@@ -163,31 +166,33 @@ class TranslationCheck:
         return base if found else CHANGED
 
 
-async def _note_of(conn: aiosqlite.Connection, pcid: int) -> int | None:
-    async with conn.execute(
-        "SELECT id FROM notes WHERE owner_id = 1 AND target_kind = 'paper' "
-        "AND target_id = ? AND deleted_at IS NULL", (str(pcid),),
-    ) as cur:
-        row = await cur.fetchone()
-    return int(row[0]) if row else None
+async def push_block(conn: aiosqlite.Connection, m: dict[str, Any],
+                     summary: str) -> None:
+    """A live mark's reference block shows the mark as it is now (an op,
+    actor system), in the note that holds it: another paper's too. An inline
+    citation reads the mark itself. Runs inside the caller's transaction."""
+    if m["deleted_at"] is not None or not await _has_block(conn, m):
+        return
+    note_id = await _note_id(conn, m)
+    note = await get_note(conn, note_id)
+    if note is None:
+        return
+    await _with_cross(conn, m)
+    await _apply_in_tx(
+        conn, note_id, base_revision=note.revision,
+        ops=[Op(op="update", block_id=m["block_id"],
+                block=BlockIn(type=BLOCK_TYPE[m["kind"]], props=block_props(m)))],
+        actor="system", run_id=None, summary=summary)
 
 
 async def save_status(conn: aiosqlite.Connection, m: dict[str, Any],
-                      status: str, note_id: int | None, summary: str) -> None:
-    """A mark's new status and its block's props (an op, actor system).
-    Runs inside the caller's transaction."""
+                      status: str, summary: str) -> None:
+    """A mark's new status, and its block with it. Runs inside the caller's
+    transaction."""
     m["status"] = status
     await write_row(conn, "UPDATE note_marks SET status = ? WHERE id = ?",
                     (status, m["id"]))
-    if m["deleted_at"] is None and note_id is not None:
-        note = await get_note(conn, note_id)
-        assert note is not None
-        await _apply_in_tx(
-            conn, note_id, base_revision=note.revision,
-            ops=[Op(op="update", block_id=m["block_id"],
-                    block=BlockIn(type=BLOCK_TYPE[m["kind"]],
-                                  props=block_props(m)))],
-            actor="system", run_id=None, summary=summary)
+    await push_block(conn, m, summary)
 
 
 async def recheck_translation_marks(
@@ -210,7 +215,6 @@ async def recheck_translation_marks(
         return []
     check = TranslationCheck(conn, pcid)
     changed: list[str] = []
-    note_id = await _note_of(conn, pcid)
     async with tx(conn):
         for m in marks:
             base = ("partly_lost" if any(p.get("lost") for p in live_pieces(m["pieces"]))
@@ -219,7 +223,7 @@ async def recheck_translation_marks(
             if status == m["status"]:
                 continue
             found = status != CHANGED
-            await save_status(conn, m, status, note_id,
+            await save_status(conn, m, status,
                               "Translation found" if found else "Translation changed")
             changed.append(m["id"])
     return changed
