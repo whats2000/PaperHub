@@ -77,8 +77,19 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
         {restylable ? (
           <>
             <span className="shrink-0">{`${label} · `}</span>
-            <MarkStylePill markId={props.markId} look={look} at={card ? "card-note" : "pane"} blockId={blockId} />
-            {where && <span className="min-w-0">{` · ${where}`}</span>}
+            {/* The dot stays with the pill: where the section wraps to a line
+                of its own, that line starts with its name. The margin takes
+                back the row's gap (the dot's own space is the gap). */}
+            <span className="inline-flex shrink-0 items-center gap-1">
+              <MarkStylePill markId={props.markId} look={look} at={card ? "card-note" : "pane"} blockId={blockId} />
+              {where && (
+                <>
+                  {" "}
+                  <span className="-mr-1 whitespace-pre">{"· "}</span>
+                </>
+              )}
+            </span>
+            {where && <span className="min-w-0">{where}</span>}
           </>
         ) : (
           <span>{tag}</span>

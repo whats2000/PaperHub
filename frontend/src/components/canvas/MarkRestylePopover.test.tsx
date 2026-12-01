@@ -364,6 +364,23 @@ describe("the pill on a reference block", () => {
     expect(ref.style.getPropertyValue("--mc")).toBe("var(--hl-green)");
   });
 
+  it("keeps the dot before the section with the pill, so the section on a line of its own starts with its name", () => {
+    inNote(<PaperQuoteView id="q1" props={props()} />);
+    const row = screen.getByTestId("paper-ref-q1").firstElementChild!;
+    // The row wraps between its items, never inside the pill's.
+    const items = Array.from(row.children);
+    const at = items.findIndex((item) => item.contains(pill()));
+    expect(items[at]!.textContent).toBe("Key result · ");
+    expect(items[at]!.className).toContain("shrink-0");
+    expect(items[at + 1]!.textContent).toBe("§2");
+    expect(row.textContent).toBe("From the paper · Key result · §2");
+  });
+
+  it("has no dot after it with no section or page", () => {
+    inNote(<PaperQuoteView id="q1" props={props({ source: "{}" })} />);
+    expect(screen.getByTestId("paper-ref-q1").firstElementChild!.textContent).toBe("From the paper · Key result");
+  });
+
   it("a figure's block has it too", () => {
     seed(mark({ kind: "figure", style: null }));
     inNote(<PaperFigureView id="q1" props={props({ kind: "figure", style: "" })} />);
