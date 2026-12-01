@@ -11,6 +11,7 @@ import { create } from "zustand";
 
 import i18n from "@/lib/i18n";
 import { markInNote, noteBlockOfMark } from "@/lib/marks/cites";
+import { wordsGone } from "@/lib/marks/trWords";
 
 import { useCanvasStore } from "@/store/canvas";
 import { onMarkRestyled, useMarksStore } from "@/store/marks";
@@ -361,8 +362,14 @@ export function activateMark(paperId: number, markId: string): void {
 /** A click on a 文 marker (a mark on a translation not on screen):
  * translation turns on to show it. With the notes pane visible its block
  * opens there too; otherwise its note card opens once the reader has shown
- * the mark (or has said why it can't: the card then opens unplaced). */
+ * the mark (or has said why it can't: the card then opens unplaced). With
+ * its words gone, the mark is there on the original: as a click on it. */
 export function activateMarker(paperId: number, markId: string): void {
+  const mark = findMark(markId);
+  if (mark && wordsGone(mark)) {
+    activateMark(paperId, markId);
+    return;
+  }
   const tr = useTranslationStore;
   tr.getState().showMark(markId);
   if (notesPaneVisible()) {
@@ -436,7 +443,8 @@ export interface OpenInReaderOptions {
 /** Opens the reader at a mark: its paper, in the view it was made in (the
  * other view is tried where its text is found when it isn't drawn there),
  * scrolled to it and flashed. A mark on a translation turns translation on
- * in its language first (`showMark`, which says so with a way back). */
+ * in its language first (`showMark`, which says so with a way back), unless
+ * its words are gone: it is on the original. */
 export async function openMarkInReader(markId: string, opts: OpenInReaderOptions = {}): Promise<boolean> {
   let mark = findMark(markId);
   if (!mark && opts.paperId !== undefined) {

@@ -4,8 +4,8 @@ import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import i18n, { LANGUAGE_ENDONYMS, type SupportedLanguage } from "@/lib/i18n";
 import { langShort } from "@/components/notes/blocks/markProps";
+import { wordsGone } from "@/lib/marks/trWords";
 import { useMarksStore } from "@/store/marks";
-import type { Mark } from "@/types/notes";
 
 const MAX_RECENT = 5;
 
@@ -82,7 +82,9 @@ interface TranslationState {
    * (or to the mark's language), asks the reader to scroll to the mark and
    * flash it, and — if that changed anything — toasts so with Turn off /
    * Back to <language>, which restores the previous state. Returns that
-   * previous state (null: not a mark on a translation, or unknown). */
+   * previous state. With its words known to be gone it is on the original:
+   * translation is left as it is (null; also for a mark that is unknown or
+   * not on a translation). */
   showMark: (markId: string) => TranslationShown | null;
   /** Asks the reader showing `paperId` to scroll to a mark and flash it,
    * leaving translation as it is (a mark on the paper's own text). */
@@ -102,30 +104,38 @@ interface TranslationState {
  * long it waits for the mark's translation to arrive. */
 export const REVEAL_EVERY_MS = 150;
 export const REVEAL_WAIT_MS = 30_000;
+/** A mark on the original whose translation is on its way waits this long
+ * for it before it is flashed there: its words may be back. */
+export const REVEAL_SETTLE_MS = 1500;
 
-/** Why a mark on a translation could not be shown in its words. */
-export type UnshownReason = "unavailable" | "changed" | "timeout";
+/** Why a mark asked to be shown is not shown in its translated words:
+ * `original`, they are gone and the original is marked instead; `changed`,
+ * they are gone and its paragraph can't be marked. */
+export type UnshownReason = "original" | "unavailable" | "changed" | "timeout";
 
-/** Says why a mark asked to be shown can't be shown in the translation,
- * with Show original (the paragraph it translates) where it has one. */
-export function explainUnshown(mark: Mark, reason: UnshownReason): void {
+/** The notice for a mark whose words are gone, wherever it is said. */
+export const shownOnOriginal = (t: TFunction) =>
+  t("notes:marks.trOnOriginal", "The translation has changed. The original is shown now.");
+
+/** Says why a mark asked to be shown isn't shown in its translated words.
+ * When showing this mark turned translation on, its one message says both
+ * and keeps the way back. */
+export function explainUnshown(markId: string, reason: UnshownReason): void {
   const t = i18n.t.bind(i18n) as TFunction;
   const message =
-    reason === "unavailable"
-      ? t("notes:marks.trUnavailable", "This paragraph's translation isn't available, so the mark can't be shown in it")
-      : reason === "changed"
-        ? t("notes:marks.trChanged", "The translation changed since you marked it")
-        : t("notes:marks.trTimeout", "The translation didn't arrive in time to show this mark");
-  const orig = mark.pieces.map((p) => p.orig).find((o): o is string => typeof o === "string" && o !== "");
-  toast(message, {
-    id: "tr-unshown",
-    action: orig
-      ? {
-          label: t("notes:marks.trShowOriginal", "Show original"),
-          onClick: () => toast(t("notes:marks.trOriginal", "Original text"), { description: orig, duration: 15_000 }),
-        }
-      : undefined,
-  });
+    reason === "original"
+      ? shownOnOriginal(t)
+      : reason === "unavailable"
+        ? t("notes:marks.trUnavailable", "This paragraph's translation isn't available, so the mark can't be shown in it")
+        : reason === "changed"
+          ? t("notes:marks.trChanged", "The translation changed since you marked it")
+          : t("notes:marks.trTimeout", "The translation didn't arrive in time to show this mark");
+  if (reason === "original" && pending?.markId === markId && isShown(useTranslationStore.getState(), pending.set)) {
+    toast(message, { ...pending.toast, description: pending.message });
+    return;
+  }
+  unshown = true;
+  toast(message, { id: UNSHOWN_TOAST });
 }
 
 /** A request no reader takes up within this long is dropped: its paper
@@ -133,12 +143,26 @@ export function explainUnshown(mark: Mark, reason: UnshownReason): void {
 export const REVEAL_TTL_MS = 10_000;
 /** The one "Translation turned on" toast: a newer one replaces it. */
 const SHOW_MARK_TOAST = "tr-show-mark";
+/** The one "why it isn't shown in its words" toast; opening another mark
+ * takes it away. */
+const UNSHOWN_TOAST = "tr-unshown";
+let unshown = false;
+function dropUnshown(): void {
+  if (unshown) toast.dismiss(UNSHOWN_TOAST);
+  unshown = false;
+}
 
 let revealCount = 0;
 const claimed = new Set<number>();
 /** What the open toast's way back restores, and the state `showMark` set
  * (the way back acts only while the translation is still that). */
-let pending: { prev: TranslationShown; set: TranslationShown } | null = null;
+let pending: {
+  prev: TranslationShown;
+  set: TranslationShown;
+  markId: string;
+  message: string;
+  toast: { id: string; action: { label: string; onClick: () => void } };
+} | null = null;
 
 const isShown = (
   s: { language: string; enabledByPaper: Record<number, boolean> },
@@ -193,6 +217,11 @@ export const useTranslationStore = create<TranslationState>()(
         const lang = found?.mark.lang;
         if (!found || !lang) return null;
         const { paperId } = found;
+        if (wordsGone(found.mark)) {
+          get().requestReveal(paperId, markId);
+          return null;
+        }
+        dropUnshown();
         const s = get();
         const now: TranslationShown = { paperId, enabled: !!s.enabledByPaper[paperId], language: s.language };
         // A second request while the first's toast still holds: its way back
@@ -213,15 +242,17 @@ export const useTranslationStore = create<TranslationState>()(
           dropPending();
           return now;
         }
-        pending = { prev, set: { paperId, enabled: true, language: lang } };
         // Nothing changes silently: say so, with the way back.
         const t = i18n.t.bind(i18n) as TFunction;
-        toast(
-          t("notes:marks.trTurnedOn", {
+        pending = {
+          prev,
+          set: { paperId, enabled: true, language: lang },
+          markId,
+          message: t("notes:marks.trTurnedOn", {
             defaultValue: "Translation turned on ({{lang}}) to show this mark",
             lang: langShort(lang),
           }),
-          {
+          toast: {
             id: SHOW_MARK_TOAST,
             action: {
               label: prev.enabled
@@ -230,10 +261,13 @@ export const useTranslationStore = create<TranslationState>()(
               onClick: () => get().restore(prev),
             },
           },
-        );
+        };
+        // No description: one the toast has from before would stay.
+        toast(pending.message, { ...pending.toast, description: undefined });
         return prev;
       },
       requestReveal: (paperId, markId, opts) => {
+        dropUnshown();
         revealCount += 1;
         const n = revealCount;
         set({ reveal: { paperId, markId, n, fallback: opts?.fallback } });

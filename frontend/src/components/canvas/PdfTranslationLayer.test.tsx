@@ -861,13 +861,11 @@ describe("PdfTranslationLayer — a mark the card can't show", () => {
     });
   }
 
-  it("says the paragraph's translation isn't available, with Show original", async () => {
+  it("says only that the paragraph's translation isn't available, with no button", async () => {
     mockedTranslate.mockResolvedValue({ results: [{ key: P1, status: "unavailable", text: null, model: null, stale_terminology: false }] });
     await reveal("ok");
     const message = "This paragraph's translation isn't available, so the mark can't be shown in it";
-    await waitFor(() => expect(toastFn).toHaveBeenCalledWith(message, expect.anything()));
-    const { action } = toastFn.mock.calls.find((c) => c[0] === message)![1] as { action: { label: string } };
-    expect(action.label).toBe("Show original");
+    await waitFor(() => expect(toastFn.mock.calls).toEqual([[message, { id: "tr-unshown" }]]));
   });
 
   it("says the translation changed for a flagged mark", async () => {

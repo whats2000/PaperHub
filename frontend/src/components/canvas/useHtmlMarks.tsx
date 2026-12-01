@@ -30,8 +30,15 @@ import { MAX_MARK_PARAGRAPHS } from "@/lib/marks/limits";
 import { attachHtmlMarks, figureImage, markableObjects, type HtmlMarksHandle, type HtmlObject } from "@/lib/marks/htmlMarks";
 import { clearIfStill, htmlPlace, translationPlace } from "@/lib/marks/pieces";
 import { inTranslation, translationSelection, type PlacedTranslationPiece } from "@/lib/marks/translationMarks";
-import { langShort } from "@/components/notes/blocks/markProps";
-import { explainUnshown, REVEAL_EVERY_MS, REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
+import { useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
+import { trMarkerLabel } from "@/components/canvas/trMarkerLabel";
+import {
+  explainUnshown,
+  REVEAL_EVERY_MS,
+  REVEAL_SETTLE_MS,
+  REVEAL_WAIT_MS,
+  useTranslationStore,
+} from "@/store/translation";
 import { hasOpenLayer } from "@/lib/openLayer";
 import { rangeBox, rangeRects } from "@/lib/rangeRects";
 import { useCanvasStore } from "@/store/canvas";
@@ -241,6 +248,8 @@ export function useHtmlMarks({
   const focusIds = useMarkFocusIds(paperId);
   // The language of the translations under the paragraphs (null: off).
   const translation = useTranslationStore((s) => (paperId !== null && s.enabledByPaper[paperId] ? s.language : null));
+  // Whether translated words are gone (it can be judged elsewhere).
+  const trWords = useTrWordsStore((s) => s.seen);
 
   useEffect(() => {
     if (paperId === null) return;
@@ -280,17 +289,16 @@ export function useHtmlMarks({
         if (pid !== null) activateMark(pid, markId);
       },
       // A mark on a translation not on screen: translation turns on to show
-      // it (the notes pane visible), else its note card.
+      // it. On the original it is there: as a click on it.
       onMarker: (markId) => {
-        const pid = latest.current.paperId;
+        const { paperId: pid, marks: list } = latest.current;
+        const mark = list.find((m) => m.id === markId);
+        if (mark && wordsGone(mark)) handleRef.current?.flash(markId, false);
         if (pid !== null) activateMarker(pid, markId);
       },
       onHover: (markId) => hoverMark(markId),
-      markerLabel: (m) =>
-        tRef.current("marks.trMarker", {
-          defaultValue: "A mark on the {{lang}} translation. Show it",
-          lang: langShort(m.lang ?? ""),
-        }),
+      markerLabel: (m, changed) => trMarkerLabel(tRef.current, m.lang, changed).name,
+      markerTitle: (m, changed) => trMarkerLabel(tRef.current, m.lang, changed).title,
     });
     handleRef.current = handle;
     return () => {
@@ -300,7 +308,7 @@ export function useHtmlMarks({
   }, [doc, paperId]);
   useEffect(() => {
     handleRef.current?.update({ marks, colors, chunks, visible, focusIds, dark: isDark, pen, translation });
-  }, [doc, marks, colors, chunks, visible, focusIds, isDark, pen, translation]);
+  }, [doc, marks, colors, chunks, visible, focusIds, isDark, pen, translation, trWords]);
 
   // Where each mark is on screen (the note card points at it), in the
   // window's coordinates; and the card closes on a click elsewhere in the
@@ -385,9 +393,21 @@ export function useHtmlMarks({
       const handle = handleRef.current;
       const as = handle?.shownAs(reveal.markId) ?? null;
       if (as === "text" && handle!.flash(reveal.markId)) return done();
+      const reason = handle?.markerReason(reveal.markId) ?? null;
+      // Its words are gone: the original, once no translation on its way
+      // can still bring them back.
+      if (as === "original") {
+        if (reason === "loading" && Date.now() - started < REVEAL_SETTLE_MS) {
+          if (!scrolled) handle!.scrollTo(reveal.markId);
+          scrolled = true;
+          return false;
+        }
+        handle!.flash(reveal.markId);
+        explainUnshown(reveal.markId, "original");
+        return done();
+      }
       // The marker's paragraph first: its translation loads once in view.
       if (as === "marker" && !scrolled) scrolled = handle!.flash(reveal.markId);
-      const reason = as === "marker" ? handle!.markerReason(reveal.markId) : null;
       const mark = latest.current.marks.find((m) => m.id === reveal.markId);
       // Not drawn here (made in the PDF view, its text not found in the
       // HTML): the PDF view, once.
@@ -401,13 +421,13 @@ export function useHtmlMarks({
         return done();
       }
       // It can't be shown in the translation: say why.
-      if (mark && (reason === "unavailable" || reason === "changed")) {
-        explainUnshown(mark, reason);
+      if (mark && reason === "unavailable") {
+        explainUnshown(mark.id, reason);
         return done();
       }
       // Still on the way: wait for it, within reason.
       if (Date.now() - started >= REVEAL_WAIT_MS) {
-        if (mark && as === "marker") explainUnshown(mark, "timeout");
+        if (mark && as === "marker") explainUnshown(mark.id, "timeout");
         return done();
       }
       return false;

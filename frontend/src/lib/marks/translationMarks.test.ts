@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { useHtmlMarks } from "@/components/canvas/useHtmlMarks";
 import { chunkMap, type ChunkMap } from "@/lib/marks/anchor";
 import { attachHtmlMarks, type HtmlMarksOptions } from "@/lib/marks/htmlMarks";
+import { sawWords, useTrWordsStore } from "@/lib/marks/trWords";
 import { joinTarget, translationPlace } from "@/lib/marks/pieces";
 import {
   cardSelection,
@@ -16,7 +17,7 @@ import { useMarkNavStore } from "@/store/markNav";
 import { useMarksStore } from "@/store/marks";
 import { useNotesPaneStore } from "@/store/notesPane";
 import { useNotesStore } from "@/store/notes";
-import { REVEAL_TTL_MS, REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
+import { explainUnshown, REVEAL_EVERY_MS, REVEAL_SETTLE_MS, REVEAL_TTL_MS, REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
 import type { Mark, MarkColorInfo, MarkCreated, MarkIn } from "@/types/notes";
 
 /** The notes pane open beside the reader: a 文 marker turns translation on
@@ -26,6 +27,7 @@ function paneBeside() {
   useCanvasStore.setState({ open: true, width: 900 });
 }
 
+beforeEach(() => useTrWordsStore.setState({ seen: {} }));
 afterEach(() => {
   useNotesPaneStore.setState({ open: false });
   useCanvasStore.setState({ width: CANVAS_DEFAULT_WIDTH });
@@ -220,12 +222,10 @@ describe("drawing a mark on a translation", () => {
     h.detach();
   });
 
-  it("shows a 文 marker (no highlight) with translation off, another language, or the words changed", () => {
+  it("shows a 文 marker (no highlight) with translation off or another language", () => {
     for (const [doc, o] of [
       [makeDoc(paper(false)), opts({ translation: null })],
       [makeDoc(paper(true, "日本語")), opts({ translation: "日本語" })],
-      [makeDoc(paper()), opts({ translation: LANG, marks: [trMark({ status: "translation_changed" })] })],
-      [makeDoc(paper().replace(TRANSLATED, "全新的翻譯。")), opts({ translation: LANG })],
     ] as const) {
       const h = attachHtmlMarks(doc, o);
       expect(doc.querySelectorAll('.ph-mk[data-mark="mt"]')).toHaveLength(0);
@@ -363,6 +363,36 @@ describe("showMark", () => {
     useTranslationStore.getState().claimReveal(useTranslationStore.getState().reveal!.n);
     vi.advanceTimersByTime(REVEAL_TTL_MS + 10);
     expect(useTranslationStore.getState().reveal).not.toBeNull();
+  });
+
+  it("for a mark whose words are known to be gone, only asks the reader to show it", () => {
+    const flagged = trMark({ status: "translation_changed" });
+    useMarksStore.setState({ marksByPaper: { 3: [flagged] } });
+    for (const [language, on] of [
+      ["English", false],
+      ["日本語", true],
+    ] as const) {
+      useTranslationStore.setState({ language, recent: [], enabledByPaper: { 3: on }, reveal: null });
+      expect(useTranslationStore.getState().showMark("mt")).toBeNull();
+      const s = useTranslationStore.getState();
+      expect([s.language, s.enabledByPaper[3], s.recent]).toEqual([language, on, []]);
+      expect(s.reveal).toMatchObject({ paperId: 3, markId: "mt" });
+      expect(toastFn).not.toHaveBeenCalled();
+    }
+    // Seen in the translation since: shown there, as ever.
+    sawWords(flagged, true);
+    useTranslationStore.getState().showMark("mt");
+    expect(useTranslationStore.getState()).toMatchObject({ language: LANG, enabledByPaper: { 3: true } });
+  });
+
+  it("opening a mark takes the notice of the one before away", () => {
+    explainUnshown("mt", "timeout");
+    useTranslationStore.getState().showMark("mt");
+    expect(toastDismiss).toHaveBeenCalledWith("tr-unshown");
+    toastDismiss.mockReset();
+    explainUnshown("mt", "timeout");
+    useTranslationStore.getState().requestReveal(3, "mt");
+    expect(toastDismiss).toHaveBeenCalledWith("tr-unshown");
   });
 
   it("is null for a mark on the paper's own text", () => {
@@ -615,35 +645,121 @@ describe("useHtmlMarks on a translation: what the reader does next", () => {
     expect(doc.querySelector('.ph-mk[data-mark="mt"]')!.hasAttribute("data-flash")).toBe(true);
   });
 
-  it.each([
-    ["the paragraph's translation failed", () => paper(false), "unavailable", "This paragraph's translation isn't available, so the mark can't be shown in it"],
-    ["the words left the translation", () => paper(false), "changed-text", "The translation changed since you marked it"],
-  ])("says why when %s, with Show original", async (_why, body, kind, message) => {
-    const doc = frameDoc(body());
-    if (kind === "unavailable") addBox(doc, "unavailable", "");
-    else addBox(doc, "ok", "全新的翻譯。");
+  const ON_ORIGINAL = "The translation has changed. The original is shown now.";
+  const drawn = (doc: Document) => doc.querySelector('.ph-mk[data-mark="mt"]:not([data-leaving])')!;
+
+  it("says only why when the paragraph's translation failed: the 文 flashes, with no button", async () => {
+    const doc = frameDoc(paper(false));
+    addBox(doc, "unavailable", "");
     render(createElement(Host, { doc }));
     act(() => {
       useTranslationStore.getState().showMark("mt");
     });
-    await waitFor(() => expect(toastFn).toHaveBeenCalledWith(message, expect.anything()));
-    const { action } = toastFn.mock.calls.find((c) => c[0] === message)![1] as { action: { label: string; onClick: () => void } };
-    expect(action.label).toBe("Show original");
-    action.onClick();
-    expect(toastFn).toHaveBeenLastCalledWith("Original text", expect.objectContaining({ description: SOURCE }));
+    const message = "This paragraph's translation isn't available, so the mark can't be shown in it";
+    const why = () => toastFn.mock.calls.filter((c) => (c[1] as { id: string }).id === "tr-unshown");
+    await waitFor(() => expect(why()).toEqual([[message, { id: "tr-unshown" }]]));
+    expect(doc.querySelector('.ph-mk-tr[data-mark="mt"]')!.hasAttribute("data-flash")).toBe(true);
+    expect(drawn(doc)).toBeNull();
     expect(useTranslationStore.getState().reveal).toBeNull();
   });
 
-  it("says the translation changed for a mark the re-anchor flagged", async () => {
+  it("flashes the original and says one thing for a mark known to be changed, translation left off", async () => {
+    useTranslationStore.setState({ language: "English", enabledByPaper: {} });
     useMarksStore.setState({ marksByPaper: { 3: [trMark({ status: "translation_changed" })] } });
-    const doc = frameDoc(paper());
+    const doc = frameDoc(paper(false));
     render(createElement(Host, { doc }));
     act(() => {
       useTranslationStore.getState().showMark("mt");
     });
-    await waitFor(() =>
-      expect(toastFn).toHaveBeenCalledWith("The translation changed since you marked it", expect.anything()),
-    );
+    await waitFor(() => expect(toastFn.mock.calls).toEqual([[ON_ORIGINAL, { id: "tr-unshown" }]]));
+    expect(drawn(doc).hasAttribute("data-flash")).toBe(true);
+    expect(useTranslationStore.getState()).toMatchObject({ language: "English", enabledByPaper: {}, reveal: null });
+  });
+
+  it("a change found only once translation was turned on is one message, with the way back", async () => {
+    useTranslationStore.setState({ language: "English", enabledByPaper: {} });
+    const doc = frameDoc(paper(false));
+    render(createElement(Host, { doc }));
+    act(() => {
+      useTranslationStore.getState().showMark("mt");
+    });
+    addBox(doc, "ok", "全新的翻譯。");
+    await nextFrame(doc);
+    await waitFor(() => expect(toastFn).toHaveBeenCalledWith(ON_ORIGINAL, expect.anything()));
+    const last = toastFn.mock.calls.at(-1)! as [string, { id: string; description: string; action: { label: string; onClick: () => void } }];
+    expect(toastFn.mock.calls.map((c) => (c[1] as { id: string }).id)).toEqual(["tr-show-mark", "tr-show-mark"]);
+    expect(last[1].description).toBe("Translation turned on (繁中) to show this mark");
+    expect(last[1].action.label).toBe("Turn off");
+    expect(drawn(doc).hasAttribute("data-flash")).toBe(true);
+    act(() => last[1].action.onClick());
+    expect(useTranslationStore.getState()).toMatchObject({ language: "English", enabledByPaper: { 3: false } });
+    // Off again, and still on the original.
+    expect(drawn(doc)).not.toBeNull();
+  });
+
+  it("waits for a translation on its way before it says so: the words may be back", async () => {
+    useMarksStore.setState({ marksByPaper: { 3: [trMark({ status: "translation_changed" })] } });
+    const doc = frameDoc(paper(false));
+    const box = addBox(doc, "pending", "");
+    render(createElement(Host, { doc }));
+    act(() => {
+      useTranslationStore.getState().showMark("mt");
+    });
+    expect(drawn(doc).hasAttribute("data-flash")).toBe(false);
+    box.querySelector(".ph-tr-inner")!.textContent = TRANSLATED;
+    box.setAttribute("data-ph-tr-state", "ok");
+    await nextFrame(doc);
+    await waitFor(() => expect(useTranslationStore.getState().reveal).toBeNull());
+    expect(toastFn).not.toHaveBeenCalled();
+    expect(drawn(doc).hasAttribute("data-flash")).toBe(true);
+    expect(doc.querySelector('.ph-mk-tr[data-mark="mt"]:not([data-leaving])')).toBeNull();
+  });
+
+  it("but not for long", () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    useMarksStore.setState({ marksByPaper: { 3: [trMark({ status: "translation_changed" })] } });
+    const doc = frameDoc(paper(false));
+    addBox(doc, "pending", "");
+    render(createElement(Host, { doc }));
+    act(() => {
+      useTranslationStore.getState().showMark("mt");
+    });
+    act(() => {
+      vi.advanceTimersByTime(REVEAL_SETTLE_MS + 2 * REVEAL_EVERY_MS);
+    });
+    expect(toastFn.mock.calls).toEqual([[ON_ORIGINAL, { id: "tr-unshown" }]]);
+    expect(drawn(doc).hasAttribute("data-flash")).toBe(true);
+  });
+
+  it("a click on a changed mark or its dashed 文 opens its note card and leaves translation as it is", () => {
+    useTranslationStore.setState({ language: "English", enabledByPaper: {} });
+    useMarksStore.setState({ marksByPaper: { 3: [trMark({ status: "translation_changed" })] } });
+    const doc = frameDoc(paper(false));
+    render(createElement(Host, { doc }));
+    const marker = doc.querySelector<HTMLButtonElement>('.ph-mk-tr[data-mark="mt"]')!;
+    expect(marker.title).toBe(ON_ORIGINAL);
+    expect(marker.getAttribute("aria-label")).toBe("The translation has changed. The original is shown now. Open its note");
+    const clicks = [
+      () => marker.click(),
+      () => doc.body.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 12, clientY: 45 })),
+    ];
+    for (const click of clicks) {
+      act(() => click());
+      expect(useMarkNavStore.getState().card).toMatchObject({ paperId: 3, markId: "mt" });
+      expect(drawn(doc).hasAttribute("data-flash")).toBe(true);
+      act(() => useMarkNavStore.getState().closeCard());
+    }
+    expect(useTranslationStore.getState()).toMatchObject({ language: "English", enabledByPaper: {}, reveal: null });
+    expect(toastFn).not.toHaveBeenCalled();
+  });
+
+  it("redraws when its words are judged elsewhere", async () => {
+    useTranslationStore.setState({ language: "English", enabledByPaper: {} });
+    const doc = frameDoc(paper(false));
+    render(createElement(Host, { doc }));
+    expect(drawn(doc)).toBeNull();
+    act(() => sawWords(trMark(), false));
+    await waitFor(() => expect(drawn(doc)).not.toBeNull());
   });
 
   it("waits for a slow translation, then says it didn't arrive", () => {

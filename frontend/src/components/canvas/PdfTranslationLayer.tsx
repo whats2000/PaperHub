@@ -703,12 +703,12 @@ ${next.side}`;
       if (mark && pinnedKey !== null && sameLanguage(languageRef.current, mark.lang)) {
         // Then the mark in the card, or why it can't be there.
         if (mark.status === "translation_changed") {
-          explainUnshown(mark, "changed");
+          explainUnshown(mark.id, "changed");
           return done();
         }
         const result = resultsRef.current[pinnedKey];
         if (result?.status === "unavailable") {
-          explainUnshown(mark, "unavailable");
+          explainUnshown(mark.id, "unavailable");
           return done();
         }
         if (result?.status === "ok") {
@@ -717,14 +717,14 @@ ${next.side}`;
             return done();
           }
           if (seenOk) {
-            explainUnshown(mark, "changed");
+            explainUnshown(mark.id, "changed");
             return done();
           }
           seenOk = true;
         }
       }
       if (Date.now() - started >= REVEAL_WAIT_MS) {
-        if (mark) explainUnshown(mark, "timeout");
+        if (mark) explainUnshown(mark.id, "timeout");
         return done();
       }
       return false;
