@@ -158,6 +158,62 @@ describe("a mark on a PDF page", () => {
     expect(top).toBe(40);
   });
 
+  describe("while it glides there", () => {
+    const gliding = async (others: Mark[] = []) => {
+      open(pdfMark(LATER), "ready");
+      act(() => void useMarksStore.setState({ marksByPaper: { 3: [pdfMark(LATER), ...others] } }));
+      await pass(50);
+      reveal();
+      await pass(100);
+      expect(top).toBeGreaterThan(50);
+      expect(top).toBeLessThan(CENTRED - 50);
+      moves = [];
+    };
+    const near = pdfMark({ id: "mk_0", pieces: [{ quote: "Robots", page: 0, rects: [[0.1, 0.9, 0.4, 0.92]] }] });
+
+    it.each<[string, () => void]>([
+      ["the user turns the wheel", () => void fireEvent.wheel(screen.getByTestId("reader"))],
+      ["the user presses there", () => void fireEvent.pointerDown(screen.getByTestId("reader"))],
+      ["the mark is deleted and comes back", () => {
+        useMarksStore.setState({ marksByPaper: { 3: [] } });
+        useMarksStore.setState({ marksByPaper: { 3: [pdfMark(LATER)] } });
+      }],
+      ["another view is shown", () => void useCanvasStore.setState({ readerView: { paperId: 3, kind: "html" } })],
+      ["a citation in the chat is opened", () => useCanvasStore.setState((s) => ({ requestNonce: s.requestNonce + 1 }))],
+    ])("the reader stops where it is: %s", async (_why, did) => {
+      await gliding();
+      act(did);
+      await pass(2000);
+      expect(moves).toEqual([]);
+    });
+
+    it("a newer pick of a mark in view stops it there", async () => {
+      await gliding([near]);
+      top = 600; // both pages partly in view, mk_0 among them
+      reveal("mk_0");
+      await pass(2000);
+      expect(moves).toEqual([]);
+    });
+
+    it("so does one after the first mark, come into view, was picked again", async () => {
+      const beside = pdfMark({ id: "mk_0", pieces: [{ quote: "Later", page: 1, rects: [[0.1, 0.45, 0.4, 0.47]] }] });
+      await gliding([beside]);
+      top = CENTRED - 150; // both marks in view, the glide not over
+      reveal();
+      reveal("mk_0");
+      await pass(2000);
+      expect(moves).toEqual([]);
+    });
+
+    it("picked again after the user stopped it, it goes there", async () => {
+      await gliding();
+      fireEvent.wheel(screen.getByTestId("reader"));
+      reveal();
+      await pass(2000);
+      expect(Math.abs(top - CENTRED)).toBeLessThanOrEqual(1);
+    });
+  });
+
   it("opening another view of the paper stops it", async () => {
     const { ready } = open(pdfMark(LATER));
     reveal();

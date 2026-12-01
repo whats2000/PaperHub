@@ -55,7 +55,7 @@ export interface MarkAnchorSource {
    * page still loading comes first). Asked again for the same mark, what
    * is on its way goes on. `until`: when it stops waiting for the page. */
   scrollTo?: (markId: string, until?: number) => void;
-  /** Stops waiting for that mark's page (`scrollTo`). */
+  /** Stops `scrollTo` for that mark: the wait for its page, or the glide. */
   stopScrollTo?: (markId: string) => void;
   /** The reader's visible area (where an unplaced card docks). */
   viewport: () => ClientRect | null;
@@ -194,7 +194,7 @@ function readerVisible(): boolean {
  * takes the focus, and stays put for a mark that view can't show. */
 export function revealIfAway(markId: string): void {
   // The newest pick counts, whatever comes of it.
-  endReveal(markId);
+  if (pdfReveal?.markId !== markId) endReveal();
   const mark = findMark(markId);
   if (!mark || !readerVisible() || markHidden(mark)) return;
   const paperId = mark.paper_content_id;
@@ -236,8 +236,8 @@ interface PdfReveal {
 }
 let pdfReveal: PdfReveal | null = null;
 
-/** Ends what is waited for. With `next`, the same mark asked for again goes
- * on where a reader has it. */
+/** Ends what is waited for, and the glide there. With `next`, the same mark
+ * asked for again goes on where a reader has it. */
 function endReveal(next?: string): void {
   const r = pdfReveal;
   if (!r) return;
@@ -252,6 +252,7 @@ export function dropReveal(paperId: number): void {
 }
 
 function waitToReveal(paperId: number, markId: string, source: MarkAnchorSource | null): void {
+  endReveal(markId);
   const { activePaperId, readerView, requestNonce } = useCanvasStore.getState();
   const asked = useTranslationStore.getState().reveal?.n;
   let published = readerView !== null;

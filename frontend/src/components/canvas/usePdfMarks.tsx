@@ -20,7 +20,7 @@
  * Marker block otherwise.
  */
 import { scrollWithin, verticalScroller } from "@/lib/scrollWithin";
-import { glidingTo, scrollIntoViewStable } from "@/lib/findAndHighlight";
+import { glidingTo, scrollIntoViewStable, stopGlide } from "@/lib/findAndHighlight";
 import {
   createContext,
   useCallback,
@@ -560,10 +560,11 @@ export function usePdfMarks({
   useEffect(() => {
     cardShownRef.current = cardShown;
   }, [cardShown]);
-  const quiet = useRef<{ markId: string; stop: () => void } | null>(null);
+  const quiet = useRef<{ markId: string; gliding: () => boolean | null; stop: () => void } | null>(null);
   const scrollTo = useCallback(
     (markId: string, until = Date.now() + REVEAL_WAIT_MS) => {
-      if (quiet.current?.markId === markId) return; // on its way
+      // On its way: waiting for its page, or gliding there.
+      if (quiet.current?.markId === markId && quiet.current.gliding() !== false) return;
       quiet.current?.stop();
       const root = readerRef.current;
       const mark = paperId === null ? undefined : useMarksStore.getState().marksByPaper[paperId]?.find((m) => m.id === markId);
@@ -585,10 +586,14 @@ export function usePdfMarks({
       let toPage = false;
       let renderedAt: number | null = null;
       let timer: ReturnType<typeof setInterval> | undefined;
+      // What scrolls, once the mark is there to glide to.
+      let glider: Element | null = null;
       const hands = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
       const request = {
         markId,
+        gliding: () => glider && glidingTo(glider, markId),
         stop: () => {
+          if (glider) stopGlide(glider, markId);
           clearInterval(timer);
           clearTimeout(first);
           for (const type of hands) root.removeEventListener(type, request.stop);
@@ -602,8 +607,11 @@ export function usePdfMarks({
         if (elsewhere || (reveal && reveal.n !== asked) || Date.now() >= until) return request.stop();
         const el = drawnEls(markId)[0];
         if (el) {
-          request.stop();
+          // Kept while it glides, so what ends it stops the glide too.
+          clearInterval(timer);
           const scroller = verticalScroller(el);
+          glider = scroller;
+          if (!scroller) request.stop();
           if (glidingTo(scroller, markId)) return;
           scrollIntoViewStable(el, "smooth", {
             scroller,

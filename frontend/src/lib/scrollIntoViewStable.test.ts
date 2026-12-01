@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { scrollIntoViewStable } from "@/lib/findAndHighlight";
+import { glidingTo, scrollIntoViewStable, stopGlide } from "@/lib/findAndHighlight";
 
 function rect(top: number, height: number): DOMRect {
   return { top, height, bottom: top + height, left: 0, right: 100, width: 100, x: 0, y: top, toJSON: () => ({}) };
@@ -77,6 +77,35 @@ describe("scrollIntoViewStable", () => {
     expect(sc.scrollLeft).toBe(0);
     expect(spy).not.toHaveBeenCalled();
     delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  it("stopGlide stops the glide its key names, and no other", async () => {
+    const scroller = document.createElement("div");
+    const target = document.createElement("div");
+    scroller.append(target);
+    document.body.append(scroller);
+    let top = 0;
+    Object.defineProperty(scroller, "scrollTop", { get: () => top, set: (v: number) => void (top = v) });
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+    target.getBoundingClientRect = () => new DOMRect(0, 5000 - top, 100, 10);
+    const frames = (n: number) =>
+      new Promise<void>((done) => {
+        const next = (left: number) => (left ? requestAnimationFrame(() => next(left - 1)) : done());
+        next(n);
+      });
+    scrollIntoViewStable(target, "smooth", { scroller, key: "a" });
+    await frames(3);
+    stopGlide(scroller, "b");
+    const before = top;
+    await frames(3);
+    expect(top).toBeGreaterThan(before);
+    expect(glidingTo(scroller, "a")).toBe(true);
+    stopGlide(scroller, "a");
+    const stopped = top;
+    await frames(3);
+    expect(top).toBe(stopped);
+    expect(glidingTo(scroller, "a")).toBe(false);
+    scroller.remove();
   });
 
   it("with reduced motion jumps straight, then keeps correcting until the target holds still", () => {

@@ -41,6 +41,14 @@ export function glidingTo(scroller: Element | null | undefined, key: string): bo
   return !!scroller && activeGlide.get(scroller)?.key === key;
 }
 
+/** Stops `scroller` where it is while it glides to what `key` names. */
+export function stopGlide(scroller: Element, key: string): void {
+  const glide = activeGlide.get(scroller);
+  if (glide?.key !== key) return;
+  scroller.ownerDocument.defaultView?.cancelAnimationFrame(glide.frame);
+  activeGlide.delete(scroller);
+}
+
 /**
  * Smoothly scroll `el` to the vertical center, tracking it as the layout settles.
  *
