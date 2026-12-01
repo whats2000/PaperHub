@@ -50,6 +50,31 @@ afterEach(() => {
   window.getSelection()?.removeAllRanges();
 });
 
+describe("a restyled mark on a PDF page", () => {
+  it("cross-fades its two drawings in the same place, and still opens as the one mark", async () => {
+    const m = pdfMark({ id: "m1", color: "green", pieces: [{ quote: "q", page: 0, rects: [[0.1, 0.1, 0.5, 0.12], [0.1, 0.13, 0.4, 0.15]] }] });
+    useMarksStore.setState({ marksByPaper: { 3: [m] } });
+    render(<Reader />);
+    layOut();
+    const drawings = () => Array.from(document.querySelectorAll<HTMLElement>('[data-mark="m1"]'));
+    await waitFor(() => expect(drawings().length).toBeGreaterThan(0));
+    const before = drawings();
+    const at = (el: HTMLElement) => [el.style.left, el.style.top, el.style.width];
+    const places = before.map(at);
+    act(() => void useMarksStore.setState({ marksByPaper: { 3: [{ ...m, style: "underline", color: "pink" }] } }));
+    const old = drawings().filter((el) => el.dataset.leaving !== undefined);
+    const now = drawings().filter((el) => el.dataset.leaving === undefined);
+    // The very same elements, so they fade out rather than vanish.
+    expect(old).toHaveLength(2);
+    old.forEach((el, i) => expect(el).toBe(before[i]));
+    expect(old.every((el) => el.dataset.style === "highlight" && el.style.opacity === "0")).toBe(true);
+    expect(now.every((el) => el.dataset.style === "underline")).toBe(true);
+    expect(now.map(at)).toEqual(places);
+    for (const el of [...old, ...now]) expect(el.className).toContain("duration-150");
+    await waitFor(() => expect(drawings()).toEqual(now));
+  });
+});
+
 describe("selectionToPdfPieces", () => {
   it("keeps line boxes as page fractions and the Marker block that holds the selection", () => {
     render(<Reader />);

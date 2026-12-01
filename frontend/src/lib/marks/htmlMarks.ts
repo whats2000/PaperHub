@@ -194,6 +194,8 @@ const STYLE = `
   transition: opacity 200ms ease-out, box-shadow 150ms ease-out, background-color 200ms ease-out, outline-color 150ms ease-out;
   animation: ph-mk-in 200ms ease-out;
 }
+/* Drawn another way: the old drawing fades out under the new one. */
+.ph-mk[data-restyle] { transition-duration: 150ms; animation-duration: 150ms; }
 .ph-mk[data-style="highlight"] { background: color-mix(in srgb, var(--mk-c, var(--mk-neutral)) var(--mk-alpha), transparent); }
 .ph-mk[data-style="underline"] { border-bottom: 2px solid var(--mk-c, var(--mk-neutral)); border-radius: 0; }
 .ph-mk[data-style="wavy"] {
@@ -239,7 +241,7 @@ html[${PEN_ATTR}] .ph-mk[data-hot] { box-shadow: none; outline-style: dashed; ou
   color: var(--mk-hot-fg);
   font: 600 11px/1 system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif;
   display: inline-flex; align-items: center; justify-content: center;
-  transition: opacity 200ms ease-out, background-color 150ms ease-out, box-shadow 150ms ease-out, top 200ms ease-out;
+  transition: opacity 200ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out, top 200ms ease-out;
   animation: ph-mk-in 200ms ease-out;
 }
 .${MARKER_CLASS}[data-hot] { background: color-mix(in srgb, var(--mk-c, var(--mk-neutral)) 34%, #fff); }
@@ -285,6 +287,8 @@ export interface HtmlMarksHandle {
    *  (pass `scroll: false` to only ring it, e.g. a click on it); false if
    *  not drawn. */
   flash: (markId: string, scroll?: boolean) => boolean;
+  /** Glides a drawn mark to the centre of the view, without ringing it. */
+  scrollTo: (markId: string) => void;
   /** How a mark is drawn now: its words (`text`), a 文 marker, or not. */
   shownAs: (markId: string) => "text" | "marker" | null;
   /** Why a mark on a translation shows as its 文 marker: translation off
@@ -324,6 +328,8 @@ interface Drawn {
   markerEl: HTMLElement | null;
   markerBox: Box | null;
   els: HTMLElement[];
+  /** The style and colour `els` are drawn in (null: not drawn yet). */
+  look: string | null;
   boxes: Box[];
   /** The piece each box draws (null: the whole object). */
   boxPiece: (number | null)[];
@@ -544,6 +550,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
     const at = origin();
     const lines = new Map<string, { box: Box; marks: string[] }>();
     const styles = new Map(o.marks.map((m) => [m.id, kindAndStyle(m).style]));
+    const colorsNow = new Map(o.marks.map((m) => [m.id, m.color]));
     const viewRight = (doc.documentElement.clientWidth || win?.innerWidth || 0) - at.left;
     for (const [id, d] of drawn) {
       const boxes: Box[] = [];
@@ -580,13 +587,25 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       }
       d.boxes = boxes;
       d.boxPiece = boxPiece;
+      // Drawn another way now: every box fades out where it is while the
+      // new ones fade in over it (the text under them never moves).
+      const look = `${styles.get(id) ?? ""}|${colorsNow.get(id) ?? ""}`;
+      const swap = d.look !== null && d.look !== look && d.els.length > 0;
+      if (swap) {
+        for (const el of d.els.splice(0)) {
+          el.setAttribute("data-restyle", "");
+          leave(el);
+        }
+      }
+      d.look = look;
       // Reuse the mark's boxes (no re-animation on relayout).
       while (d.els.length > boxes.length) d.els.pop()!.remove();
       while (d.els.length < boxes.length) {
         const el = doc.createElement("div");
         el.className = "ph-mk";
         el.dataset.mark = id;
-        if (d.els.length > 0) el.style.animation = "none";
+        if (swap) el.setAttribute("data-restyle", "");
+        else if (d.els.length > 0) el.style.animation = "none";
         layer.appendChild(el);
         d.els.push(el);
       }
@@ -799,6 +818,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         markerEl,
         markerBox: null,
         els,
+        look: prev?.look ?? null,
         boxes: [],
         boxPiece: [],
         barHits: [],
@@ -924,6 +944,34 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
   theme();
   sync();
 
+  /** What draws a mark: its boxes, else its 文 marker or margin icon. */
+  const elsOf = (markId: string): HTMLElement[] => {
+    const d = drawn.get(markId);
+    if (!d) return [];
+    if (d.els.length) return d.els;
+    if (d.markerEl) return [d.markerEl];
+    return [...icons.values()].filter((i) => i.marks.includes(markId)).map((i) => i.el);
+  };
+
+  /** Glides to the LIVE drawn element, re-measured each frame (lazy
+   * `content-visibility` blocks, math and images shift it as they
+   * render) — the citation jump's technique. Started after the reader
+   * settled: a macrotask, then once its HTML/PDF track stops sliding. */
+  const glideTo = (markId: string) => {
+    let waits = 0;
+    const start = () => {
+      const target = elsOf(markId)[0];
+      if (detached || !target?.isConnected) return;
+      if (readerTrackSliding() && waits++ < 40) return later(start, 50);
+      scrollIntoViewStable(target, "smooth", {
+        scroller: doc.scrollingElement ?? doc.documentElement,
+        reduced: prefersReducedMotion(),
+        onFrame: layout,
+      });
+    };
+    later(start, 0);
+  };
+
   return {
     update: (next) => {
       const themeChanged = next.dark !== undefined && next.dark !== o.dark;
@@ -933,43 +981,18 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       sync();
     },
     flash: (markId, scroll = true) => {
-      const d = drawn.get(markId);
-      const els = d?.els.length
-        ? d.els
-        : d?.markerEl
-          ? [d.markerEl]
-          : [...icons.values()].filter((i) => i.marks.includes(markId)).map((i) => i.el);
-      if (!d || !els.length) return false;
+      const els = elsOf(markId);
+      if (!els.length) return false;
       for (const el of els) el.setAttribute("data-flash", "");
       later(() => els.forEach((el) => el.removeAttribute("data-flash")), FLASH_MS);
-      // Glide to the LIVE drawn element, re-measured each frame (lazy
-      // `content-visibility` blocks, math and images shift it as they
-      // render) — the citation jump's technique. Started after the reader
-      // settled: a macrotask, then once its HTML/PDF track stops sliding.
-      const target = els[0]!;
-      let waits = 0;
-      const start = () => {
-        if (detached || !target.isConnected) return;
-        if (readerTrackSliding() && waits++ < 40) return later(start, 50);
-        scrollIntoViewStable(target, "smooth", {
-          scroller: doc.scrollingElement ?? doc.documentElement,
-          reduced: prefersReducedMotion(),
-          onFrame: layout,
-        });
-      };
-      if (scroll) later(start, 0);
+      if (scroll) glideTo(markId);
       return true;
     },
-    rects: (markId) => {
-      const d = drawn.get(markId);
-      if (!d) return [];
-      const els = d.els.length
-        ? d.els
-        : d.markerEl
-          ? [d.markerEl]
-          : [...icons.values()].filter((i) => i.marks.includes(markId)).map((i) => i.el);
-      return els.map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 || r.height > 0);
-    },
+    scrollTo: glideTo,
+    rects: (markId) =>
+      elsOf(markId)
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.width > 0 || r.height > 0),
     shownAs: (markId) => {
       const d = drawn.get(markId);
       if (!d) return null;

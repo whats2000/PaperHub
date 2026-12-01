@@ -212,7 +212,8 @@ export function TranslationCard({
         Array.from(r!.getClientRects()).forEach((rect, li) => {
           if (rect.width <= 0 || rect.height <= 0) return;
           next.push({
-            id: `${m.id}:${ri}:${li}`,
+            // Drawn another way: another drawing, cross-faded.
+            id: `${m.id}:${ri}:${li}|${kindAndStyle(m).style ?? ""}|${m.color ?? ""}`,
             mark: m.id,
             style: kindAndStyle(m).style,
             color: m.color,
@@ -229,6 +230,8 @@ export function TranslationCard({
   }, [mounted, marks, html, status, width, contentKey]);
   useEffect(() => () => onShownRef.current?.(new Set()), []);
   const drawn = useLeaving(boxes);
+  const drawnNow = new Set(boxes.map((b) => b.mark));
+  const swapping = new Set(drawn.filter((b) => b.leaving && drawnNow.has(b.mark)).map((b) => b.mark));
 
   // The marks drawn here are where the note card points (the 文 marker on
   // the page is hidden while the card shows a mark): a mark source for it.
@@ -363,7 +366,7 @@ export function TranslationCard({
       >
         {drawn.map((b) => {
           // A bar: beside the mark's lines, left of the leftmost.
-          const barLeft = b.style === "bar" ? Math.min(...drawn.filter((o) => o.mark === b.mark).map((o) => o.left)) - 10 : 0;
+          const barLeft = b.style === "bar" ? Math.min(...drawn.filter((o) => o.mark === b.mark && o.style === b.style).map((o) => o.left)) - 10 : 0;
           return (
           <div
             key={b.id}
@@ -371,7 +374,8 @@ export function TranslationCard({
             data-card-mark={b.mark}
             data-leaving={b.leaving ? "" : undefined}
             className={cn(
-              "pointer-events-none absolute rounded-[2px] transition-[opacity,box-shadow] duration-200 ease-out animate-in fade-in-0 motion-reduce:animate-none motion-reduce:transition-none",
+              "pointer-events-none absolute rounded-[2px] transition-[opacity,box-shadow] ease-out animate-in fade-in-0 motion-reduce:animate-none motion-reduce:transition-none",
+              swapping.has(b.mark) ? "duration-150" : "duration-200",
               b.leaving && "opacity-0",
             )}
             style={{

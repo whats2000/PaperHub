@@ -47,7 +47,10 @@ const ERASE_RING = "#404040";
 const pct = (v: number) => `${Math.round(v * 100000) / 1000}%`;
 
 interface Drawn {
+  /** The mark and its look: drawn another way it is another drawing, so
+   * the old one fades out as the new one fades in. */
   id: string;
+  mark: string;
   kind: Mark["kind"];
   style: MarkStyle | null;
   color: MarkColor | null;
@@ -230,7 +233,8 @@ export function PdfMarksPage({
     () =>
       (ctx?.marks ?? NO_MARKS)
         .map((m) => ({
-          id: m.id,
+          id: `${m.id}|${kindAndStyle(m).style ?? ""}|${m.color ?? ""}`,
+          mark: m.id,
           ...kindAndStyle(m),
           color: m.color,
           ...(m.view === "html" ? (found[m.id] ?? { boxes: [], boxPiece: [] }) : boxesOn(m, page)),
@@ -239,6 +243,11 @@ export function PdfMarksPage({
     [ctx?.marks, page, found],
   );
   const shown = useLeaving(drawn);
+  // Marks drawn another way just now: both drawings take the short fade.
+  const swapping = useMemo(() => {
+    const now = new Set(drawn.map((d) => d.mark));
+    return new Set(shown.filter((d) => d.leaving && now.has(d.mark)).map((d) => d.mark));
+  }, [drawn, shown]);
 
   // Marks on a translation the card is not showing: a 文 marker on the
   // paragraph's (first) Marker block.
@@ -300,7 +309,7 @@ export function PdfMarksPage({
       let hit: { id: string; piece: number | null } | null = null;
       for (const d of list) {
         const i = boxAt(d, x, y);
-        if (i >= 0) hit = { id: d.id, piece: d.boxPiece[i] ?? null };
+        if (i >= 0) hit = { id: d.mark, piece: d.boxPiece[i] ?? null };
       }
       return hit;
     };
@@ -386,7 +395,7 @@ export function PdfMarksPage({
   const pending = ctx.pendingBox?.page === page ? ctx.pendingBox.frac : null;
   // With the pen on, the figure or equation under the pointer is what a
   // click marks: ringed in the pen colour.
-  const penTarget = ctx.pen && !shown.some((d) => d.id === ctx.hot) ? objects.find((b) => b.block_id === hoverObject) : undefined;
+  const penTarget = ctx.pen && !shown.some((d) => d.mark === ctx.hot) ? objects.find((b) => b.block_id === hoverObject) : undefined;
   return (
     <div
       ref={rootRef}
@@ -404,11 +413,13 @@ export function PdfMarksPage({
           !ctx.visible && "opacity-0",
         )}
       >
-        {shown.map((d) =>
+        {/* One flat list: a box keeps its element (and so its fade) when a
+            drawing before it comes or goes. */}
+        {shown.flatMap((d) =>
           d.boxes.map((b, i) => {
-            const dim = ctx.focusIds !== null && !ctx.focusIds.has(d.id);
-            const hot = ctx.hot === d.id;
-            const ring = ctx.flashId === d.id ? `0 0 0 3px ${RING}` : hot && !ctx.pen ? `0 0 0 1px ${RING}` : undefined;
+            const dim = ctx.focusIds !== null && !ctx.focusIds.has(d.mark);
+            const hot = ctx.hot === d.mark;
+            const ring = ctx.flashId === d.mark ? `0 0 0 3px ${RING}` : hot && !ctx.pen ? `0 0 0 1px ${RING}` : undefined;
             // With the pen on, a hovered mark is what a click erases: a
             // dashed ring fades in (and out) round it.
             const passage = d.kind === "text";
@@ -423,13 +434,16 @@ export function PdfMarksPage({
             return (
               <div
                 key={`${d.id}:${i}`}
-                data-mark={d.id}
+                data-mark={d.mark}
                 data-kind={d.kind}
                 data-style={d.style ?? undefined}
                 data-erase={erasing ? "true" : undefined}
                 data-leaving={d.leaving ? "" : undefined}
                 style={{ ...markStyle(d, b, colors), ...erase, boxShadow: ring, opacity: d.leaving ? 0 : dim ? 0.25 : undefined }}
-                className="absolute rounded-[2px] transition-[opacity,box-shadow,outline-color] duration-200 ease-out animate-in fade-in-0 motion-reduce:animate-none motion-reduce:transition-none"
+                className={cn(
+                  "absolute rounded-[2px] transition-[opacity,box-shadow,outline-color] ease-out animate-in fade-in-0 motion-reduce:animate-none motion-reduce:transition-none",
+                  swapping.has(d.mark) ? "duration-150" : "duration-200",
+                )}
               />
             );
           }),
@@ -474,7 +488,7 @@ export function PdfMarksPage({
               }}
               className={cn(
                 "pointer-events-none absolute ml-1 inline-flex items-center justify-center rounded-[5px] border-[1.5px] p-0 font-sans text-[11px] leading-none font-semibold text-neutral-800",
-                "transition-[opacity,background-color,box-shadow] duration-200 ease-out animate-in fade-in-0 zoom-in-95 motion-reduce:animate-none motion-reduce:transition-none",
+                "transition-[opacity,background-color,border-color,box-shadow] duration-200 ease-out animate-in fade-in-0 zoom-in-95 motion-reduce:animate-none motion-reduce:transition-none",
                 "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500",
               )}
             >

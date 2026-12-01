@@ -179,12 +179,52 @@ describe("attachHtmlMarks", () => {
     expect(icons[0]!.dataset.marks).toBe("m1 m3");
   });
 
+  it("a restyle cross-fades every box in place: the old ones leave, the new ones all fade in", () => {
+    vi.useFakeTimers();
+    const doc = makeDoc(PAPER);
+    const text = doc.body.textContent;
+    const m1 = (over: Partial<Mark>) => mark("m1", "agent pose", 102, { kind: "text", style: "highlight", color: "green", ...over });
+    const handle = attachHtmlMarks(doc, opts({ marks: [m1({})] }));
+    const before = rects(doc, "m1");
+    const box = (el: HTMLElement) => [el.style.left, el.style.top, el.style.width, el.style.height];
+    handle.update({ marks: [m1({ style: "wavy", color: "pink" })] });
+    const old = rects(doc, "m1").filter((el) => el.dataset.leaving !== undefined);
+    const now = rects(doc, "m1").filter((el) => el.dataset.leaving === undefined);
+    expect(old).toEqual(before);
+    // The old drawing keeps its own look and place while it fades.
+    expect(old.map((el) => [el.dataset.style, el.dataset.color, el.dataset.restyle])).toEqual(old.map(() => ["highlight", "green", ""]));
+    expect(now.map((el) => [el.dataset.style, el.dataset.color, el.dataset.restyle])).toEqual(now.map(() => ["wavy", "pink", ""]));
+    expect(now.map(box)).toEqual(old.map(box));
+    expect(now.every((el) => el.style.animation !== "none")).toBe(true);
+    // What points at the mark uses the new drawing only.
+    expect(handle.rects("m1").length).toBeLessThanOrEqual(now.length);
+    vi.advanceTimersByTime(300);
+    expect(rects(doc, "m1")).toEqual(now);
+    // The same look again (a relayout, another mark's change) swaps nothing.
+    handle.update({ marks: [m1({ style: "wavy", color: "pink" })] });
+    expect(rects(doc, "m1")).toEqual(now);
+    expect(doc.querySelector("style#ph-mk-style")!.textContent).toMatch(/\[data-restyle\] \{ transition-duration: 150ms/);
+    expect([...doc.querySelectorAll("p")].map((p) => p.textContent).join("")).not.toBe("");
+    expect(doc.body.textContent).toBe(text);
+    handle.detach();
+  });
+
+  it("reduced motion: a restyle switches at once", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const doc = makeDoc(PAPER);
+    const handle = attachHtmlMarks(doc, opts());
+    handle.update({ marks: [mark("m1", "agent pose", 102, { color: "pink" })] });
+    expect(rects(doc, "m1").map((el) => el.dataset.color)).toEqual(["pink"]);
+    handle.detach();
+    vi.unstubAllGlobals();
+  });
+
   it("recolours on update, drops a hidden colour and hides everything when off", () => {
     vi.useFakeTimers();
     const doc = makeDoc(PAPER);
     const handle = attachHtmlMarks(doc, opts());
     handle.update({ marks: [mark("m1", "agent pose", 102, { color: "pink" })] });
-    expect(rects(doc, "m1")[0]!.dataset.color).toBe("pink");
+    expect(rects(doc, "m1").filter((el) => el.dataset.leaving === undefined).map((el) => el.dataset.color)).toEqual(["pink"]);
     // The removed quote leaves (fades), then is gone.
     expect(rects(doc, "m2")[0]!.dataset.leaving).toBe("");
     vi.advanceTimersByTime(300);
