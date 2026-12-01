@@ -718,6 +718,11 @@ ${next.side}`;
       useTranslationStore.getState().revealed(reveal.n);
       return true;
     };
+    /** Not in the translation: the 文 flashes, and the reason is said. */
+    const notThere = (mark: Mark, reason: "unavailable" | "changed" | "timeout") => {
+      flashMarkRef.current?.(mark.id);
+      explainUnshown(mark.id, reason);
+    };
     /** Its words are gone: the original, once no translation on its way can
      * still bring them back; only the 文 for a paragraph not in the paper. */
     const toOriginal = (mark: Mark): boolean => {
@@ -776,7 +781,7 @@ ${next.side}`;
         // Then the mark in the card, or why it can't be there.
         const result = resultsRef.current[pinnedKey];
         if (result?.status === "unavailable") {
-          explainUnshown(mark.id, "unavailable");
+          notThere(mark, "unavailable");
           return done();
         }
         if (result?.status === "ok") {
@@ -787,14 +792,14 @@ ${next.side}`;
           // Of a paragraph that isn't the marked one, only the card tells.
           const known = markParagraph(mark, cachedRef.current ?? NO_PARAGRAPHS) !== null;
           if (seenOk && !known) {
-            explainUnshown(mark.id, "changed");
+            notThere(mark, "changed");
             return done();
           }
           seenOk = true;
         }
       }
       if (Date.now() - started >= REVEAL_WAIT_MS) {
-        if (mark && !seenOk) explainUnshown(mark.id, "timeout");
+        if (mark && !seenOk) notThere(mark, "timeout");
         return done();
       }
       return false;

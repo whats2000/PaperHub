@@ -48,7 +48,7 @@ const BAR_WIDTH = 0.004;
  * next below it and how much of a line takes a click; the step from one bar
  * to the next. */
 const LINE_STEP = 0.006;
-const LINE_HIT = 0.005;
+const LINE_HIT = 0.0035;
 const BAR_STEP = 0.007;
 const RING = "#8f8f8f";
 /** The dashed "click to erase" ring with the highlighter on. */

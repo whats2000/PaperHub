@@ -13,7 +13,7 @@ import { sawWords, useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
 import { useCanvasStore } from "@/store/canvas";
 import { markAnchor, useMarkNavStore } from "@/store/markNav";
 import { useMarksStore } from "@/store/marks";
-import { REVEAL_EVERY_MS, REVEAL_SETTLE_MS, useTranslationStore } from "@/store/translation";
+import { REVEAL_EVERY_MS, REVEAL_SETTLE_MS, REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
 import type { Mark } from "@/types/notes";
 import type { PdfParagraph, TranslateRequest } from "@/types/translation";
 
@@ -298,6 +298,31 @@ describe("clicks on it", () => {
   });
 });
 
+describe("several on small text", () => {
+  it("leave each its own part of a 12 px line", async () => {
+    const [x, y, w] = SPANS.a1!;
+    SPANS.a1 = [x, y, w, 12];
+    try {
+      act(
+        () =>
+          resetStores([trMark("h1"), trMark("h2", { color: "green" }), trMark("u1", { style: "underline" })]) as unknown as void,
+      );
+      await open();
+      for (const [id, at] of [
+        ["h1", 3],
+        ["h2", 9],
+        ["u1", 11],
+      ] as const) {
+        fireEvent.pointerDown(screen.getByTestId("a1"), { clientX: 100, clientY: y + at });
+        fireEvent.click(screen.getByTestId("a1"), { clientX: 100, clientY: y + at });
+        expect(useMarkNavStore.getState().card?.markId).toBe(id);
+      }
+    } finally {
+      SPANS.a1 = [x, y, w, 18];
+    }
+  });
+});
+
 describe("opening it", () => {
   const show = () =>
     act(() => {
@@ -323,6 +348,34 @@ describe("opening it", () => {
     );
     expect(marker()!.style.boxShadow).not.toBe("");
     expect(useTranslationStore.getState()).toMatchObject({ enabledByPaper: {}, reveal: null });
+  });
+
+  it("flashes only the 文 when its paragraph has no translation: that is no change", async () => {
+    act(() => resetStores([trMark("mt", { status: "ok" })]) as unknown as void);
+    vi.mocked(translateBlocks).mockImplementation((req) =>
+      Promise.resolve({
+        results: req.blocks.map((b) => ({ key: b.key, status: "unavailable" as const, text: null, model: null, stale_terminology: false })),
+      }),
+    );
+    useTranslationStore.setState({ enabledByPaper: { 3: true }, language: LANG });
+    await open({ enabled: true });
+    show();
+    const why = "This paragraph's translation isn't available, so the mark can't be shown in it";
+    await waitFor(() => expect(toastFn).toHaveBeenCalledWith(why, { id: "tr-unshown" }));
+    expect(marker()!.style.boxShadow).not.toBe("");
+    expect(drawn()).toHaveLength(0);
+  });
+
+  it("flashes only the 文 when its translation takes too long", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    act(() => resetStores([trMark("mt", { status: "ok" })]) as unknown as void);
+    useTranslationStore.setState({ enabledByPaper: { 3: true }, language: LANG });
+    await open({ enabled: true });
+    show();
+    act(() => void vi.advanceTimersByTime(REVEAL_WAIT_MS + 2 * REVEAL_EVERY_MS));
+    expect(toastFn).toHaveBeenCalledWith("The translation didn't arrive in time to show this mark", { id: "tr-unshown" });
+    expect(marker()!.style.boxShadow).not.toBe("");
+    expect(drawn()).toHaveLength(0);
   });
 
   it("waits a moment for a translation on its way", async () => {
