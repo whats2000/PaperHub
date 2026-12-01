@@ -9,8 +9,10 @@
  *
  * A mark made on the translation card's text whose words the card is not
  * showing sits as a 文 marker in its colour at the paragraph's Marker block;
- * a click (hit-tested) or Enter on it turns translation on to show it (the
- * notes pane visible), else opens its note card. A click that opens a mark
+ * a click (hit-tested) or Enter on it turns translation on to show it. Once
+ * its words are gone, it is drawn on the lines of each block of the original
+ * paragraph, beside a dashed 文, and a click on either opens its note. Marks
+ * on one paragraph share it (`shareParagraph`). A click that opens a mark
  * goes no further (the note card would take it for a click outside). */
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,12 +22,14 @@ import { ObjectMarkButton } from "@/components/canvas/ObjectMarkButton";
 import { useBoxDrag } from "@/components/canvas/useBoxDrag";
 import { useLeaving } from "@/components/canvas/useLeaving";
 import { PdfMarksContext } from "@/components/canvas/usePdfMarks";
+import { trMarkerLabel } from "@/components/canvas/trMarkerLabel";
 import { barBottoms, barRadius, barSegments, type BarSegment } from "@/lib/marks/barSpans";
+import { linesIn, toPageFrac } from "@/lib/marks/pdfOriginal";
+import { barPlace, shareParagraph, slice, type Share } from "@/lib/marks/shareParagraph";
 import { colorHex, kindAndStyle } from "@/lib/marks/palette";
 import { useMarksStore } from "@/store/marks";
-import { EQUATION_TYPE, FIGURE_TYPES, findInPage, pageText, type Frac } from "@/lib/marks/pdfGeometry";
+import { EQUATION_TYPE, FIGURE_TYPES, findInPage, intersection, layerSpans, pageText, type Frac } from "@/lib/marks/pdfGeometry";
 import { cn } from "@/lib/utils";
-import { langShort } from "@/components/notes/blocks/markProps";
 import { activateMarker } from "@/store/markNav";
 import type { Mark, MarkColor, MarkColorInfo, MarkStyle, PaperPageBlock } from "@/types/notes";
 
@@ -40,6 +44,12 @@ const NEUTRAL = "#7b7b7b";
 /** A bar sits this far left of the lines it covers (page fractions), this wide. */
 const BAR_GAP = 0.008;
 const BAR_WIDTH = 0.004;
+/** Marks sharing a paragraph (page fractions): the step from one line to the
+ * next below it and how much of a line takes a click; the step from one bar
+ * to the next. */
+const LINE_STEP = 0.006;
+const LINE_HIT = 0.005;
+const BAR_STEP = 0.007;
 const RING = "#8f8f8f";
 /** The dashed "click to erase" ring with the highlighter on. */
 const ERASE_RING = "#404040";
@@ -57,6 +67,9 @@ interface Drawn {
   boxes: Frac[];
   /** The index in `mark.pieces` each box draws. */
   boxPiece: number[];
+  /** On the original paragraph: its share of it (`boxes` is what it draws),
+   * the parts of the words that take its clicks, and its own line or bar. */
+  original?: { share: Share; words: Frac[]; own: Frac[] };
 }
 
 interface Placed {
@@ -64,8 +77,64 @@ interface Placed {
   boxPiece: number[];
 }
 
+/** A paragraph's lines on this page, by the mark drawn on them. */
+type Lines = Readonly<Record<string, { paragraph: string; lines: Frac[] }>>;
+
+const minLeft = (boxes: readonly Frac[]) => Math.min(...boxes.map((b) => b[0]));
+const isLine = (style: MarkStyle | null) => style === "underline" || style === "wavy";
+
+/** The marks drawn on their original paragraphs on this page (`there`: the
+ * other marks on it). */
+function drawOriginals(marks: readonly Mark[], lines: Lines, there: readonly Drawn[]): Drawn[] {
+  const groups = new Map<string, Mark[]>();
+  for (const m of marks) {
+    const at = lines[m.id];
+    if (at) groups.set(at.paragraph, [...(groups.get(at.paragraph) ?? []), m]);
+  }
+  return [...groups.values()].flatMap((group) => {
+    const all = lines[group[0]!.id]!.lines;
+    const near = there.filter((d) => d.boxes.some((a) => all.some((b) => intersection(a, b) > 0)));
+    const taken = {
+      line: near.some((d) => isLine(d.style)),
+      bar: near.some((d) => d.style === "bar" && Math.abs(minLeft(d.boxes) - minLeft(all)) < BAR_STEP),
+    };
+    const shares = shareParagraph(group.map((m) => kindAndStyle(m).style), taken);
+    return group.map((m, i): Drawn => {
+      const share = shares[i]!;
+      const look = kindAndStyle(m);
+      const words = share.words ? all.map((b): Frac => [b[0], slice(b[1], b[3], share.words!)[0], b[2], slice(b[1], b[3], share.words!)[1]]) : [];
+      const boxes = isLine(look.style)
+        ? all.map((b): Frac => [b[0], b[1], b[2], b[3] + share.lane * LINE_STEP])
+        : look.style === "bar"
+          ? all
+          : words;
+      const left = look.style === "bar" ? originalBarLeft(all, share) : 0;
+      const ends = look.style === "bar" ? barBottoms(all.map((b) => ({ top: b[1], bottom: b[3] }))) : [];
+      const own = isLine(look.style)
+        ? boxes.map((b): Frac => [b[0], b[3] - LINE_HIT, b[2], b[3]])
+        : look.style === "bar"
+          ? all.map((b, j): Frac => [left, b[1], left + BAR_WIDTH, ends[j]!])
+          : [];
+      return {
+        id: `${m.id}|${look.style ?? ""}|${m.color ?? ""}|original`,
+        mark: m.id,
+        ...look,
+        color: m.color,
+        boxes,
+        boxPiece: [],
+        original: { share, words, own },
+      };
+    });
+  });
+}
+
+/** Where a bar on an original paragraph goes. */
+function originalBarLeft(boxes: readonly Frac[], share: Share): number {
+  return barPlace(minLeft(boxes), share.lane, { width: BAR_WIDTH, gap: BAR_GAP, step: BAR_STEP });
+}
+
 /** How a mark's box is drawn on the (always white) page, in its style. */
-function markStyle(d: Pick<Drawn, "style" | "color" | "boxes">, box: Frac, colors: readonly MarkColorInfo[]): CSSProperties {
+function markStyle(d: Pick<Drawn, "style" | "color" | "boxes" | "original">, box: Frac, colors: readonly MarkColorInfo[]): CSSProperties {
   const c = colorHex(colors, d.color, false) ?? NEUTRAL;
   const base: CSSProperties = { left: pct(box[0]), top: pct(box[1]), width: pct(box[2] - box[0]), height: pct(box[3] - box[1]) };
   switch (d.style) {
@@ -88,7 +157,7 @@ function markStyle(d: Pick<Drawn, "style" | "color" | "boxes">, box: Frac, color
       const seg = barSegment(d.boxes, box);
       return {
         ...base,
-        left: pct(barLeft(d.boxes)),
+        left: pct(d.original ? originalBarLeft(d.boxes, d.original.share) : barLeft(d.boxes)),
         height: pct(seg.bottom - box[1]),
         width: pct(BAR_WIDTH),
         background: c,
@@ -125,8 +194,11 @@ interface TrMarker {
   box: Frac;
   /** Its place among the markers on that block. */
   slot: number;
+  /** Its words are gone: the original is marked. */
+  changed: boolean;
 }
 
+const holds = (b: Frac, x: number, y: number) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
 const within = (b: Frac, x: number, y: number) =>
   x >= b[0] - HIT_SLOP && x <= b[2] + HIT_SLOP && y >= b[1] - HIT_SLOP && y <= b[3] + HIT_SLOP;
 
@@ -163,12 +235,15 @@ export function PdfMarksPage({
   pageNumber,
   hasTextLayer = true,
   textVersion = 1,
+  pageSize,
 }: {
   pageNumber: number;
   hasTextLayer?: boolean;
   /** Bumped each time react-pdf renders the page's text layer (0: not yet):
    * marks made in the HTML view are found in it again. */
   textVersion?: number;
+  /** The page's size in PDF points (once it has loaded). */
+  pageSize?: { width: number; height: number };
 }) {
   const ctx = useContext(PdfMarksContext);
   const colors = useMarksStore((s) => s.colors);
@@ -229,7 +304,38 @@ export function PdfMarksPage({
     return () => cancelAnimationFrame(frame);
   }, [htmlMarks, textVersion]);
 
-  const drawn = useMemo<Drawn[]>(
+  // The original paragraphs' lines on this page, from its text layer (a
+  // scan has none: each whole block).
+  const originals = ctx?.originals;
+  const [lines, setLines] = useState<Lines>({});
+  const { width: pageWidth, height: pageHeight } = pageSize ?? { width: 0, height: 0 };
+  useEffect(() => {
+    const el = rootRef.current?.parentElement;
+    const here = [...(originals ?? [])].filter(([, p]) => p.fragments.some((f) => f.page === page));
+    if (!el || !pageWidth || !pageHeight || !(textVersion || !hasTextLayer)) return;
+    // After the text layer has laid out.
+    const frame = requestAnimationFrame(() => {
+      const spans = here.length ? layerSpans(el) : [];
+      setLines((was) =>
+        here.length || Object.keys(was).length
+          ? Object.fromEntries(
+              here.map(([id, p]) => [
+                id,
+                {
+                  paragraph: p.key,
+                  lines: p.fragments
+                    .filter((f) => f.page === page)
+                    .flatMap((f) => linesIn(spans, toPageFrac(f.bbox, { width: pageWidth, height: pageHeight }))),
+                },
+              ]),
+            )
+          : was,
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [originals, page, pageWidth, pageHeight, textVersion, hasTextLayer]);
+
+  const own = useMemo<Drawn[]>(
     () =>
       (ctx?.marks ?? NO_MARKS)
         .map((m) => ({
@@ -241,6 +347,11 @@ export function PdfMarksPage({
         }))
         .filter((d) => d.boxes.length > 0),
     [ctx?.marks, page, found],
+  );
+  const drawn = useMemo<Drawn[]>(
+    // Under the other marks: those are what the user marked.
+    () => [...drawOriginals((ctx?.trMarks ?? NO_MARKS).filter((m) => originals?.has(m.id)), lines, own), ...own],
+    [ctx?.trMarks, originals, lines, own],
   );
   const shown = useLeaving(drawn);
   // Marks drawn another way just now: both drawings take the short fade.
@@ -256,17 +367,23 @@ export function PdfMarksPage({
     const perBlock = new Map<string, number>();
     for (const m of ctx?.trMarks ?? NO_MARKS) {
       if (ctx?.cardShown.has(m.id)) continue;
+      const original = originals?.get(m.id);
       const p = m.pieces.find((x) => !x.erased && !x.removed && x.page === page);
-      if (!p) continue;
-      const box = blocks.find((b) => b.block_id === p.block_id)?.box ?? p.box ?? null;
+      // With its paragraph renumbered, where that is now.
+      const first = original?.key === m.source_ref ? undefined : original?.fragments[0];
+      if (first ? first.page !== page || !pageWidth : !p) continue;
+      const block = first ? original!.key.slice(2) : p?.block_id;
+      const box = first
+        ? toPageFrac(first.bbox, { width: pageWidth, height: pageHeight })
+        : (blocks.find((b) => b.block_id === block)?.box ?? p?.box ?? null);
       if (!box) continue;
-      const key = typeof p.block_id === "string" ? p.block_id : box.join(",");
+      const key = typeof block === "string" ? block : box.join(",");
       const slot = perBlock.get(key) ?? 0;
       perBlock.set(key, slot + 1);
-      out.push({ id: m.id, color: m.color, lang: m.lang ?? "", box, slot });
+      out.push({ id: m.id, color: m.color, lang: m.lang ?? "", box, slot, changed: original !== undefined });
     }
     return out;
-  }, [ctx?.trMarks, ctx?.cardShown, blocks, page]);
+  }, [ctx?.trMarks, ctx?.cardShown, originals, blocks, page, pageWidth, pageHeight]);
   const shownMarkers = useLeaving(markers);
   const markersRef = useRef<HTMLDivElement>(null);
   const objects = useMemo(
@@ -303,15 +420,26 @@ export function PdfMarksPage({
       const r = el.getBoundingClientRect();
       return [(e.clientX - r.left) / (r.width || 1), (e.clientY - r.top) / (r.height || 1)];
     };
-    const markAt = (x: number, y: number): { id: string; piece: number | null } | null => {
+    const markAt = (x: number, y: number): { id: string; piece: number | null; original?: boolean } | null => {
       const { drawn: list, ctx: c } = latest.current;
       if (!c?.visible) return null;
       let hit: { id: string; piece: number | null } | null = null;
+      let onWords = false;
       for (const d of list) {
+        if (d.original) continue;
         const i = boxAt(d, x, y);
-        if (i >= 0) hit = { id: d.mark, piece: d.boxPiece[i] ?? null };
+        if (i < 0) continue;
+        hit = { id: d.mark, piece: d.boxPiece[i] ?? null };
+        onWords ||= d.boxes.some((b) => within(b, x, y));
       }
-      return hit;
+      // What is marked itself comes before a whole paragraph: that takes
+      // the rest, its own line or bar first.
+      if (onWords) return hit;
+      const part = (which: "own" | "words") => {
+        const d = list.find((o) => o.original?.[which].some((b) => holds(b, x, y)));
+        return d ? { id: d.mark, piece: null, original: true } : null;
+      };
+      return part("own") ?? hit ?? part("words");
     };
     /** The 文 marker under the pointer (hit-tested: it takes no pointer
      * events, like the marks). */
@@ -357,7 +485,8 @@ export function PdfMarksPage({
       const marker = markerAt(e);
       if (marker) {
         e.stopPropagation();
-        activateMarker(c.paperId, marker);
+        if (c.originals.has(marker)) c.openMark(marker);
+        else activateMarker(c.paperId, marker);
         return;
       }
       const [x, y] = at(e);
@@ -370,13 +499,18 @@ export function PdfMarksPage({
         return;
       }
       // The highlighter: a mark's piece is erased; a figure or an equation
-      // is marked whole.
-      if (hit) {
+      // is marked whole. On an original paragraph there is nothing to erase
+      // (the English is not the marked text): its note opens.
+      if (hit && !hit.original) {
         if (hit.piece !== null) c.erasePiece(hit.id, hit.piece);
         return;
       }
       const obj = latest.current.objects.find((b) => within(b.box, x, y));
       if (obj) c.penObject(page, obj);
+      else if (hit) {
+        e.stopPropagation();
+        c.openMark(hit.id);
+      }
     };
     el.addEventListener("pointermove", onMove);
     el.addEventListener("pointerleave", onLeave);
@@ -419,12 +553,12 @@ export function PdfMarksPage({
           d.boxes.map((b, i) => {
             const dim = ctx.focusIds !== null && !ctx.focusIds.has(d.mark);
             const hot = ctx.hot === d.mark;
-            const ring = ctx.flashId === d.mark ? `0 0 0 3px ${RING}` : hot && !ctx.pen ? `0 0 0 1px ${RING}` : undefined;
+            const ring = ctx.flashId === d.mark ? `0 0 0 3px ${RING}` : hot && (!ctx.pen || d.original) ? `0 0 0 1px ${RING}` : undefined;
             // With the pen on, a hovered mark is what a click erases: a
             // dashed ring fades in (and out) round it.
             const passage = d.kind === "text";
-            const erasing = hot && ctx.pen !== null;
-            const erase = !ctx.pen
+            const erasing = hot && ctx.pen !== null && !d.original;
+            const erase = !ctx.pen || d.original
               ? undefined
               : passage
                 ? { outline: `1.5px dashed ${erasing ? ERASE_RING : "transparent"}`, outlineOffset: 1 }
@@ -437,6 +571,7 @@ export function PdfMarksPage({
                 data-mark={d.mark}
                 data-kind={d.kind}
                 data-style={d.style ?? undefined}
+                data-place={d.original ? "original" : undefined}
                 data-erase={erasing ? "true" : undefined}
                 data-leaving={d.leaving ? "" : undefined}
                 style={{ ...markStyle(d, b, colors), ...erase, boxShadow: ring, opacity: d.leaving ? 0 : dim ? 0.25 : undefined }}
@@ -459,10 +594,7 @@ export function PdfMarksPage({
       >
         {shownMarkers.map((m) => {
           const c = colorHex(colors, m.color, false) ?? NEUTRAL;
-          const label = t("marks.trMarker", {
-            defaultValue: "A mark on the {{lang}} translation. Show it",
-            lang: langShort(m.lang),
-          });
+          const label = trMarkerLabel(t, m.lang, m.changed);
           return (
             <button
               key={m.id}
@@ -470,11 +602,12 @@ export function PdfMarksPage({
               data-tr-marker={m.id}
               data-leaving={m.leaving ? "" : undefined}
               tabIndex={ctx.visible && !m.leaving ? 0 : -1}
-              aria-label={label}
-              title={label}
+              aria-label={label.name}
+              title={label.title}
               onClick={(e) => {
                 e.stopPropagation();
-                activateMarker(ctx.paperId, m.id);
+                if (m.changed) ctx.openMark(m.id);
+                else activateMarker(ctx.paperId, m.id);
               }}
               style={{
                 left: pct(m.box[2]),
@@ -490,6 +623,7 @@ export function PdfMarksPage({
                 "pointer-events-none absolute ml-1 inline-flex items-center justify-center rounded-[5px] border-[1.5px] p-0 font-sans text-[11px] leading-none font-semibold text-neutral-800",
                 "transition-[opacity,background-color,border-color,box-shadow] duration-200 ease-out animate-in fade-in-0 zoom-in-95 motion-reduce:animate-none motion-reduce:transition-none",
                 "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500",
+                m.changed && "border-dashed",
               )}
             >
               文

@@ -828,6 +828,7 @@ describe("PdfTranslationLayer — a mark the card can't show", () => {
       blocks: {},
       setCardShown: vi.fn(),
       openCard: vi.fn(),
+      flash: vi.fn(),
       trMarks: [
         {
           id: "mt",
@@ -870,8 +871,10 @@ describe("PdfTranslationLayer — a mark the card can't show", () => {
 
   it("says the translation changed for a flagged mark", async () => {
     await reveal("translation_changed");
-    await waitFor(() =>
-      expect(toastFn).toHaveBeenCalledWith("The translation changed since you marked it", expect.anything()),
+    // Its paragraph isn't in the paper (no such text), so no original either.
+    await waitFor(
+      () => expect(toastFn.mock.calls).toEqual([["The translation changed since you marked it", { id: "tr-unshown" }]]),
+      { timeout: 3000 },
     );
   });
 

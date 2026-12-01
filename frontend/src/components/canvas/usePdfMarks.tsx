@@ -17,7 +17,8 @@
  * words of the card's paragraph the same way (at once with the
  * highlighter); such marks show in the card while it shows their
  * paragraph in their language, and as a 文 marker on the paragraph's
- * Marker block otherwise.
+ * Marker block otherwise. Once a mark's words are gone (`trWords`) it is
+ * drawn on the original paragraph instead (`originals`).
  */
 import { scrollWithin, verticalScroller } from "@/lib/scrollWithin";
 import { glidingTo, scrollIntoViewStable, stopGlide } from "@/lib/findAndHighlight";
@@ -64,13 +65,16 @@ import {
   type PdfPiece,
 } from "@/lib/marks/pdfGeometry";
 import { clearIfStill, translationPlace } from "@/lib/marks/pieces";
+import { markParagraph } from "@/lib/marks/pdfOriginal";
 import type { TranslationPiece } from "@/lib/marks/translationMarks";
+import { useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
 import { prefersReducedMotion } from "@/lib/motion";
 import { useCanvasStore } from "@/store/canvas";
 import { activateMark, hoverMark, registerMarkAnchors } from "@/store/markNav";
 import { useMarkFocusIds, useMarksStore } from "@/store/marks";
 import { REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
 import type { Mark, MarkColor, MarkColorInfo, MarkStyle, PaperPageBlock } from "@/types/notes";
+import type { PdfParagraph } from "@/types/translation";
 import { isTextMark } from "@/lib/marks/palette";
 
 const NO_MARKS: Mark[] = [];
@@ -117,6 +121,7 @@ export interface CardSelection {
 }
 
 const NO_IDS: ReadonlySet<string> = new Set();
+const NO_PARAGRAPHS: PdfParagraph[] = [];
 
 export interface PdfMarksApi {
   paperId: number;
@@ -147,6 +152,11 @@ export interface PdfMarksApi {
   /** Marks made on the translation card's text (shown in the card, or as
    * a 文 marker on their paragraph). */
   trMarks: Mark[];
+  /** Of those, the ones whose words are gone and whose paragraph is in the
+   * paper: the paragraph each is drawn on. */
+  originals: ReadonlyMap<string, PdfParagraph>;
+  /** Rings a mark for a moment. */
+  flash: (markId: string) => void;
   /** The marks the open card shows in their words (no 文 marker then). */
   cardShown: ReadonlySet<string>;
   setCardShown: (ids: ReadonlySet<string>) => void;
@@ -198,8 +208,11 @@ function fracToClient(f: Frac, page: DOMRect) {
 export function usePdfMarks({
   paperId,
   readerRef,
+  paragraphs = NO_PARAGRAPHS,
   onReadingHeading,
 }: {
+  /** The paper's paragraphs (a PDF paper's, once loaded). */
+  paragraphs?: readonly PdfParagraph[];
   /** Null turns marks off (the standalone reader). */
   paperId: number | null;
   /** The reader's scroll container; the popover is placed in its box. */
@@ -245,6 +258,15 @@ export function usePdfMarks({
       (m) => !!m.lang && m.view === "pdf" && m.deleted_at === null && !(m.color !== null && hidden.has(m.color)),
     );
   }, [allMarks, colors]);
+  const trWords = useTrWordsStore((s) => s.seen);
+  const originals = useMemo(() => {
+    const out = new Map<string, PdfParagraph>();
+    for (const m of trMarks) {
+      const p = wordsGone(m, trWords) ? markParagraph(m, paragraphs) : null;
+      if (p?.fragments.length) out.set(m.id, p);
+    }
+    return out;
+  }, [trMarks, trWords, paragraphs]);
   const [cardShownIn, setCardShownIn] = useState<ReadonlySet<string>>(NO_IDS);
   const setCardShown = useCallback(
     (ids: ReadonlySet<string>) =>
@@ -527,27 +549,29 @@ export function usePdfMarks({
   const [flashId, setFlashId] = useState<string | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(flashTimer.current), []);
+  const flash = useCallback((markId: string) => {
+    setFlashId(markId);
+    clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlashId(null), FLASH_MS);
+  }, []);
   const openMark = useCallback(
     (markId: string) => {
       if (paperId === null) return;
-      setFlashId(markId);
-      clearTimeout(flashTimer.current);
-      flashTimer.current = setTimeout(() => setFlashId(null), FLASH_MS);
+      flash(markId);
       // Its block in the visible notes pane, else its note card.
       activateMark(paperId, markId);
     },
-    [paperId],
+    [paperId, flash],
   );
 
-  /** What draws a mark now (its boxes, its 文 marker). */
+  /** What draws a mark now: its boxes, else its 文 marker. */
   const drawnEls = useCallback(
     (markId: string): HTMLElement[] => {
       const id = CSS.escape(markId);
-      return Array.from(
-        readerRef.current?.querySelectorAll<HTMLElement>(
-          `[data-pdf-marks] [data-mark="${id}"]:not([data-leaving]), [data-tr-marker="${id}"]:not([data-leaving])`,
-        ) ?? [],
-      );
+      const find = (sel: string) =>
+        Array.from(readerRef.current?.querySelectorAll<HTMLElement>(`${sel}:not([data-leaving])`) ?? []);
+      const boxes = find(`[data-pdf-marks] [data-mark="${id}"]`);
+      return boxes.length ? boxes : find(`[data-tr-marker="${id}"]`);
     },
     [readerRef],
   );
@@ -715,9 +739,7 @@ export function usePdfMarks({
         // Glide, re-measured each frame: page heights still estimated when
         // the jump started resolve mid-scroll (lib/findAndHighlight).
         scrollIntoViewStable(el, "smooth", { scroller: verticalScroller(el), reduced: prefersReducedMotion() });
-        setFlashId(reveal.markId);
-        clearTimeout(flashTimer.current);
-        flashTimer.current = setTimeout(() => setFlashId(null), FLASH_MS);
+        flash(reveal.markId);
         return done();
       }
       // Its page first: the page draws it once its text has laid out.
@@ -755,7 +777,7 @@ export function usePdfMarks({
       if (tick()) clearInterval(timer);
     }, 150);
     return () => clearInterval(timer);
-  }, [reveal, paperId, onScreen, readerRef, pageEl]);
+  }, [reveal, paperId, onScreen, readerRef, pageEl, flash]);
 
   const { busy, save: saveMarks } = useMarkSave(paperId);
   /** Saves what a target marks: from the popover, or dropped from a drag
@@ -972,6 +994,8 @@ export function usePdfMarks({
             openBox,
             pendingBox: target?.type === "box" ? { page: target.page, frac: target.frac } : null,
             trMarks,
+            originals,
+            flash,
             cardShown,
             setCardShown,
             openCard,
@@ -997,6 +1021,8 @@ export function usePdfMarks({
       openBox,
       target,
       trMarks,
+      originals,
+      flash,
       cardShown,
       setCardShown,
       openCard,

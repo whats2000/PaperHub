@@ -126,6 +126,8 @@ export function PdfView({
   // Native page widths (PDF points) by 1-based page number, for scaling the
   // translation hit-rects' bboxes.
   const [pageWidths, setPageWidths] = useState<Record<number, number>>({});
+  // And their whole size, for drawing on a paragraph's blocks.
+  const [pageSizes, setPageSizes] = useState<Record<number, { width: number; height: number }>>({});
   const containerRef = useRef<HTMLDivElement>(null);
   const pdfRef = useRef<PDFDocumentProxy | null>(null);
   // Per-document text-item strings, built once and reused across passages.
@@ -149,6 +151,7 @@ export function PdfView({
   const pdfMarks = usePdfMarks({
     paperId: marks?.paperId ?? null,
     readerRef: containerRef,
+    paragraphs: translation?.paragraphs,
     onReadingHeading,
   });
   // With the highlighter on, a selection on the text layer shows in the pen
@@ -326,13 +329,16 @@ export function PdfView({
             width={width > 0 ? width : undefined}
             className="relative mx-auto mb-3 shadow"
             renderAnnotationLayer={false}
-            onLoadSuccess={(page) =>
+            onLoadSuccess={({ originalWidth: pageWidth, originalHeight: pageHeight }) => {
               setPageWidths((prev) =>
-                prev[i + 1] === page.originalWidth
+                prev[i + 1] === pageWidth ? prev : { ...prev, [i + 1]: pageWidth },
+              );
+              setPageSizes((prev) =>
+                prev[i + 1]?.width === pageWidth && prev[i + 1]?.height === pageHeight
                   ? prev
-                  : { ...prev, [i + 1]: page.originalWidth },
-              )
-            }
+                  : { ...prev, [i + 1]: { width: pageWidth, height: pageHeight } },
+              );
+            }}
             onRenderTextLayerSuccess={onTextLayerRendered[i]}
             onGetTextSuccess={({ items }) => {
               const scanned = !items.some((it) => "str" in it && it.str.trim() !== "");
@@ -350,6 +356,7 @@ export function PdfView({
               pageNumber={i + 1}
               hasTextLayer={!scannedPages[i + 1]}
               textVersion={textVersions[i + 1] ?? 0}
+              pageSize={pageSizes[i + 1]}
             />
             {isTarget && highlight && (
               <div

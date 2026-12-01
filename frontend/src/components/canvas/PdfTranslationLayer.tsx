@@ -10,7 +10,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { scrollWithin } from "@/lib/scrollWithin";
+import { scrollIntoViewStable } from "@/lib/findAndHighlight";
+import { scrollWithin, verticalScroller } from "@/lib/scrollWithin";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -24,7 +25,9 @@ import { usePresence } from "@/hooks/usePresence";
 import { getPdfParagraphs } from "@/lib/api";
 import { bboxToRect, markerPageToPageNumber } from "@/lib/bboxHighlight";
 import { describeBreak, glidesBetween, placeCard, type CardPlacement } from "@/lib/cardPlacement";
+import { markParagraph, translationHolds } from "@/lib/marks/pdfOriginal";
 import { cardSelection, paragraphBlock } from "@/lib/marks/translationMarks";
+import { sawWords, wordsGone } from "@/lib/marks/trWords";
 import { prefersReducedMotion } from "@/lib/motion";
 import { rangeBox } from "@/lib/rangeRects";
 import { sameLanguage } from "@/lib/language";
@@ -42,7 +45,14 @@ function stackBelowNoteCard(): number | null {
   const box = useMarkNavStore.getState().cardBox;
   return box?.side === "left" ? box.bottom : null;
 }
-import { explainUnshown, REVEAL_EVERY_MS, REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
+import {
+  explainUnshown,
+  REVEAL_EVERY_MS,
+  REVEAL_SETTLE_MS,
+  REVEAL_WAIT_MS,
+  useTranslationStore,
+} from "@/store/translation";
+import type { Mark } from "@/types/notes";
 import type {
   ParagraphsResponse,
   PdfParagraph,
@@ -66,6 +76,7 @@ const GLIDE_MS = 200;
 const FLASH_MS = 1600;
 
 const BREAK = /⟦BR⟧/g;
+const NO_PARAGRAPHS: PdfParagraph[] = [];
 
 type PlacedCard = CardPlacement & { glide: boolean };
 
@@ -160,7 +171,8 @@ export function PdfTranslationLayer({
   const { t } = useTranslation("canvas");
   // Fetched paragraphs per paper, kept across translation toggles.
   const [cache, setCache] = useState<Record<number, PdfParagraph[]>>({});
-  const [results, setResults] = useState<Record<string, TranslateResult>>({});
+  // With the language each is in: for a moment after a switch, the last one's.
+  const [results, setResults] = useState<Record<string, TranslateResult & { language: string }>>({});
   const [hover, setHover] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
   const [placement, setPlacement] = useState<PlacedCard | null>(null);
@@ -235,7 +247,7 @@ export function PdfTranslationLayer({
     if (!paragraphs.length) return;
     const q = createTranslationQueue({ paperId, language, fullPaper });
     queueRef.current = q;
-    const off = q.onResult((r) => setResults((prev) => ({ ...prev, [r.key]: r })));
+    const off = q.onResult((r) => setResults((prev) => ({ ...prev, [r.key]: { ...r, language } })));
     const offStatus = q.onStatus((st) => onStatusRef.current?.(st));
     q.setBlocks(
       paragraphs.map((p) => p.key),
@@ -613,15 +625,29 @@ ${next.side}`;
   const marksCtx = useContext(PdfMarksContext);
   const trMarks = marksCtx?.trMarks;
   const marksVisible = marksCtx?.visible ?? false;
+  /** The key of a mark's paragraph, in this paper as it is now. */
+  const keyOf = useCallback((m: Mark) => markParagraph(m, cached ?? NO_PARAGRAPHS)?.key ?? m.source_ref, [cached]);
+  // Those whose words it holds: the card looks for each.
   const cardMarks = useMemo(
     () =>
-      shown && marksVisible
-        ? (trMarks ?? []).filter(
-            (m) => m.source_ref === shown.key && sameLanguage(m.lang, language) && m.status !== "translation_changed",
-          )
-        : [],
-    [shown, trMarks, marksVisible, language],
+      shown && marksVisible ? (trMarks ?? []).filter((m) => keyOf(m) === shown.key && sameLanguage(m.lang, language)) : [],
+    [shown, trMarks, marksVisible, language, keyOf],
   );
+  // Whether each mark's words are in its paragraph's translation, as soon as
+  // that is loaded (its card need not be open). A mark whose paragraph isn't
+  // in the paper is not judged.
+  const judged = useRef(new Map<string, { mark: Mark; text: string }>());
+  useLayoutEffect(() => {
+    for (const m of trMarks ?? []) {
+      const p = markParagraph(m, cached ?? NO_PARAGRAPHS);
+      const r = p ? results[p.key] : undefined;
+      if (!p || r?.status !== "ok" || r.text === null || !sameLanguage(r.language, m.lang)) continue;
+      const last = judged.current.get(m.id);
+      if (last?.mark === m && last.text === r.text) continue;
+      judged.current.set(m.id, { mark: m, text: r.text });
+      sawWords(m, translationHolds(m, r.text, p.math));
+    }
+  }, [trMarks, cached, results]);
   const setCardShown = marksCtx?.setCardShown;
   // The marks the card draws now (a request to show one checks it).
   const cardShownRef = useRef<ReadonlySet<string>>(new Set());
@@ -664,13 +690,22 @@ ${next.side}`;
   const trMarksRef = useRef(trMarks);
   const resultsRef = useRef(results);
   const languageRef = useRef(language);
+  const cachedRef = useRef(cached);
+  const keyOfRef = useRef(keyOf);
+  const flashMarkRef = useRef(marksCtx?.flash);
   useLayoutEffect(() => {
     trMarksRef.current = trMarks;
     resultsRef.current = results;
     languageRef.current = language;
-  }, [trMarks, results, language]);
+    cachedRef.current = cached;
+    keyOfRef.current = keyOf;
+    flashMarkRef.current = marksCtx?.flash;
+  }, [trMarks, results, language, cached, keyOf, marksCtx?.flash]);
   useEffect(() => {
-    if (!reveal || reveal.paperId !== paperId || !enabled) return;
+    if (!reveal || reveal.paperId !== paperId) return;
+    // With translation off, only a mark on the original is shown.
+    const asked = trMarksRef.current?.find((m) => m.id === reveal.markId);
+    if (!enabled && !(asked && wordsGone(asked))) return;
     // This reader shows it: the request is not dropped as unclaimed.
     useTranslationStore.getState().claimReveal(reveal.n);
     const started = Date.now();
@@ -678,13 +713,50 @@ ${next.side}`;
     // A translation that has arrived is given one more look (the card
     // draws its marks after it renders) before it is judged.
     let seenOk = false;
+    let toPage = false;
     const done = (): true => {
       useTranslationStore.getState().revealed(reveal.n);
       return true;
     };
+    /** Its words are gone: the original, once no translation on its way can
+     * still bring them back; only the 文 for a paragraph not in the paper. */
+    const toOriginal = (mark: Mark): boolean => {
+      // The card opened to look for them.
+      if (pinnedKey !== null && pinnedKeyRef.current === pinnedKey) close();
+      const paragraph = markParagraph(mark, cachedRef.current ?? NO_PARAGRAPHS);
+      const on = paragraph?.fragments.length ? paragraph : null;
+      const id = CSS.escape(mark.id);
+      const el = readerRef.current?.querySelector<HTMLElement>(
+        `${on ? `[data-pdf-marks] [data-mark="${id}"]` : `[data-tr-marker="${id}"]`}:not([data-leaving])`,
+      );
+      if (!el) {
+        // Its page first: it draws the mark once it has rendered.
+        const page = on ? on.fragments[0]!.page : mark.pieces.find((p) => typeof p.page === "number")?.page;
+        const pageEl = readerRef.current?.querySelector(`[data-page-number="${(page ?? -1) + 1}"]`);
+        if (pageEl && !toPage) {
+          toPage = true;
+          scrollWithin(pageEl, { block: "start", behavior: "auto" });
+        }
+        if (Date.now() - started < (on ? REVEAL_WAIT_MS : REVEAL_SETTLE_MS)) return false;
+        if (!on) explainUnshown(mark.id, "changed");
+        return done();
+      }
+      const loading =
+        enabled && on !== null && sameLanguage(languageRef.current, mark.lang) && !resultsRef.current[on.key];
+      const wait = loading && Date.now() - started < REVEAL_SETTLE_MS;
+      if (!wait || !toPage) {
+        toPage = true;
+        scrollIntoViewStable(el, "smooth", { scroller: verticalScroller(el), reduced: prefersReducedMotion() });
+      }
+      if (wait) return false;
+      flashMarkRef.current?.(mark.id);
+      explainUnshown(mark.id, on ? "original" : "changed");
+      return done();
+    };
     const tick = (): boolean => {
       const mark = trMarksRef.current?.find((m) => m.id === reveal.markId);
-      const key = mark?.source_ref ?? null;
+      if (mark && wordsGone(mark)) return toOriginal(mark);
+      const key = mark ? keyOfRef.current(mark) : null;
       if (pinnedKey === null) {
         // First the paragraph: scrolled to, its card pinned open.
         const frag = key
@@ -702,10 +774,6 @@ ${next.side}`;
       }
       if (mark && pinnedKey !== null && sameLanguage(languageRef.current, mark.lang)) {
         // Then the mark in the card, or why it can't be there.
-        if (mark.status === "translation_changed") {
-          explainUnshown(mark.id, "changed");
-          return done();
-        }
         const result = resultsRef.current[pinnedKey];
         if (result?.status === "unavailable") {
           explainUnshown(mark.id, "unavailable");
@@ -716,7 +784,9 @@ ${next.side}`;
             setFlashId(mark.id);
             return done();
           }
-          if (seenOk) {
+          // Of a paragraph that isn't the marked one, only the card tells.
+          const known = markParagraph(mark, cachedRef.current ?? NO_PARAGRAPHS) !== null;
+          if (seenOk && !known) {
             explainUnshown(mark.id, "changed");
             return done();
           }
@@ -724,7 +794,7 @@ ${next.side}`;
         }
       }
       if (Date.now() - started >= REVEAL_WAIT_MS) {
-        if (mark) explainUnshown(mark.id, "timeout");
+        if (mark && !seenOk) explainUnshown(mark.id, "timeout");
         return done();
       }
       return false;
@@ -734,7 +804,7 @@ ${next.side}`;
       if (tick()) clearInterval(timer);
     }, REVEAL_EVERY_MS);
     return () => clearInterval(timer);
-  }, [reveal, paperId, enabled, readerRef, place, clearHideTimer]);
+  }, [reveal, paperId, enabled, readerRef, place, clearHideTimer, close]);
 
   return (
     <ActionsCtx.Provider value={actions}>
