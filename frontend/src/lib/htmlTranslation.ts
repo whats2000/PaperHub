@@ -34,6 +34,9 @@ const EXCLUDED_ANCESTOR = `math, .math.display, pre, .${TR_CLASS}`;
 // Pandoc wraps display math in `<p><span class="math display">`: protecting it
 // keeps the equation out of the text (an equation-only paragraph then has no
 // letters and is skipped; a mixed one reuses the typeset equation).
+/** On each copy in a translation: the `n` of its `⟦n⟧`, i.e. of the content
+ * it copies in `protectedIn` of the paragraph. */
+export const TR_COPY_ATTR = "data-ph-copy";
 /** Inline content a translation carries as a copy, never translated. */
 export const PROTECTED_SELECTOR =
   'span.math.inline, .math.display, a.citation, a[href^="#"], span.citation, code';
@@ -162,6 +165,13 @@ function collect(node: Node, parts: string[], prot: Node[]): void {
   }
 }
 
+/** A block's protected content, in the order its placeholders number it. */
+export function protectedIn(block: Element): Node[] {
+  const prot: Node[] = [];
+  collect(block, [], prot);
+  return prot;
+}
+
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const URL_RE = /(?:https?:\/\/|www\.)\S+/gi;
 const DOI = /(?:\bdoi:\s*)?\b10\.\d{4,9}\/\S+/gi;
@@ -254,9 +264,10 @@ interface MathJaxLike {
 
 /** A protected node's clone, with ids and citation-highlight wrappers removed
  *  so the overlay never duplicates a chunk anchor or carries a stale highlight. */
-function cloneProtected(node: Node): Node {
+function cloneProtected(node: Node, n: string): Node {
   const c = node.cloneNode(true);
   if (!isElement(c)) return c;
+  c.setAttribute(TR_COPY_ATTR, n);
   c.removeAttribute("id");
   c.querySelectorAll("[id]").forEach((e) => e.removeAttribute("id"));
   c.querySelectorAll("[data-ph-cite]").forEach((w) => {
@@ -278,7 +289,7 @@ function fill(
   for (let m = re.exec(text); m; m = re.exec(text)) {
     if (m.index > last) out.push(doc.createTextNode(text.slice(last, m.index)));
     const src = block.protectedNodes[Number(m[1])];
-    out.push(src ? cloneProtected(src) : doc.createTextNode(m[0]));
+    out.push(src ? cloneProtected(src, m[1]!) : doc.createTextNode(m[0]));
     last = m.index + m[0].length;
   }
   if (last < text.length) out.push(doc.createTextNode(text.slice(last)));

@@ -4,13 +4,27 @@ in the paragraph's cached translation?
 A cached translation holds ``⟦n⟧`` placeholders where H1 protected an inline
 item (math, a reference, code) and ``⟦BR⟧`` at a page or column break. The
 reader shows the item itself, so a marked quote carries its rendered text
-there. Where the paragraph's placeholder map is known (a PDF paragraph: its
-formulas, read as ``$TeX$`` as the card's quote reads them) each placeholder
-is restored before matching. Otherwise (an HTML paragraph: the protected
-nodes live in the page) a placeholder stands for its item's text, but only
-*between* words the quote and the translation share: the quote must start
-and end on translated words, and runs of its words must appear in order.
-Never a wildcard that could swallow a whole quote.
+there: a formula as ``$TeX$``, anything else as its text.
+
+What each placeholder stands for is known for a PDF paragraph (its formulas,
+from Marker's blocks) and for an HTML paragraph whose rendered text still has
+the hash the translation was made from (``notes/html_copies.py``). A known
+placeholder holds only its own item:
+
+* a formula is all or nothing: the whole ``$TeX$``, never another one or part
+  of one. Under an HTML paragraph it may also be missing from the quote (a
+  copied formula can't be read once MathJax has typeset it);
+* other text is itself. A quote may start or end inside it, and between its
+  words it may be numbered differently (a re-render renumbers references).
+
+With an unknown placeholder nothing stored tells the right formula from a
+wrong one. It may hold one formula or other text, but only *between* words
+the quote and the translation share; a quote that starts or ends in one is
+not there. It is never a wildcard that could swallow a whole quote.
+
+The reader judges by the same rule (``findInTranslation`` in
+``frontend/src/lib/marks/translationMarks.ts``); both are tested with
+``frontend/src/lib/__fixtures__/translated_words``.
 
 A mark whose words are gone is ``translation_changed`` (its quote is kept);
 found again, it is ``ok``. Checked on re-anchor and whenever H1 writes a
@@ -21,11 +35,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import aiosqlite
 
+from paperhub.notes.html_copies import copies_by_hash
 from paperhub.notes.mark_pieces import live_pieces
 from paperhub.notes.marks import (
     BLOCK_TYPE,
@@ -49,64 +65,79 @@ logger = logging.getLogger(__name__)
 _PLACEHOLDER = re.compile(r"⟦(\w+)⟧")
 CHANGED = "translation_changed"
 
-# A placeholder in the matching pattern (its text is unknown).
-_ANY = None
+_DIGITS = re.compile(r"[0-9]+")
 
 
-def _restore(text: str, math: list[str] | None) -> str:
-    """``⟦n⟧`` back to ``$TeX$`` where the map has it; ``⟦BR⟧`` to a space."""
-    def sub(m: re.Match[str]) -> str:
-        token = m.group(1)
-        if token == "BR":
-            return " "
-        if math is not None and token.isdigit() and int(token) < len(math):
-            return f"${math[int(token)]}$"
-        return m.group(0)
-    return _PLACEHOLDER.sub(sub, text)
+def _unspaced(text: str) -> str:
+    return "".join(c for c in text if not c.isspace())
 
 
-def _pattern(text: str) -> list[str | None]:
-    """The translation blind to whitespace: its characters, ``None`` for each
-    placeholder still in it."""
-    out: list[str | None] = []
+def _is_formula(copy: str) -> bool:
+    return len(copy) > 2 and copy[0] == copy[-1] == "$"
+
+
+def _items(text: str, copies: Sequence[str | None]) -> list[tuple[bool, str | None]]:
+    """The translation blind to whitespace: its characters (``False, c``)
+    and its placeholders (``True``, what they hold; None: not known)."""
+    out: list[tuple[bool, str | None]] = []
     last = 0
     for m in _PLACEHOLDER.finditer(text):
-        out.extend(c for c in text[last:m.start()] if not c.isspace())
-        out.append(_ANY)
+        out.extend((False, c) for c in _unspaced(text[last:m.start()]))
         last = m.end()
-    out.extend(c for c in text[last:] if not c.isspace())
+        token = m.group(1)
+        if token == "BR":
+            continue
+        n = int(token) if token.isdigit() else len(copies)
+        copy = copies[n] if n < len(copies) else None
+        out.append((True, _unspaced(copy or "") or None))
+    out.extend((False, c) for c in _unspaced(text[last:]))
     return out
 
 
-def in_translation(quote: str, text: str, math: list[str] | None = None) -> bool:
+def _after_unknown(q: str, i: int) -> set[int]:
+    """Where the quote may go on after an unknown placeholder at ``i``:
+    nothing, one formula, or other text (never both)."""
+    if q[i:i + 1] == "$":
+        end = q.find("$", i + 1)
+        return {i} if end < 0 else {i, end + 1}
+    end = q.find("$", i)
+    return set(range(i, (len(q) if end < 0 else end) + 1))
+
+
+def in_translation(quote: str, text: str, math: Sequence[str] | None = None,
+                   *, copies: Sequence[str | None] | None = None) -> bool:
     """Whether a quote marked on a translation is in ``text`` (a cached
-    translation), blind to whitespace. See the module docstring for how a
-    placeholder is read."""
-    q = [c for c in quote if not c.isspace()]
+    translation), blind to whitespace. ``math``: a PDF paragraph's formulas
+    (their TeX). ``copies``: what an HTML paragraph's placeholders read as.
+    See the module docstring for how a placeholder is read."""
+    q = _unspaced(quote)
     if not q:
         return True
+    shown = math is not None  # a PDF card always shows its formulas
+    held = [f"${t}$" for t in math] if math is not None else list(copies or ())
     n = len(q)
-    # lit[i]: q[:i] matched, ending on a translated character just now;
-    # gap[i]: q[:i] matched, the last pattern item a placeholder.
-    lit = [False] * (n + 1)
-    gap = [False] * (n + 1)
-    for item in _pattern(_restore(text, math)):
-        nlit = [False] * (n + 1)
-        ngap = [False] * (n + 1)
-        if item is _ANY:
-            # It may hold any of the quote's characters, but only after a
-            # translated one (a quote never starts inside it).
-            run = False
-            for i in range(1, n + 1):
-                run = run or lit[i] or gap[i]
-                ngap[i] = run
+    at: set[int] = set()  # q[:i] matched, ending just here
+    for placeholder, item in _items(text, held):
+        if not placeholder:
+            at = {i + 1 for i in at if q[i] == item}
+            if q[0] == item:
+                at.add(1)
+        elif item is None:
+            at = {j for i in at for j in _after_unknown(q, i)} - {n}
+        elif _is_formula(item):
+            at = {i + len(item) for i in at | {0} if q.startswith(item, i)} | (set() if shown else at)
         else:
-            for i in range(n):
-                if q[i] == item and (i == 0 or lit[i] or gap[i]):
-                    nlit[i + 1] = True
-        lit, gap = nlit, ngap
-        # It must end on a translated character.
-        if lit[n]:
+            # It may start or end the quote, in whole or in part.
+            if q in item or any(item.startswith(q[i:]) for i in at):
+                return True
+            number = re.compile(_DIGITS.sub("[0-9]+", re.escape(item)))
+            renumbered = {m.end() for i in at if (m := number.match(q, i))} - {n}
+            at = (
+                {i + len(item) for i in at if q.startswith(item, i)}
+                | renumbered
+                | {len(item) - k for k in range(len(item)) if q.startswith(item[k:])}
+            )
+        if n in at:
             return True
     return False
 
@@ -127,23 +158,47 @@ async def _paragraph_math(conn: aiosqlite.Connection, pcid: int,
     return {p.key: list(p.math) for p in build_paragraphs(got[0])}
 
 
+async def _html_copies(conn: aiosqlite.Connection, pcid: int,
+                       ) -> dict[str, tuple[str, ...] | None]:
+    """What the paper's HTML placeholders stand for, by their paragraph's
+    text hash (``copies_by_hash``); empty when it has no rendered HTML."""
+    async with conn.execute(
+        "SELECT html_path FROM paper_content WHERE id = ?", (pcid,),
+    ) as cur:
+        row = await cur.fetchone()
+    if row is None or not row[0]:
+        return {}
+
+    def read() -> dict[str, tuple[str, ...] | None]:
+        return copies_by_hash(Path(str(row[0])).read_text(encoding="utf-8"))
+
+    try:
+        return await asyncio.to_thread(read)
+    except (OSError, UnicodeDecodeError) as exc:
+        # Not known, so a quote that starts or ends in one counts as gone.
+        logger.warning("translation placeholders not read: paper=%s error=%s",
+                       pcid, f"{type(exc).__name__}: {exc}")
+        return {}
+
+
 class TranslationCheck:
-    """Reads a paper's cached translations (and PDF placeholder maps) once,
-    and judges its translation marks."""
+    """Reads a paper's placeholder maps (PDF and HTML) once, and judges its
+    translation marks against its cached translations."""
 
     def __init__(self, conn: aiosqlite.Connection, pcid: int) -> None:
         self._conn = conn
         self._pcid = pcid
         self._math: dict[str, list[str]] | None = None
+        self._copies: dict[str, tuple[str, ...] | None] | None = None
 
-    async def _text(self, key: str, lang: str) -> str | None:
+    async def _row(self, key: str, lang: str) -> tuple[str, str] | None:
         async with self._conn.execute(
-            "SELECT text FROM translations WHERE paper_content_id = ? "
+            "SELECT text, source_hash FROM translations WHERE paper_content_id = ? "
             "AND block_key = ? AND language = ?",
             (self._pcid, key, normalize_language(lang)),
         ) as cur:
             row = await cur.fetchone()
-        return str(row[0]) if row is not None else None
+        return (str(row[0]), str(row[1])) if row is not None else None
 
     async def status(self, m: dict[str, Any], base: str) -> str:
         """The status a translation mark should have, given the status its
@@ -152,16 +207,22 @@ class TranslationCheck:
         not)."""
         if not m["lang"] or not m["source_ref"] or base == "lost":
             return base
-        text = await self._text(m["source_ref"], m["lang"])
-        if text is None:
+        cached = await self._row(m["source_ref"], m["lang"])
+        if cached is None:
             return CHANGED if m["status"] == CHANGED else base
+        text, made_from = cached
         math: list[str] | None = None
+        copies: tuple[str, ...] | None = None
         if str(m["source_ref"]).startswith("p:"):
             if self._math is None:
                 self._math = await _paragraph_math(self._conn, self._pcid)
             math = self._math.get(m["source_ref"])
+        elif _PLACEHOLDER.search(text):
+            if self._copies is None:
+                self._copies = await _html_copies(self._conn, self._pcid)
+            copies = self._copies.get(made_from)
         live = [p for p in live_pieces(m["pieces"]) if not p.get("lost")]
-        found = all(in_translation(str(p.get("quote") or ""), text, math)
+        found = all(in_translation(str(p.get("quote") or ""), text, math, copies=copies)
                     for p in live)
         return base if found else CHANGED
 

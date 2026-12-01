@@ -1,12 +1,32 @@
 import json
+from pathlib import Path
 
 import pytest
 
+from paperhub.notes.html_copies import copies_by_hash
 from paperhub.notes.marks import MarkIn, create_mark, list_marks
 from paperhub.notes.store import list_blocks
 from paperhub.notes.translated import in_translation, recheck_translation_marks
+from paperhub.translation.placeholders import source_hash
 
 LANG = "繁體中文"
+
+# Shared with the reader (frontend/src/lib/marks/translatedWords.test.ts).
+CASES = json.loads((
+    Path(__file__).resolve().parents[3] / "frontend" / "src" / "lib"
+    / "__fixtures__" / "translated_words" / "cases.json"
+).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", CASES["html"], ids=lambda c: c["name"])
+def test_the_words_under_an_html_paragraph_as_the_reader_judges_them(case):
+    assert in_translation(case["quote"], case["text"], copies=case["copies"]) is case["found"]
+
+
+@pytest.mark.parametrize("case", CASES["pdf"], ids=lambda c: c["name"])
+def test_the_words_on_a_pdf_paragraph_as_the_reader_judges_them(case):
+    math = [c[1:-1] for c in case["copies"]]
+    assert in_translation(case["quote"], case["text"], math) is case["found"]
 
 
 @pytest.mark.parametrize(("quote", "text"), [
@@ -38,6 +58,28 @@ def test_in_translation_finds_a_real_quote(quote, text, math):
 
 def test_in_translation_with_the_map_rejects_other_math():
     assert in_translation("損失 $L_t$ 隨", "損失 ⟦0⟧ 隨", ["x^2"]) is False
+
+
+# How the reader reads a rendered paragraph (made up; pandoc's markup).
+COPIES_HTML = (
+    '<html><body><p><span id="phchunk-0"></span>The speed '
+    '<span class="math inline">BSL(vBSL)</span> grows<br />as in '
+    '<a href="#fig:a" data-reference="fig:a">1</a> <span class="citation"></span>'
+    '(<a class="citation">[12]</a>, <code>train()</code>).</p>'
+    '<ul><li><p>Where <span class="math inline">BSL(aBSL)</span> is small.</p></li></ul>'
+    '<p>Where <span class="math inline">BSL(bBSL)</span> is small.</p>'
+    '<p>Plain <em>words</em>.</p></body></html>'
+).replace("BSL", chr(92))
+
+
+def test_an_html_paragraphs_placeholders_are_read_as_the_reader_numbers_them():
+    by_hash = copies_by_hash(COPIES_HTML)
+    sent = "The speed ⟦0⟧ grows as in ⟦1⟧ (⟦2⟧, ⟦3⟧)."
+    # The empty citation is no placeholder; the paragraph's hash is its text's.
+    assert by_hash[source_hash(sent)] == ("$v$", "1", "[12]", "train()")
+    assert by_hash[source_hash("Plain words.")] == ()
+    # The same text with other formulas: which paragraph can't be told.
+    assert by_hash[source_hash("Where ⟦0⟧ is small.")] is None
 
 
 async def _paper(conn, tmp_path):
@@ -87,6 +129,52 @@ async def test_recheck_after_a_cache_rewrite(conn, tmp_path):
     await _cache(conn, "貓 ⟦0⟧ 坐著。")
     assert await recheck_translation_marks(conn, 1, ["h:0"], LANG) == [m["id"]]
     assert (await list_marks(conn, 1))[0]["status"] == "ok"
+
+
+async def _formula_mark(conn, tmp_path, quote, html, text, made_from):
+    """A mark on a translation that starts with a formula, judged again."""
+    c = await _paper(conn, tmp_path)
+    (tmp_path / "source.html").write_text(html, encoding="utf-8")
+    await conn.execute(
+        "INSERT INTO translations (paper_content_id, block_key, language, source_hash, "
+        "memory_hash, text, model) VALUES (1, 'h:0', ?, ?, 'm', ?, 'x')",
+        (LANG, source_hash(made_from), text))
+    await conn.commit()
+    await create_mark(conn, MarkIn(
+        paper_content_id=1, kind="highlight", color="green", view="html",
+        pieces=[{"quote": quote, "orig": "The speed $v$ grows.", "lang": LANG,
+                 "source_ref": "h:0", "chunk_start": c, "chunk_end": c}],
+        lang=LANG, source_ref="h:0", section_key="Intro"))
+    await recheck_translation_marks(conn, 1, ["h:0"], LANG)
+    return (await list_marks(conn, 1))[0]["status"]
+
+
+SPEED = ('<html><body><p><span id="phchunk-0"></span>The speed '
+         f'<span class="math inline">{chr(92)}(v{chr(92)})</span> grows.</p></body></html>')
+SENT = "The speed ⟦0⟧ grows."
+
+
+@pytest.mark.parametrize(("quote", "html", "made_from", "status"), [
+    ("$v$ 的速度", SPEED, SENT, "ok"),
+    # Another formula, or the formula's paragraph is another one now.
+    ("$w$ 的速度", SPEED, SENT, "translation_changed"),
+    ("$v$ 的速度", SPEED.replace("(v", "(w"), SENT, "translation_changed"),
+    # The text translated isn't in this render: not known, so not there.
+    ("$v$ 的速度", SPEED, "Another ⟦0⟧ paragraph.", "translation_changed"),
+])
+async def test_recheck_of_a_quote_that_starts_with_a_formula(
+        conn, tmp_path, quote, html, made_from, status):
+    assert await _formula_mark(
+        conn, tmp_path, quote, html, "⟦0⟧ 的速度增加。", made_from) == status
+
+
+async def test_recheck_without_the_rendered_html_says_not_there(conn, tmp_path):
+    c = await _formula_mark(conn, tmp_path, "$v$ 的速度", SPEED, "⟦0⟧ 的速度增加。", SENT)
+    assert c == "ok"
+    (tmp_path / "source.html").unlink()
+    [m] = await recheck_translation_marks(conn, 1, ["h:0"], LANG)
+    assert (await list_marks(conn, 1))[0]["id"] == m
+    assert (await list_marks(conn, 1))[0]["status"] == "translation_changed"
 
 
 async def _cross_filed(conn, tmp_path):

@@ -98,6 +98,12 @@ function mathSource(el: Element): string {
   return el.textContent ?? "";
 }
 
+/** What an element reads as: a formula's `$TeX$` ("" when its source can't
+ * be read), anything else's text. */
+export function readingOf(el: Element): string {
+  return el.matches(MATH) ? texText(mathSource(el)) : normaliseText(buildTextIndexIn(el).text);
+}
+
 /** A run of the index: a text node, or a math element read as one unit. */
 type Unit = { node: Text; math: null; block: Element } | { node: null; math: Element; block: Element };
 
@@ -385,14 +391,28 @@ function commonPrefix(a: string, b: string): number {
   return n;
 }
 
+/** Whether `[start, end)` of an index takes part of a formula. */
+export function cutsFormula(index: TextIndex, start: number, end: number): boolean {
+  const inside = (i: number) => i < index.text.length && mathOf(index, i) !== null && index.offsetOf[i]! > 0;
+  return inside(start) || inside(end);
+}
+
 /** Where a stored piece is in the document now: its quote (blind to
  * whitespace), the repeat whose context matches best, then the one nearest
- * its chunk. Null when the quote is not in the paper. */
-export function findPiece(index: TextIndex, piece: MarkPiece, chunks: ChunkMap | null): Range | null {
+ * its chunk. Null when the quote is not in the paper. `whole`: never a
+ * place that takes part of a formula. */
+export function findPiece(
+  index: TextIndex,
+  piece: MarkPiece,
+  chunks: ChunkMap | null,
+  { whole = false }: { whole?: boolean } = {},
+): Range | null {
   const quote = normaliseText(typeof piece.quote === "string" ? piece.quote : "");
   if (!quote) return null;
   const starts: number[] = [];
-  for (let s = index.text.indexOf(quote); s >= 0; s = index.text.indexOf(quote, s + 1)) starts.push(s);
+  for (let s = index.text.indexOf(quote); s >= 0; s = index.text.indexOf(quote, s + 1)) {
+    if (!whole || !cutsFormula(index, s, s + quote.length)) starts.push(s);
+  }
   if (!starts.length) return null;
   const prefix = normaliseText(typeof piece.prefix === "string" ? piece.prefix : "");
   const suffix = normaliseText(typeof piece.suffix === "string" ? piece.suffix : "");

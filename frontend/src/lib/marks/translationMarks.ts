@@ -15,15 +15,17 @@
  * translation; otherwise the paragraph shows a 文 marker. */
 import {
   buildTextIndexIn,
+  cutsFormula,
   findPiece,
   rangeAt,
   rangeSpan,
+  readingOf,
   selectionToPieces,
   type ChunkMap,
   type HtmlPiece,
   type TextIndex,
 } from "@/lib/marks/anchor";
-import { PROTECTED_SELECTOR, TR_CLASS, TR_LANG_ATTR } from "@/lib/htmlTranslation";
+import { PROTECTED_SELECTOR, protectedIn, TR_CLASS, TR_COPY_ATTR, TR_LANG_ATTR } from "@/lib/htmlTranslation";
 import { sameLanguage } from "@/lib/language";
 import type { Mark, MarkPiece } from "@/types/notes";
 
@@ -171,12 +173,13 @@ export function sourceParagraph(index: TextIndex, piece: MarkPiece, chunks: Chun
 }
 
 /** Where a piece's words are in a translation (null: not there — the
- * paragraph was translated again since). Judged as the server does
- * (`notes/translated.in_translation`): blind to spacing, and under an HTML
- * paragraph (`box`, its translation) a formula, reference or code it carries
- * stands for any text between the piece's own words. A copied formula reads
- * as its TeX or as nothing depending on whether MathJax had typeset it, and
- * a re-render renumbers references: neither is a change. */
+ * paragraph was translated again since). The server judges by the same rule
+ * (`notes/translated.py`, which explains it), and both are tested with
+ * `lib/__fixtures__/translated_words`: blind to spacing, a formula whole or
+ * not at all. Under an HTML paragraph (`box`, its translation), each copied
+ * formula, reference or code holds what it copies: a copied formula itself
+ * reads as its TeX or as nothing, depending on whether MathJax had typeset
+ * it. */
 export function findInTranslation(index: TextIndex, piece: MarkPiece, box?: Element): Range | null {
   const exact = findPiece(
     index,
@@ -186,12 +189,15 @@ export function findInTranslation(index: TextIndex, piece: MarkPiece, box?: Elem
       suffix: typeof piece.tr_suffix === "string" ? piece.tr_suffix : "",
     },
     null,
+    { whole: true },
   );
-  const quote = (piece.quote ?? "").replace(/\s+/g, "");
+  const quote = unspaced(piece.quote ?? "");
   if (exact || !quote) return exact;
   const near = typeof piece.tr_start === "number" ? piece.tr_start : 0;
-  return findUnspaced(index, quote, near) ?? (box ? findAroundCopies(box.querySelector(TR_INNER) ?? box, quote, near) : null);
+  return findUnspaced(index, quote, near) ?? (box ? findWithCopies(box, quote, near) : null);
 }
+
+const unspaced = (text: string) => text.replace(/\s+/g, "");
 
 /** The words (`quote`, unspaced) in an index, blind to its spaces: the place
  * nearest `near`. */
@@ -203,65 +209,111 @@ function findUnspaced(index: TextIndex, quote: string, near: number): Range | nu
     at.push(i);
     text += index.text[i]!;
   }
+  const end = (s: number) => at[s + quote.length - 1]! + 1;
   let best = -1;
   for (let s = text.indexOf(quote); s >= 0; s = text.indexOf(quote, s + 1)) {
+    if (cutsFormula(index, at[s]!, end(s))) continue;
     if (best < 0 || Math.abs(at[s]! - near) < Math.abs(at[best]! - near)) best = s;
   }
-  return best < 0 ? null : rangeAt(index, at[best]!, at[best + quote.length - 1]! + 1);
+  return best < 0 ? null : rangeAt(index, at[best]!, end(best));
 }
 
-/** The words (`quote`, unspaced) in a translation whose copied inline
- * content (formulas, references, code) stands for any of the quote's text
- * between its words: it starts and ends on translated characters. */
-function findAroundCopies(root: Element, quote: string, near: number): Range | null {
-  // Each translated character and its place; null: copied content.
-  const chars: ({ node: Text; at: number; c: string } | null)[] = [];
+/** One translated character, or a copy and what it holds (null: can't be
+ * read). */
+type Item = { node: Text; at: number; c: string } | { copy: Element; holds: string | null };
+
+/** A translation's characters and copies, in order, spaces left out. */
+function itemsOf(box: Element): Item[] {
+  const source = sourceOf(box);
+  const copied = source ? protectedIn(source) : [];
+  const reading = (el: Element): string | null => {
+    const n = el.getAttribute(TR_COPY_ATTR);
+    const from = n === null ? undefined : copied[Number(n)];
+    const text = (from?.nodeType === 1 && readingOf(from as Element)) || readingOf(el);
+    return unspaced(text) || null;
+  };
+  const items: Item[] = [];
   const visit = (el: Element) => {
     for (const n of Array.from(el.childNodes)) {
       if (n.nodeType === 3) {
         const node = n as Text;
         for (let at = 0; at < node.data.length; at++) {
-          if (!/\s/.test(node.data[at]!)) chars.push({ node, at, c: node.data[at]! });
+          if (!/\s/.test(node.data[at]!)) items.push({ node, at, c: node.data[at]! });
         }
       } else if (n.nodeType === 1 && !(n as Element).matches(BOX_SKIP)) {
-        if ((n as Element).matches(`${PROTECTED_SELECTOR}, mjx-container, math`)) chars.push(null);
-        else visit(n as Element);
+        const child = n as Element;
+        if (child.matches(`${PROTECTED_SELECTOR}, mjx-container, math`)) items.push({ copy: child, holds: reading(child) });
+        else visit(child);
       }
     }
   };
-  visit(root);
-  if (!chars.includes(null)) return null;
-  // `words[i]` / `copy[i]`: where a match of the quote's first i characters
-  // that ends here starts (-1: none), its last item a character / a copy.
-  const n = quote.length;
-  let words = new Array<number>(n + 1).fill(-1);
-  let copy = new Array<number>(n + 1).fill(-1);
+  visit(box.querySelector(TR_INNER) ?? box);
+  return items;
+}
+
+const isFormula = (text: string) => text.length > 2 && text.startsWith("$") && text.endsWith("$");
+
+/** Where the quote may go on after a copy at `i` that can't be read: nothing,
+ * one formula, or other text (never both). */
+function afterUnread(q: string, i: number): number[] {
+  if (q[i] === "$") {
+    const end = q.indexOf("$", i + 1);
+    return end < 0 ? [i] : [i, end + 1];
+  }
+  const end = q.indexOf("$", i);
+  return Array.from({ length: (end < 0 ? q.length : end) - i + 1 }, (_, k) => i + k);
+}
+
+/** The words (`q`, unspaced) in a translation with copies, each holding its
+ * own content (see `findInTranslation`): the place nearest `near`. */
+function findWithCopies(box: Element, q: string, near: number): Range | null {
+  const items = itemsOf(box);
+  if (!items.some((x) => "copy" in x)) return null;
+  // Where a match of the quote's first `i` characters that ends here starts.
+  let now = new Map<number, number>();
   let best: [number, number] | null = null;
-  chars.forEach((x, end) => {
-    const nextWords = new Array<number>(n + 1).fill(-1);
-    const nextCopy = new Array<number>(n + 1).fill(-1);
-    if (x === null) {
-      let start = -1;
-      for (let i = 1; i <= n; i++) {
-        start = Math.max(start, words[i]!, copy[i]!);
-        nextCopy[i] = start;
+  items.forEach((item, at) => {
+    const next = new Map<number, number>();
+    const add = (i: number, start: number) => {
+      if (i < q.length) next.set(i, Math.max(next.get(i) ?? -1, start));
+      else if (!best || Math.abs(start - near) < Math.abs(best[0] - near)) best = [start, at];
+    };
+    if (!("copy" in item)) {
+      for (const [i, start] of now) if (q[i] === item.c) add(i + 1, start);
+      if (q[0] === item.c) add(1, at);
+    } else if (item.holds === null) {
+      // It can't end a quote.
+      for (const [i, start] of now) for (const j of afterUnread(q, i)) if (j < q.length) add(j, start);
+    } else if (isFormula(item.holds)) {
+      for (const [i, start] of now) {
+        add(i, start); // left out of the quote: it couldn't be read then
+        if (q.startsWith(item.holds, i)) add(i + item.holds.length, start);
       }
+      if (q.startsWith(item.holds)) add(item.holds.length, at);
     } else {
-      for (let i = 0; i < n; i++) {
-        if (quote[i] === x.c) nextWords[i + 1] = i === 0 ? end : Math.max(words[i]!, copy[i]!);
+      // Text: it may start or end the quote, in whole or in part, and
+      // between its words be numbered differently.
+      const { holds } = item;
+      const number = new RegExp(holds.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[0-9]+/g, "[0-9]+"), "y");
+      for (const [i, start] of now) {
+        if (q.startsWith(holds, i)) add(i + holds.length, start);
+        else if (holds.startsWith(q.slice(i))) add(q.length, start);
+        number.lastIndex = i;
+        if (number.test(q) && number.lastIndex < q.length) add(number.lastIndex, start);
       }
+      if (holds.includes(q)) add(q.length, at);
+      for (let k = 0; k < holds.length; k++) if (q.startsWith(holds.slice(k))) add(holds.length - k, at);
     }
-    words = nextWords;
-    copy = nextCopy;
-    const start = words[n]!;
-    if (start >= 0 && (!best || Math.abs(start - near) < Math.abs(best[0] - near))) best = [start, end];
+    now = next;
   });
   if (!best) return null;
-  const first = chars[best[0]]!;
-  const last = chars[best[1]]!;
-  const range = root.ownerDocument.createRange();
-  range.setStart(first.node, first.at);
-  range.setEnd(last.node, last.at + 1);
+  const first = items[best[0]]!;
+  const last = items[best[1]]!;
+  const range = box.ownerDocument.createRange();
+  if ("copy" in first) range.setStartBefore(first.copy);
+  else range.setStart(first.node, first.at);
+  if ("copy" in last) range.setEndAfter(last.copy);
+  else range.setEnd(last.node, last.at + 1);
   return range;
 }
 
