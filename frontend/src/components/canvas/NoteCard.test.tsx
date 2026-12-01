@@ -14,7 +14,7 @@ import {
   useMarkNavStore,
   type ClientRect,
 } from "@/store/markNav";
-import { sawWords, useTrWordsStore } from "@/lib/marks/trWords";
+import { lookedForOriginal, sawWords, useTrWordsStore } from "@/lib/marks/trWords";
 import { resetMarkOps, useMarksStore } from "@/store/marks";
 import { useNotesPaneStore } from "@/store/notesPane";
 import { clearPendingNoteOps, pendingNoteOps, useNotesStore } from "@/store/notes";
@@ -445,7 +445,7 @@ describe("the note card", () => {
 
 describe("a mark whose translated words are gone", () => {
   const changed = () => mark("mk_1", "q1", { lang: "繁體中文", view: "html", status: "translation_changed" });
-  beforeEach(() => useTrWordsStore.setState({ seen: {} }));
+  beforeEach(() => useTrWordsStore.setState({ seen: {}, looked: {} }));
 
   it("says so once, keeps the marked translation, and offers no switch", async () => {
     seed([changed(), mark("mk_3", "q3")]);
@@ -461,6 +461,24 @@ describe("a mark whose translated words are gone", () => {
       expect(offer.dataset.state).toBe("closed");
       expect(offer.hasAttribute("inert")).toBe(true);
     }
+  });
+
+  it("doesn't say the original is shown when a reader has looked and it isn't in the paper", async () => {
+    const m = changed();
+    seed([m, mark("mk_3", "q3")]);
+    useTranslationStore.setState({ enabledByPaper: { 3: false }, language: "English" });
+    const card = await openCard();
+    const state = (id: string) => within(card).queryByTestId(id)?.closest<HTMLElement>("[data-state]")?.dataset.state;
+    expect([state("note-card-changed"), state("note-card-kept")]).toEqual(["open", undefined]);
+    act(() => lookedForOriginal(m, false));
+    expect([state("note-card-changed"), state("note-card-kept")]).toEqual(["closed", "open"]);
+    expect(within(card).getByTestId("note-card-kept")).toHaveTextContent(
+      "Translation changed: these words are no longer in the 繁中 translation. Your quote is kept.",
+    );
+    // Still no offer to turn translation on.
+    expect(state("note-card-translation")).toBe("closed");
+    act(() => lookedForOriginal(m, true));
+    expect([state("note-card-changed"), state("note-card-kept")]).toEqual(["open", "closed"]);
   });
 
   it("trades the notice for the offer once its words are found again", async () => {

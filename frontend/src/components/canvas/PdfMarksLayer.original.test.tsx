@@ -9,7 +9,7 @@ import { PdfMarksPage } from "@/components/canvas/PdfMarksLayer";
 import { PdfTranslationLayer, PdfTranslationPage } from "@/components/canvas/PdfTranslationLayer";
 import { PdfMarksProvider, usePdfMarks } from "@/components/canvas/usePdfMarks";
 import { listPaperBlocks, translateBlocks } from "@/lib/api";
-import { sawWords, useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
+import { sawWords, useTrWordsStore, wordsGone, wordsState } from "@/lib/marks/trWords";
 import { useCanvasStore } from "@/store/canvas";
 import { markAnchor, useMarkNavStore } from "@/store/markNav";
 import { useMarksStore } from "@/store/marks";
@@ -65,9 +65,21 @@ function trMark(id: string, over: Partial<Mark> = {}): Mark {
   });
 }
 
-function Reader({ language = LANG, enabled = false }: { language?: string; enabled?: boolean }) {
+const PARAS = [PARA];
+
+function Reader({
+  language = LANG,
+  enabled = false,
+  paragraphs = PARAS,
+  known = true,
+}: {
+  language?: string;
+  enabled?: boolean;
+  paragraphs?: PdfParagraph[];
+  known?: boolean;
+}) {
   const readerRef = useRef<HTMLDivElement>(null);
-  const { ctx, popover } = usePdfMarks({ paperId: 3, readerRef, paragraphs: [PARA] });
+  const { ctx, popover } = usePdfMarks({ paperId: 3, readerRef, paragraphs });
   const size = { width: 600, height: 800 };
   return (
     <div>
@@ -79,7 +91,8 @@ function Reader({ language = LANG, enabled = false }: { language?: string; enabl
             fullPaper={false}
             enabled={enabled}
             readerRef={readerRef}
-            paragraphs={[PARA]}
+            paragraphs={paragraphs}
+            paragraphsKnown={known}
           >
             {[1, 2].map((n) => (
               <div key={n} className="react-pdf__Page" data-page-number={n} data-testid={`page-${n}`}>
@@ -129,7 +142,7 @@ const ok = (text: string) => (req: TranslateRequest) =>
 
 beforeEach(() => {
   toastFn.mockReset();
-  useTrWordsStore.setState({ seen: {} });
+  useTrWordsStore.setState({ seen: {}, looked: {} });
   resetStores([trMark("mt")]);
   vi.mocked(listPaperBlocks).mockResolvedValue(BLOCKS);
   vi.mocked(translateBlocks).mockReset().mockReturnValue(new Promise(() => undefined));
@@ -153,7 +166,7 @@ function passOver() {
   fireEvent.pointerLeave(screen.getByTestId("page-1"));
 }
 
-async function open(props: { language?: string; enabled?: boolean } = {}) {
+async function open(props: Parameters<typeof Reader>[0] = {}) {
   const r = render(<Reader {...props} />);
   await act(() => new Promise<void>((res) => requestAnimationFrame(() => res())));
   return r;
@@ -223,6 +236,45 @@ describe("a mark whose translated words are gone, on a PDF", () => {
     await act(() => new Promise<void>((res) => requestAnimationFrame(() => res())));
     expect(useTrWordsStore.getState().seen).toEqual({});
     expect(drawn()).toHaveLength(0);
+  });
+});
+
+describe("what the PDF reader says about the original paragraph", () => {
+  const NO_PARAS: PdfParagraph[] = [];
+
+  it("found; not found; and without geometry, not found either", async () => {
+    const here = trMark("mt");
+    const lost = trMark("ml");
+    lost.pieces = [{ ...lost.pieces[0]!, orig: "Not in this paper." }];
+    act(() => resetStores([here, lost]) as unknown as void);
+    const first = await open();
+    expect([wordsState(here), wordsState(lost)]).toEqual(["original", "kept"]);
+    first.unmount();
+    await open({ paragraphs: [{ ...PARA, fragments: [] }] });
+    expect(wordsState(here)).toBe("kept");
+    expect(drawn()).toHaveLength(0);
+  });
+
+  it("nothing while the paragraphs aren't loaded (or failed to); a paper without any, once they are", async () => {
+    const m = trMark("mt");
+    const { rerender } = await open({ paragraphs: NO_PARAS, known: false });
+    expect(useTrWordsStore.getState().looked).toEqual({});
+    expect(wordsState(m)).toBe("original");
+    rerender(<Reader paragraphs={NO_PARAS} known />);
+    expect(wordsState(m)).toBe("kept");
+    rerender(<Reader paragraphs={PARAS} known />);
+    expect(wordsState(m)).toBe("original");
+  });
+
+  it("opening it waits for them, and says nothing it doesn't know", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { rerender } = await open({ paragraphs: NO_PARAS, known: false });
+    act(() => void useTranslationStore.getState().showMark("mt"));
+    act(() => void vi.advanceTimersByTime(2 * REVEAL_SETTLE_MS));
+    expect(toastFn).not.toHaveBeenCalled();
+    rerender(<Reader paragraphs={PARAS} known />);
+    await waitFor(() => expect(toastFn.mock.calls).toEqual([[ON_ORIGINAL, { id: "tr-unshown" }]]));
+    expect(drawn()).toHaveLength(4);
   });
 });
 

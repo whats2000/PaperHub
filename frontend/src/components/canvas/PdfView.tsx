@@ -52,6 +52,9 @@ export interface PdfTranslationOptions {
   fullPaper: boolean;
   /** Paragraphs the caller already fetched; omitted → the layer fetches. */
   paragraphs?: PdfParagraph[];
+  /** `paragraphs` is what the paper has, not a stand-in for a list still
+   * loading or one that failed to load. */
+  paragraphsKnown?: boolean;
   /** Bumped to re-translate the in-view stale paragraphs. */
   retranslateNonce?: number;
   /** Whether an in-view translation predates the current terminology. */
@@ -404,6 +407,7 @@ export function PdfView({
         fullPaper={translation?.fullPaper ?? false}
         enabled={translation?.enabled ?? false}
         paragraphs={translation?.paragraphs}
+        paragraphsKnown={translation?.paragraphsKnown}
         retranslateNonce={translation?.retranslateNonce}
         onStaleChange={translation?.onStaleChange}
         retryFailedNonce={translation?.retryFailedNonce}

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { buildTextIndexIn } from "@/lib/marks/anchor";
 import { findInTranslation, sourceParagraph, translationIndex } from "@/lib/marks/translationMarks";
-import { sawWords, useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
+import { lookedForOriginal, sawWords, useTrWordsStore, wordsGone, wordsState } from "@/lib/marks/trWords";
 import type { Mark, MarkPiece } from "@/types/notes";
 
 function mark(over: Partial<Mark> = {}): Mark {
@@ -25,7 +25,7 @@ function mark(over: Partial<Mark> = {}): Mark {
   };
 }
 
-beforeEach(() => useTrWordsStore.setState({ seen: {} }));
+beforeEach(() => useTrWordsStore.setState({ seen: {}, looked: {} }));
 
 describe("wordsGone", () => {
   it("is what the server stored, until a translation of the paragraph is seen", () => {
@@ -65,6 +65,49 @@ describe("wordsGone", () => {
     const lost = mark({ status: "lost" });
     sawWords(lost, false);
     expect(wordsGone(lost)).toBe(false);
+  });
+});
+
+describe("wordsState", () => {
+  const flagged = (over: Partial<Mark> = {}) => mark({ status: "translation_changed", ...over });
+
+  it("is on the original before any reader has looked, and once one has found it", () => {
+    expect(wordsState(flagged())).toBe("original");
+    lookedForOriginal(flagged(), true);
+    expect(wordsState(flagged())).toBe("original");
+  });
+
+  it("is kept in the note only, once a reader has looked and not found the paragraph, until one does", () => {
+    lookedForOriginal(flagged(), false);
+    expect(wordsState(flagged())).toBe("kept");
+    lookedForOriginal(flagged(), true);
+    expect(wordsState(flagged())).toBe("original");
+  });
+
+  it("is there while the words are, whatever was looked for", () => {
+    lookedForOriginal(mark(), false);
+    expect(wordsState(mark())).toBe("there");
+    sawWords(mark(), false);
+    expect(wordsState(mark())).toBe("kept");
+    sawWords(mark(), true);
+    expect(wordsState(mark())).toBe("there");
+  });
+
+  it("never carries over to another mark, another paper, another view or other pieces", () => {
+    lookedForOriginal(flagged(), false);
+    const piece = mark().pieces[0]!;
+    for (const other of [
+      flagged({ id: "mu" }),
+      flagged({ paper_content_id: 4 }),
+      flagged({ view: "pdf" }),
+      flagged({ pieces: [{ ...piece, orig: "Another paragraph." }] }),
+      flagged({ pieces: [{ ...piece, quote: "別的字" }] }),
+      flagged({ pieces: [piece, { ...piece, quote: "多一段" }] }),
+    ]) {
+      expect(wordsState(other)).toBe("original");
+    }
+    // A restyle, or a new number of the same paragraph, is the same question.
+    expect(wordsState(flagged({ style: "bar", color: null, source_ref: "h:9" }))).toBe("kept");
   });
 });
 

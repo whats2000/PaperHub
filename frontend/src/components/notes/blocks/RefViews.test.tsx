@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { sawWords, useTrWordsStore } from "@/lib/marks/trWords";
+import { lookedForOriginal, sawWords, useTrWordsStore } from "@/lib/marks/trWords";
 import { useMarksStore } from "@/store/marks";
 import type { Mark } from "@/types/notes";
 
@@ -172,7 +172,7 @@ describe("a quote marked on a translation", () => {
   });
 
   beforeEach(() => {
-    useTrWordsStore.setState({ seen: {} });
+    useTrWordsStore.setState({ seen: {}, looked: {} });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -198,6 +198,28 @@ describe("a quote marked on a translation", () => {
     useMarksStore.setState({ marksByPaper: { 9: [marked("ok")] } });
     inNote(<PaperQuoteView id="b1" props={props({ ...tr, translationChanged: true })} />);
     expect(screen.queryByTestId("translation-changed-b1")).toBeNull();
+  });
+
+  it("doesn't say the original is marked once a reader has looked and it isn't in the paper", () => {
+    vi.useFakeTimers();
+    const KEPT = "Translation changed: these words are no longer in the 繁中 translation. Your quote is kept.";
+    const mark = marked("translation_changed");
+    useMarksStore.setState({ marksByPaper: { 9: [mark] } });
+    inNote(<PaperQuoteView id="b1" props={props(tr)} />);
+    expect(screen.getByTestId("translation-changed-b1")).toHaveTextContent(NOTICE);
+    act(() => lookedForOriginal(mark, false));
+    // The one closes as the other opens.
+    const row = (id: string) => screen.getByTestId(id).closest<HTMLElement>("[data-state]")!.dataset.state;
+    expect([row("translation-changed-b1"), row("translation-kept-b1")]).toEqual(["closed", "open"]);
+    act(() => void vi.advanceTimersByTime(250));
+    expect(screen.queryByTestId("translation-changed-b1")).toBeNull();
+    expect(screen.getByTestId("translation-kept-b1")).toHaveTextContent(KEPT);
+    expect(screen.getByText("預測代理的姿態")).toBeTruthy();
+    // Found later: as before.
+    act(() => lookedForOriginal(mark, true));
+    act(() => void vi.advanceTimersByTime(250));
+    expect(screen.getByTestId("translation-changed-b1")).toHaveTextContent(NOTICE);
+    expect(screen.queryByTestId("translation-kept-b1")).toBeNull();
   });
 
   it("leaves it to the note card for the mark the card is for, not for its other references", () => {

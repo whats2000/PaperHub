@@ -41,7 +41,8 @@
     "page": "第 {{page}} 页",
     "openInPaper": "在论文中打开",
     "openInPaperNamed": "在论文中打开：{{where}}",
-    "translationChanged": "译文已变更，论文上目前标的是原文。下面是你当时标记的译文。"
+    "translationChanged": "译文已变更，论文上目前标的是原文。下面是你当时标记的译文。",
+    "translationKept": "译文已变更：{{lang}}译文中已没有这段文字。你的引文仍保留。"
   },
   "math": {
     "edit": "点击以编辑 LaTeX",

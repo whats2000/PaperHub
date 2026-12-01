@@ -41,7 +41,8 @@
     "page": "第 {{page}} 頁",
     "openInPaper": "在論文中開啟",
     "openInPaperNamed": "在論文中開啟：{{where}}",
-    "translationChanged": "譯文已變更，論文上目前標的是原文。下面是你當時標記的譯文。"
+    "translationChanged": "譯文已變更，論文上目前標的是原文。下面是你當時標記的譯文。",
+    "translationKept": "譯文已變更：{{lang}}譯文中已沒有這段文字。你的引文仍保留。"
   },
   "math": {
     "edit": "點擊以編輯 LaTeX",

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 
 import { chunkMap } from "@/lib/marks/anchor";
 import { attachHtmlMarks, MK_STYLE_ID, type HtmlMarksHandle, type HtmlMarksOptions } from "@/lib/marks/htmlMarks";
-import { useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
+import { useTrWordsStore, wordsGone, wordsState } from "@/lib/marks/trWords";
 import type { Mark, MarkColorInfo } from "@/types/notes";
 
 const LANG = "繁體中文";
@@ -68,7 +68,7 @@ const box = (el: HTMLElement) => [el.style.left, el.style.top, el.style.width, e
 
 let rects: MockInstance<(this: Range) => DOMRectList>;
 beforeEach(() => {
-  useTrWordsStore.setState({ seen: {} });
+  useTrWordsStore.setState({ seen: {}, looked: {} });
   rects = vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
     const el = this.startContainer.nodeType === 1 ? (this.startContainer as Element) : this.startContainer.parentElement;
     if (el?.closest(".ph-tr")) return [new DOMRect(50, 100, 60, 20)] as unknown as DOMRectList;
@@ -232,6 +232,93 @@ describe("a mark whose translated words are gone", () => {
     expect(drawn(doc).map((el) => el.style.animation)).toEqual(["", ""]);
     vi.advanceTimersByTime(300);
     expect(doc.querySelectorAll(".ph-mk")).toHaveLength(2);
+  });
+});
+
+describe("what the reader says about the original paragraph", () => {
+  const nowhere = (id = "mt", over: Partial<Mark> = {}) => {
+    const m = gone(id, over);
+    m.pieces = [{ ...m.pieces[0]!, orig: "Not in this paper." }];
+    return m;
+  };
+  /** A paper in a window, with MathJax typesetting it. */
+  function typesetting(body: string) {
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument!;
+    doc.body.innerHTML = body;
+    const FrameRange = (frame.contentWindow as unknown as { Range: typeof Range }).Range;
+    FrameRange.prototype.getClientRects = () => [new DOMRect(50, 40, 300, 20)] as unknown as DOMRectList;
+    let finish!: () => void;
+    let fail!: (e: Error) => void;
+    const promise = new Promise<void>((ok, no) => {
+      finish = ok;
+      fail = no;
+    });
+    (frame.contentWindow as unknown as { MathJax: unknown }).MathJax = { startup: { promise } };
+    return { doc, finish, fail };
+  }
+  const settled = (doc: Document) => new Promise<void>((r) => doc.defaultView!.requestAnimationFrame(() => setTimeout(r, 0)));
+  afterEach(() => document.querySelectorAll("iframe").forEach((f) => f.remove()));
+
+  it("found, or not found, once it has looked", () => {
+    const here = gone();
+    const lost = nowhere("ml");
+    attach(makeDoc(), { marks: [here, lost] });
+    expect([wordsState(here), wordsState(lost)]).toEqual(["original", "kept"]);
+  });
+
+  it("nothing while the paper is still being typeset: not found is not final yet", async () => {
+    for (const how of ["finish", "fail"] as const) {
+      useTrWordsStore.setState({ seen: {}, looked: {} });
+      const t = typesetting("<p>Robots learn.</p>");
+      const lost = nowhere();
+      attach(t.doc, { marks: [lost] });
+      expect(useTrWordsStore.getState().looked).toEqual({});
+      expect(wordsState(lost)).toBe("original");
+      if (how === "finish") t.finish();
+      else t.fail(new Error("typesetting failed"));
+      await settled(t.doc);
+      await settled(t.doc);
+      expect(wordsState(lost)).toBe("kept");
+    }
+  });
+
+  it("looks again once typeset: a paragraph whose formulas could be read only then is found", async () => {
+    // Half typeset: the formula's source can't be read yet.
+    const t = typesetting('<p id="p2">We predict <span class="math inline"><mjx-container></mjx-container></span> ahead.</p>');
+    const m = gone();
+    m.pieces = [{ ...m.pieces[0]!, orig: "We predict $x$ ahead." }];
+    const h = attach(t.doc, { marks: [m] });
+    expect(h.shownAs("mt")).toBeNull();
+    expect(wordsState(m)).toBe("original");
+    t.doc.querySelector("mjx-container")!.innerHTML = '<annotation encoding="application/x-tex">x</annotation>';
+    t.finish();
+    await settled(t.doc);
+    await settled(t.doc);
+    expect(wordsState(m)).toBe("original");
+    expect(useTrWordsStore.getState().looked.mt!.found).toBe(true);
+    expect(marker(t.doc)!.hasAttribute("data-changed")).toBe(true);
+  });
+
+  it("goes back to found in a paper that holds it", () => {
+    const m = gone();
+    const empty = document.implementation.createHTMLDocument("paper");
+    empty.body.innerHTML = "<p>Robots learn.</p>";
+    attach(empty, { marks: [m] });
+    expect(wordsState(m)).toBe("kept");
+    attach(makeDoc(), { marks: [m] });
+    expect(wordsState(m)).toBe("original");
+  });
+
+  it("nothing of a mark it doesn't draw (a hidden colour); Show my marks off changes nothing", () => {
+    const m = nowhere();
+    attach(makeDoc(), { marks: [m], colors: COLORS.map((c) => ({ ...c, visible: c.color !== "purple" })) });
+    expect(wordsState(m)).toBe("original");
+    const here = gone("mh");
+    attach(makeDoc(), { marks: [here], visible: false });
+    expect(wordsState(here)).toBe("original");
+    expect(useTrWordsStore.getState().looked.mh!.found).toBe(true);
   });
 });
 

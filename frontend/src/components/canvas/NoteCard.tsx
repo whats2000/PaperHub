@@ -16,10 +16,10 @@ import { useTranslation } from "react-i18next";
 
 import { MarkStylePill } from "@/components/canvas/MarkStylePill";
 import { NoteEditor } from "@/components/notes/NoteEditor";
-import { TranslationChanged } from "@/components/notes/TranslationChanged";
+import { TranslationChanged, TranslationKept } from "@/components/notes/TranslationChanged";
 import { langShort, sameName, sectionLabel } from "@/components/notes/blocks/markProps";
 import { partsOfNote, type Part } from "@/components/notes/parts";
-import { readLook, useWordsGone } from "@/hooks/useMarkLook";
+import { readLook, useWordsState } from "@/hooks/useMarkLook";
 import { usePresence } from "@/hooks/usePresence";
 import { CARD_EDGE, NOTE_MIN_SIDE_PX, placeCard, type CardPlacement } from "@/lib/cardPlacement";
 import { sameLanguage } from "@/lib/language";
@@ -370,9 +370,9 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
   // ---- a mark on a translation whose words aren't on screen -----------
   const trEnabled = useTranslationStore((s) => !!s.enabledByPaper[paperId]);
   const trLanguage = useTranslationStore((s) => s.language);
-  // Its words are gone: it is on the original, so no translation is offered.
-  const changed = useWordsGone(mark?.id ?? "", false);
-  const trOff = !!mark?.lang && !changed && !(trEnabled && sameLanguage(trLanguage, mark.lang));
+  // With its words gone, no translation is offered.
+  const words = useWordsState(mark?.id ?? "", false);
+  const trOff = !!mark?.lang && words === "there" && !(trEnabled && sameLanguage(trLanguage, mark.lang));
 
   const onJump = useCallback((id: string) => jumpToMark(paperId, id), [paperId]);
   const editorCard = useMemo(
@@ -545,9 +545,12 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
           </div>
         </div>
         {mark?.lang && (
-          <TranslationChanged open={changed} testId="note-card-changed" className="mx-2.5 mb-1.5">
-            {shownOnOriginal(t)}
-          </TranslationChanged>
+          <>
+            <TranslationChanged open={words === "original"} testId="note-card-changed" className="mx-2.5 mb-1.5">
+              {shownOnOriginal(t)}
+            </TranslationChanged>
+            <TranslationKept open={words === "kept"} testId="note-card-kept" className="mx-2.5 mb-1.5" lang={mark.lang} />
+          </>
         )}
         {mark?.lang && (
           <div

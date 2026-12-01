@@ -27,7 +27,7 @@ import { bboxToRect, markerPageToPageNumber } from "@/lib/bboxHighlight";
 import { describeBreak, glidesBetween, placeCard, type CardPlacement } from "@/lib/cardPlacement";
 import { markParagraph, translationHolds } from "@/lib/marks/pdfOriginal";
 import { cardSelection, paragraphBlock } from "@/lib/marks/translationMarks";
-import { sawWords, wordsGone } from "@/lib/marks/trWords";
+import { lookedForOriginal, sawWords, wordsGone, wordsState } from "@/lib/marks/trWords";
 import { prefersReducedMotion } from "@/lib/motion";
 import { rangeBox } from "@/lib/rangeRects";
 import { sameLanguage } from "@/lib/language";
@@ -130,6 +130,9 @@ interface Props {
   readerRef: RefObject<HTMLElement | null>;
   /** Paragraphs already fetched by the caller; omitted → fetched here. */
   paragraphs?: PdfParagraph[];
+  /** `paragraphs` is what the paper has (false: it stands in for a list
+   * still loading, or one that failed to load). */
+  paragraphsKnown?: boolean;
   /** Bumped to re-translate the in-view stale paragraphs with current terminology. */
   retranslateNonce?: number;
   /** Whether an in-view translation predates the current terminology memory. */
@@ -161,6 +164,7 @@ export function PdfTranslationLayer({
   enabled,
   readerRef,
   paragraphs: givenParagraphs,
+  paragraphsKnown = true,
   retranslateNonce = 0,
   onStaleChange,
   retryFailedNonce = 0,
@@ -633,6 +637,11 @@ ${next.side}`;
       shown && marksVisible ? (trMarks ?? []).filter((m) => keyOf(m) === shown.key && sameLanguage(m.lang, language)) : [],
     [shown, trMarks, marksVisible, language, keyOf],
   );
+  // Whether each mark's paragraph is in the paper, with a place to draw it.
+  useLayoutEffect(() => {
+    if (cached === undefined || !paragraphsKnown) return;
+    for (const m of trMarks ?? []) lookedForOriginal(m, !!markParagraph(m, cached)?.fragments.length);
+  }, [trMarks, cached, paragraphsKnown]);
   // Whether each mark's words are in its paragraph's translation, as soon as
   // that is loaded (its card need not be open). A mark whose paragraph isn't
   // in the paper is not judged.
@@ -730,6 +739,8 @@ ${next.side}`;
       if (pinnedKey !== null && pinnedKeyRef.current === pinnedKey) close();
       const paragraph = markParagraph(mark, cachedRef.current ?? NO_PARAGRAPHS);
       const on = paragraph?.fragments.length ? paragraph : null;
+      // Its paragraphs are still on the way: nothing to say yet.
+      if (!on && wordsState(mark) !== "kept") return Date.now() - started >= REVEAL_WAIT_MS ? done() : false;
       const id = CSS.escape(mark.id);
       const el = readerRef.current?.querySelector<HTMLElement>(
         `${on ? `[data-pdf-marks] [data-mark="${id}"]` : `[data-tr-marker="${id}"]`}:not([data-leaving])`,

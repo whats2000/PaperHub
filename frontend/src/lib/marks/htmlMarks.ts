@@ -43,7 +43,7 @@ import {
 } from "@/lib/marks/translationMarks";
 import { barRadius, barSegments } from "@/lib/marks/barSpans";
 import { barPlace, shareParagraph, slice, type Share } from "@/lib/marks/shareParagraph";
-import { isLivePiece, sawWords, wordsGone } from "@/lib/marks/trWords";
+import { isLivePiece, lookedForOriginal, sawWords, wordsGone } from "@/lib/marks/trWords";
 import { colorHex, DEFAULT_PALETTE, kindAndStyle } from "@/lib/marks/palette";
 import type { Mark, MarkColor, MarkColorInfo, MarkPiece } from "@/types/notes";
 
@@ -519,6 +519,10 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
   let hot: string | null = null;
   let index: TextIndex | null = null;
   let detached = false;
+  // MathJax has typeset the paper (or failed, or isn't there): its reading
+  // text is final, so a paragraph not found isn't in it.
+  const typeset = (win as (Window & MathJaxStartup) | null)?.MathJax?.startup?.promise;
+  let textFinal = typeset === undefined;
   // A new chunk map re-places every mark (it is the hint among repeats).
   let chunkGen = 0;
   // Each translation mark's source paragraph, found once by its own text:
@@ -862,6 +866,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         place = "translation";
         const shown = shownPieces(m);
         const source = sourceFor(m, shown);
+        if (shown.length && (source || textFinal)) lookedForOriginal(m, source !== null);
         // Its words where they are on screen: all of them, or none (a piece
         // missing is a change of the whole mark).
         const box = source && sameLanguage(o.translation, m.lang) ? translationUnder(source, m.lang) : null;
@@ -1064,7 +1069,13 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
   });
   win?.addEventListener("resize", schedule);
   void doc.fonts?.ready.then(schedule).catch(() => undefined);
-  void (win as (Window & MathJaxStartup) | null)?.MathJax?.startup?.promise?.then(schedule).catch(() => undefined);
+  // Marks not found in the half-typeset text are looked for again.
+  const onTypeset = () => {
+    textFinal = true;
+    trChanged = true;
+    schedule();
+  };
+  void typeset?.then(onTypeset, onTypeset);
 
   theme();
   sync();

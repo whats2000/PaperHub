@@ -1,6 +1,10 @@
 /** The yellow notice of a mark whose translated words are gone: it opens and
- * closes with its height. */
+ * closes with its height. `TranslationKept` is the one for a mark whose
+ * original isn't marked either (a reader has looked: not in the paper). */
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import { langShort } from "@/components/notes/blocks/markProps";
 
 import { usePresence } from "@/hooks/usePresence";
 import { cn } from "@/lib/utils";
@@ -40,5 +44,25 @@ export function TranslationChanged({
         )}
       </div>
     </div>
+  );
+}
+
+export function TranslationKept({
+  lang,
+  ...props
+}: {
+  open: boolean;
+  testId: string;
+  className?: string;
+  lang: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <TranslationChanged {...props}>
+      {t("notes:ref.translationKept", {
+        defaultValue: "Translation changed: these words are no longer in the {{lang}} translation. Your quote is kept.",
+        lang: langShort(lang),
+      })}
+    </TranslationChanged>
   );
 }

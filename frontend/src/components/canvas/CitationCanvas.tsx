@@ -1204,6 +1204,8 @@ export function CitationCanvas({ standalone }: CitationCanvasProps = {}) {
                 translation={{
                   ...translationFor(effectivePaperId),
                   paragraphs: pdfParagraphs,
+                  // None given: the layer knows what it fetched itself.
+                  paragraphsKnown: pdfParagraphs === undefined || paragraphsReady !== null,
                   onParagraphsLoaded: (res) =>
                     onLayerParagraphs(effectivePaperId, res),
                 }}

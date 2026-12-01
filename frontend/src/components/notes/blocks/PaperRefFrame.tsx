@@ -10,8 +10,8 @@ import { useTranslation } from "react-i18next";
 import { ArrowUpRight, FileText, Languages, Quote, Unlink } from "lucide-react";
 
 import { MarkStylePill } from "@/components/canvas/MarkStylePill";
-import { TranslationChanged } from "@/components/notes/TranslationChanged";
-import { useMarkGone, useMarkLook, useWordsGone } from "@/hooks/useMarkLook";
+import { TranslationChanged, TranslationKept } from "@/components/notes/TranslationChanged";
+import { useMarkGone, useMarkLook, useWordsState } from "@/hooks/useMarkLook";
 import { cn } from "@/lib/utils";
 import { truncatedTitle } from "@/lib/truncatedTitle";
 import { useCanvasStore } from "@/store/canvas";
@@ -59,7 +59,9 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
   // The card's clicked reference, or (the pane) the mark under the pointer.
   const target = card ? !!props.markId && card.markId === props.markId : hovered;
   const jumper = card && props.markId && !target ? card : null;
-  const translationChanged = useWordsGone(props.markId, props.translationChanged);
+  // The note card says it itself for the mark it is for.
+  const words = useWordsState(props.markId, props.translationChanged);
+  const notice = card && target ? "there" : words;
   const several = pieces.length > 1;
   // Before the number of pieces, in what comes before it (it never starts
   // a line). The margins are the row's gap, on this side of the dot.
@@ -171,18 +173,21 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
           )}
         </div>
       )}
-      {/* The note card says it itself for the mark it is for. */}
       {!props.anchorLost && props.lang && (
-        <TranslationChanged
-          open={translationChanged && !(card && target)}
-          testId={`translation-changed-${blockId}`}
-          className="mt-1"
-        >
-          {t(
-            "notes:ref.translationChanged",
-            "The translation has changed, so the original is marked in the paper. Below is the translation you marked.",
-          )}
-        </TranslationChanged>
+        <>
+          <TranslationChanged open={notice === "original"} testId={`translation-changed-${blockId}`} className="mt-1">
+            {t(
+              "notes:ref.translationChanged",
+              "The translation has changed, so the original is marked in the paper. Below is the translation you marked.",
+            )}
+          </TranslationChanged>
+          <TranslationKept
+            open={notice === "kept"}
+            testId={`translation-kept-${blockId}`}
+            className="mt-1"
+            lang={props.lang}
+          />
+        </>
       )}
       {!props.anchorLost && props.piecesLost > 0 && (
         <div className="mt-1 inline-flex items-center gap-1 rounded-md border border-dashed border-amber-500/60 bg-amber-500/10 px-2 py-0.5 font-sans text-[11px] text-amber-700 dark:text-amber-300">
