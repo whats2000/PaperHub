@@ -47,7 +47,8 @@ describe("barPlace", () => {
   });
 
   it("keeps off the panel's edge, which the resize handle covers, while there is room", () => {
-    expect(places(12)[0]).toBe(6);
+    // The second goes just behind the text rather than under the handle.
+    expect(places(12).slice(0, 2)).toEqual([6, 11]);
     expect(places(26)).toEqual([16, 11, 6, 21]);
   });
 
