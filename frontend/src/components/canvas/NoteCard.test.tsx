@@ -20,6 +20,7 @@ import { clearPendingNoteOps, pendingNoteOps, useNotesStore } from "@/store/note
 import { useTranslationStore } from "@/store/translation";
 import type { Mark, NoteBlock } from "@/types/notes";
 import { undo } from "@tiptap/pm/history";
+import { NodeSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
 vi.mock("@/lib/api", async (orig) => ({
@@ -961,5 +962,119 @@ describe("a mark filed in another paper's note (H5b.1 drag to note)", () => {
     act(() => activateMark(3, "mk_1"));
     expect(useMarkNavStore.getState().card).toMatchObject({ paperId: 3, markId: "mk_1" });
     expect(useNotesPaneStore.getState().request).toBeNull();
+  });
+});
+
+describe("Escape in the note card", () => {
+  // As a floating layer of the note's editor does (BlockNote's toolbar,
+  // open though it shows nothing): it hears Escape on the document.
+  let heard: string[] = [];
+  const taker = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    heard.push((e.target as HTMLElement).tagName);
+    e.stopPropagation();
+  };
+  beforeEach(() => {
+    heard = [];
+    document.addEventListener("keydown", taker);
+  });
+  afterEach(() => document.removeEventListener("keydown", taker));
+
+  const isOpen = () => useMarkNavStore.getState().card !== null;
+  const buttons: [string, (card: HTMLElement) => HTMLElement][] = [
+    ["the pill", (c) => within(c).getByTestId("note-card-color")],
+    ["the trash", (c) => within(c).getByRole("button", { name: "Delete this mark" })],
+    ["the close button", (c) => within(c).getByRole("button", { name: "Close" })],
+    ["another note of the section", (c) => within(c).getByTestId("note-card-part-d2")],
+  ];
+
+  it.each(buttons)("on %s closes the card, though the editor's layer would take it; the focus is let go", async (_name, find) => {
+    seed();
+    const card = await openCard();
+    const el = find(card);
+    el.focus();
+    expect(el).toHaveFocus();
+    fireEvent.keyDown(el, { key: "Escape" });
+    expect(isOpen()).toBe(false);
+    expect(heard).toEqual([]);
+    await waitFor(() => expect(screen.queryByTestId("note-card")).toBeNull());
+    expect(document.body).toHaveFocus();
+  });
+
+  it.each(buttons.slice(0, 3))("on %s closes it with a mark block selected in the real editor (its toolbar open, empty)", async (_name, find) => {
+    document.removeEventListener("keydown", taker); // BlockNote's own this time
+    seed();
+    const card = await openCard();
+    await waitFor(() => expect(outer("q1")).not.toBeNull());
+    const dom = card.querySelector<HTMLElement>(".ProseMirror")!;
+    const { view } = (dom as unknown as { editor: { view: EditorView } }).editor;
+    let at = -1;
+    view.state.doc.descendants((n, pos) => {
+      if (at < 0 && n.type.name === "paperQuote") at = pos;
+      return at < 0;
+    });
+    act(() => view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, at))));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    const el = find(card);
+    el.focus();
+    fireEvent.keyDown(el, { key: "Escape" });
+    expect(isOpen()).toBe(false);
+    expect(dom).not.toHaveFocus();
+  });
+
+  it("closes the row first, then the card", async () => {
+    seed();
+    const card = await openCard();
+    render(<MarkRestylePopover />);
+    const pill = within(card).getByTestId("note-card-color");
+    pill.focus();
+    fireEvent.click(pill, { detail: 0 });
+    expect(pill).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(pill).toHaveAttribute("aria-expanded", "false");
+    expect(isOpen()).toBe(true);
+    expect(pill).toHaveFocus();
+    fireEvent.keyDown(pill, { key: "Escape" });
+    expect(isOpen()).toBe(false);
+  });
+
+  it("in the note's editor is the editor's: the card does not take it on its way", async () => {
+    seed();
+    const card = await openCard();
+    await waitFor(() => expect(outer("p2")).not.toBeNull());
+    const inEditor = outer("p2")!;
+    fireEvent.keyDown(inEditor, { key: "Escape" });
+    expect(heard).toEqual([inEditor.tagName]);
+    expect(isOpen()).toBe(true);
+    expect(card).toHaveAttribute("data-state", "open");
+  });
+
+  it("of an input method, of an open menu, or already used by something else does not close it", async () => {
+    seed();
+    const card = await openCard();
+    const close = within(card).getByRole("button", { name: "Close" });
+    fireEvent.keyDown(close, { key: "Escape", isComposing: true });
+    expect(isOpen()).toBe(true);
+
+    const menu = document.createElement("div");
+    menu.className = "bn-suggestion-menu";
+    document.body.appendChild(menu);
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(isOpen()).toBe(true);
+    menu.remove();
+
+    const used = (e: Event) => e.preventDefault();
+    close.addEventListener("keydown", used);
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(isOpen()).toBe(true);
+    close.removeEventListener("keydown", used);
+
+    // Any other key goes on as before.
+    const other = vi.fn();
+    document.addEventListener("keydown", other);
+    fireEvent.keyDown(close, { key: "a" });
+    document.removeEventListener("keydown", other);
+    expect(other).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(true);
   });
 });

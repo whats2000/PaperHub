@@ -173,6 +173,7 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
 
   // ---- placement ------------------------------------------------------
   const cardRef = useRef<HTMLDivElement>(null);
+  const editorWrapRef = useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useState<CardPlacement | null>(null);
   // Not pointing at its mark: it isn't drawn on screen (not loaded yet,
   // shown only in the translation card, a page still rendering). The card
@@ -289,6 +290,19 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
   useEffect(() => () => setCardBox(null), [setCardBox]);
 
   // ---- closing ----------------------------------------------------------
+  /** Whether a layer of the card or its editor is open: Escape is its. */
+  const layerOpen = () => !!(cardRef.current?.querySelector(OWN_LAYER) ?? document.querySelector(".bn-suggestion-menu"));
+  // Escape on the card's own buttons: here, before the document hears it.
+  // The editor's toolbar listens there, counts as open with a mark block
+  // selected (it shows nothing then), and would take the key and the focus.
+  const onOwnEscape = (e: React.KeyboardEvent) => {
+    if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing) return;
+    const el = e.target as Node;
+    if (!open || !cardRef.current?.contains(el) || editorWrapRef.current?.contains(el) || layerOpen()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeCard();
+  };
   useEffect(() => {
     if (!open) return;
     let downInside = false;
@@ -305,7 +319,7 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       // The editor's own menus close first.
-      if (cardRef.current?.querySelector(OWN_LAYER) || document.querySelector(".bn-suggestion-menu")) return;
+      if (layerOpen()) return;
       e.preventDefault();
       closeCard();
     };
@@ -335,7 +349,6 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
   }, [open, loaded, target.n, current?.id]);
 
   // Another note of the section opened: it glides in where it was folded.
-  const editorWrapRef = useRef<HTMLDivElement>(null);
   const shownPart = current?.id ?? null;
   const prevPart = useRef(shownPart);
   useLayoutEffect(() => {
@@ -429,6 +442,7 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
       role="dialog"
       aria-label={t("noteCard.label", "Note for this passage")}
       data-testid="note-card"
+      onKeyDown={onOwnEscape}
       data-state={state}
       data-side={side}
       style={{
