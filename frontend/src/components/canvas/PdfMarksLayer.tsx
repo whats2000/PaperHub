@@ -14,7 +14,7 @@
  * paragraph, beside a dashed 文, and a click on either opens its note. Marks
  * on one paragraph share it (`shareParagraph`). A click that opens a mark
  * goes no further (the note card would take it for a click outside). */
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DraftBox } from "@/components/canvas/BoxTool";
@@ -22,7 +22,10 @@ import { ObjectMarkButton } from "@/components/canvas/ObjectMarkButton";
 import { useBoxDrag } from "@/components/canvas/useBoxDrag";
 import { useLeaving } from "@/components/canvas/useLeaving";
 import { PdfMarksContext } from "@/components/canvas/usePdfMarks";
-import { trMarkerLabel } from "@/components/canvas/trMarkerLabel";
+import { trManyLabel, trMarkerLabel } from "@/components/canvas/trMarkerLabel";
+import { TrChangedList, type ListAnchor } from "@/components/canvas/TrChangedList";
+import { verticalScroller } from "@/lib/scrollWithin";
+import { forwardMark, useTrManyStore } from "@/store/trMany";
 import { barBottoms, barRadius, barSegments, type BarSegment } from "@/lib/marks/barSpans";
 import { linesIn, toPageFrac } from "@/lib/marks/pdfOriginal";
 import { barPlace, shareParagraph, slice, type Share } from "@/lib/marks/shareParagraph";
@@ -30,7 +33,7 @@ import { colorHex, kindAndStyle } from "@/lib/marks/palette";
 import { useMarksStore } from "@/store/marks";
 import { EQUATION_TYPE, FIGURE_TYPES, findInPage, intersection, layerSpans, pageText, type Frac } from "@/lib/marks/pdfGeometry";
 import { cn } from "@/lib/utils";
-import { activateMarker } from "@/store/markNav";
+import { activateMarker, useMarkNavStore } from "@/store/markNav";
 import type { Mark, MarkColor, MarkColorInfo, MarkStyle, PaperPageBlock } from "@/types/notes";
 
 const NO_MARKS: Mark[] = [];
@@ -196,6 +199,9 @@ interface TrMarker {
   slot: number;
   /** Its words are gone: the original is marked. */
   changed: boolean;
+  /** The marks drawn on that original paragraph, sharing this one 文
+   * (just this one's id for any other 文). */
+  ids: string[];
 }
 
 const holds = (b: Frac, x: number, y: number) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
@@ -231,6 +237,29 @@ function boxAt(d: Pick<Drawn, "style" | "boxes">, x: number, y: number): number 
 
 /** One page's marks layer: the marks, the corner mark buttons, the Box
  * tool's drag surface. Rendered inside react-pdf's `<Page>`. */
+/** Several marks on one original paragraph: their list (pressed again, it
+ * closes). True when it took the press. */
+function openList(paperId: number, ids: string[] | undefined, keyboard: boolean): boolean {
+  if (!ids || ids.length < 2) return false;
+  const tm = useTrManyStore.getState();
+  if (tm.list?.paperId === paperId && tm.list.ids.join() === ids.join()) {
+    tm.closeList();
+    return true;
+  }
+  useMarkNavStore.getState().closeCard();
+  tm.openList(paperId, ids, keyboard);
+  return true;
+}
+
+const listSubscribe = (onMove: () => void) => {
+  window.addEventListener("scroll", onMove, { capture: true, passive: true });
+  window.addEventListener("resize", onMove);
+  return () => {
+    window.removeEventListener("scroll", onMove, { capture: true });
+    window.removeEventListener("resize", onMove);
+  };
+};
+
 export function PdfMarksPage({
   pageNumber,
   hasTextLayer = true,
@@ -362,12 +391,23 @@ export function PdfMarksPage({
 
   // Marks on a translation the card is not showing: a 文 marker on the
   // paragraph's (first) Marker block.
+  // The marks on one original paragraph share one 文 (board item tr-many).
+  const groups = useMemo(() => {
+    const byParagraph = new Map<string, string[]>();
+    for (const m of ctx?.trMarks ?? NO_MARKS) {
+      const key = originals?.get(m.id)?.key;
+      if (key !== undefined) byParagraph.set(key, [...(byParagraph.get(key) ?? []), m.id]);
+    }
+    return new Map([...byParagraph.values()].flatMap((ids) => ids.map((id) => [id, ids] as [string, string[]])));
+  }, [ctx?.trMarks, originals]);
   const markers = useMemo<TrMarker[]>(() => {
     const out: TrMarker[] = [];
     const perBlock = new Map<string, number>();
     for (const m of ctx?.trMarks ?? NO_MARKS) {
       if (ctx?.cardShown.has(m.id)) continue;
       const original = originals?.get(m.id);
+      const group = groups.get(m.id);
+      if (group && group[0] !== m.id) continue;
       const p = m.pieces.find((x) => !x.erased && !x.removed && x.page === page);
       // With its paragraph renumbered, where that is now.
       const first = original?.key === m.source_ref ? undefined : original?.fragments[0];
@@ -380,11 +420,50 @@ export function PdfMarksPage({
       const key = typeof block === "string" ? block : box.join(",");
       const slot = perBlock.get(key) ?? 0;
       perBlock.set(key, slot + 1);
-      out.push({ id: m.id, color: m.color, lang: m.lang ?? "", box, slot, changed: original !== undefined });
+      out.push({ id: m.id, color: m.color, lang: m.lang ?? "", box, slot, changed: original !== undefined, ids: group ?? [m.id] });
     }
     return out;
-  }, [ctx?.trMarks, ctx?.cardShown, originals, blocks, page, pageWidth, pageHeight]);
+  }, [ctx?.trMarks, ctx?.cardShown, originals, groups, blocks, page, pageWidth, pageHeight]);
   const shownMarkers = useLeaving(markers);
+  // The mark brought forward on its paragraph (a list row, one opened from
+  // a note a moment ago, the one being moved, else the open card's).
+  const paperOf = ctx?.paperId ?? null;
+  const cardMark = useMarkNavStore((s) => (s.card && s.card.paperId === paperOf ? s.card.markId : null));
+  const forward = useTrManyStore((s) => (paperOf === null ? null : forwardMark(s, paperOf, cardMark)));
+  // The list of a paragraph's marks, on the page that holds its 文.
+  const list = useTrManyStore((s) => (s.list && s.list.paperId === paperOf ? s.list : null));
+  const listFirst = list && markers.some((m) => m.ids.length > 1 && m.ids[0] === list.ids[0]) ? list.ids[0]! : null;
+  const drawnRef = useRef(drawn);
+  useLayoutEffect(() => {
+    drawnRef.current = drawn;
+  }, [drawn]);
+  const listAnchor = useCallback((): ListAnchor | null => {
+    const root = rootRef.current;
+    if (!root || listFirst === null) return null;
+    const mk = root.querySelector<HTMLElement>(`[data-tr-marker="${CSS.escape(listFirst)}"]:not([data-leaving])`);
+    if (!mk) return null;
+    const pageBox = root.getBoundingClientRect();
+    const boxes = drawnRef.current.filter((d) => d.mark === listFirst && d.original).flatMap((d) => d.boxes);
+    const m = mk.getBoundingClientRect();
+    const para = boxes.length
+      ? {
+          left: pageBox.left + Math.min(...boxes.map((b) => b[0])) * pageBox.width,
+          right: pageBox.left + Math.max(...boxes.map((b) => b[2])) * pageBox.width,
+          top: pageBox.top + Math.min(...boxes.map((b) => b[1])) * pageBox.height,
+          bottom: pageBox.top + Math.max(...boxes.map((b) => b[3])) * pageBox.height,
+        }
+      : { left: m.left, right: m.right, top: m.top, bottom: m.bottom };
+    const v = verticalScroller(root)?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+    return {
+      marker: { left: m.left, right: m.right, top: m.top, bottom: m.bottom },
+      paragraph: para,
+      viewport: { left: v.left, right: v.right, top: v.top, bottom: v.bottom },
+    };
+  }, [listFirst]);
+  const listMarks = useMemo(
+    () => (list && listFirst !== null ? list.ids.flatMap((id) => (ctx?.trMarks ?? NO_MARKS).filter((m) => m.id === id)) : NO_MARKS),
+    [list, listFirst, ctx?.trMarks],
+  );
   const markersRef = useRef<HTMLDivElement>(null);
   const objects = useMemo(
     () => blocks.filter((b) => FIGURE_TYPES.has(b.type) || b.type === EQUATION_TYPE),
@@ -402,10 +481,10 @@ export function PdfMarksPage({
   // Hit-testing on the page: the layer itself takes no pointer events. The
   // lists are current before the browser paints (a pointer move right
   // after a corner button appears is tested against them).
-  const latest = useRef({ drawn, objects, ctx, boxTool });
+  const latest = useRef({ drawn, objects, ctx, boxTool, groups });
   useLayoutEffect(() => {
-    latest.current = { drawn, objects, ctx, boxTool };
-  }, [drawn, objects, ctx, boxTool]);
+    latest.current = { drawn, objects, ctx, boxTool, groups };
+  }, [drawn, objects, ctx, boxTool, groups]);
 
   // The page drew its marks (again): a note card pointing at one follows.
   const marksMoved = ctx?.marksMoved;
@@ -485,12 +564,17 @@ export function PdfMarksPage({
       const marker = markerAt(e);
       if (marker) {
         e.stopPropagation();
+        if (openList(c.paperId, latest.current.groups.get(marker), false)) return;
         if (c.originals.has(marker)) c.openMark(marker);
         else activateMarker(c.paperId, marker);
         return;
       }
       const [x, y] = at(e);
       const hit = markAt(x, y);
+      if (hit?.original && openList(c.paperId, latest.current.groups.get(hit.id), false)) {
+        e.stopPropagation();
+        return;
+      }
       if (!c.pen) {
         if (hit) {
           e.stopPropagation();
@@ -552,6 +636,8 @@ export function PdfMarksPage({
         {shown.flatMap((d) =>
           d.boxes.map((b, i) => {
             const dim = ctx.focusIds !== null && !ctx.focusIds.has(d.mark);
+            // Another mark of its paragraph brought forward: it fades back.
+            const back = !!d.original && forward !== null && forward !== d.mark && !!groups.get(d.mark)?.includes(forward);
             const hot = ctx.hot === d.mark;
             const ring = ctx.flashId === d.mark ? `0 0 0 3px ${RING}` : hot && (!ctx.pen || d.original) ? `0 0 0 1px ${RING}` : undefined;
             // With the pen on, a hovered mark is what a click erases: a
@@ -574,10 +660,11 @@ export function PdfMarksPage({
                 data-place={d.original ? "original" : undefined}
                 data-erase={erasing ? "true" : undefined}
                 data-leaving={d.leaving ? "" : undefined}
-                style={{ ...markStyle(d, b, colors), ...erase, boxShadow: ring, opacity: d.leaving ? 0 : dim ? 0.25 : undefined }}
+                data-back={back ? "" : undefined}
+                style={{ ...markStyle(d, b, colors), ...erase, boxShadow: ring, opacity: d.leaving ? 0 : dim ? 0.25 : back ? 0.3 : undefined }}
                 className={cn(
                   "absolute rounded-[2px] transition-[opacity,box-shadow,outline-color] ease-out animate-in fade-in-0 motion-reduce:animate-none motion-reduce:transition-none",
-                  swapping.has(d.mark) ? "duration-150" : "duration-200",
+                  swapping.has(d.mark) || d.original ? "duration-150" : "duration-200",
                 )}
               />
             );
@@ -593,8 +680,9 @@ export function PdfMarksPage({
         )}
       >
         {shownMarkers.map((m) => {
-          const c = colorHex(colors, m.color, false) ?? NEUTRAL;
-          const label = trMarkerLabel(t, m.lang, m.changed);
+          const several = m.ids.length > 1;
+          const c = several ? NEUTRAL : (colorHex(colors, m.color, false) ?? NEUTRAL);
+          const label = several ? trManyLabel(t, m.ids.length) : trMarkerLabel(t, m.lang, m.changed);
           return (
             <button
               key={m.id}
@@ -604,15 +692,19 @@ export function PdfMarksPage({
               tabIndex={ctx.visible && !m.leaving ? 0 : -1}
               aria-label={label.name}
               title={label.title}
+              data-count={several ? m.ids.length : undefined}
               onClick={(e) => {
                 e.stopPropagation();
+                if (openList(ctx.paperId, m.ids, e.detail === 0)) return;
                 if (m.changed) ctx.openMark(m.id);
                 else activateMarker(ctx.paperId, m.id);
               }}
               style={{
                 left: pct(m.box[2]),
                 top: `calc(${pct(m.box[1])} + ${m.slot * (MARKER_PX + MARKER_GAP_PX)}px)`,
-                width: MARKER_PX,
+                minWidth: MARKER_PX,
+                paddingInline: several ? 4 : 0,
+                gap: 2,
                 height: MARKER_PX,
                 borderColor: c,
                 background: `color-mix(in srgb, ${c} ${ctx.hot === m.id ? 34 : 18}%, #fff)`,
@@ -624,13 +716,32 @@ export function PdfMarksPage({
                 "transition-[opacity,background-color,border-color,box-shadow] duration-200 ease-out animate-in fade-in-0 zoom-in-95 motion-reduce:animate-none motion-reduce:transition-none",
                 "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500",
                 m.changed && "border-dashed",
+                several && "tabular-nums",
               )}
             >
-              文
+              文{several && <span>{m.ids.length}</span>}
             </button>
           );
         })}
       </div>
+      <TrChangedList
+        open={listFirst !== null && listMarks.length > 0}
+        marks={listMarks}
+        keyboard={list?.keyboard ?? false}
+        anchor={listAnchor}
+        subscribe={listSubscribe}
+        onOpen={(id) => {
+          useTrManyStore.getState().closeList();
+          ctx.openMark(id);
+        }}
+        onHover={(id) => useTrManyStore.getState().setHovered(id)}
+        onClose={({ back }) => {
+          useTrManyStore.getState().closeList();
+          if (back && listFirst !== null) {
+            rootRef.current?.querySelector<HTMLElement>(`[data-tr-marker="${CSS.escape(listFirst)}"]`)?.focus({ preventScroll: true });
+          }
+        }}
+      />
       <PenObjectRing box={penTarget?.box ?? null} color={ctx.pen} />
       {objects.map((b) => (
         <ObjectMarkButton

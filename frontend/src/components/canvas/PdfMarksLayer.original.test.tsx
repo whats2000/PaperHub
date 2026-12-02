@@ -13,6 +13,7 @@ import { sawWords, useTrWordsStore, wordsGone, wordsState } from "@/lib/marks/tr
 import { useCanvasStore } from "@/store/canvas";
 import { markAnchor, useMarkNavStore } from "@/store/markNav";
 import { useMarksStore } from "@/store/marks";
+import { useTrManyStore } from "@/store/trMany";
 import { REVEAL_EVERY_MS, REVEAL_SETTLE_MS, REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
 import type { Mark } from "@/types/notes";
 import type { PdfParagraph, TranslateRequest } from "@/types/translation";
@@ -142,6 +143,7 @@ const ok = (text: string) => (req: TranslateRequest) =>
 
 beforeEach(() => {
   toastFn.mockReset();
+  useTrManyStore.setState({ list: null, hovered: null, flashed: null, move: null });
   useTrWordsStore.setState({ seen: {}, looked: {} });
   resetStores([trMark("mt")]);
   vi.mocked(listPaperBlocks).mockResolvedValue(BLOCKS);
@@ -337,16 +339,32 @@ describe("clicks on it", () => {
       const n = (v: string, of: number) => (Number.parseFloat(v) / 100) * of;
       return { x: n(b.style.left, 600), y: n(b.style.top, 800), w: n(b.style.width, 600), h: n(b.style.height, 800) };
     };
-    for (const id of ["h1", "h2", "b1", "b2"]) {
-      const b = box(id);
-      at(b.x + b.w / 2, b.y + b.h / 2);
-      expect(opened()).toBe(id);
-    }
-    for (const id of ["u1", "u2"]) {
-      const b = box(id);
-      at(b.x + 100, b.y + b.h - 1);
-      expect(opened()).toBe(id);
-    }
+    // Each is drawn; one dashed 文 counts them, and a click on any of them
+    // (or on 文) opens their list instead of one of them (tr-many).
+    const ids = ["h1", "h2", "b1", "b2", "u1", "u2"];
+    for (const id of ids) expect(drawn(id).length).toBeGreaterThan(0);
+    const wen = document.querySelectorAll<HTMLElement>("[data-tr-marker]:not([data-leaving])");
+    expect(wen).toHaveLength(1);
+    expect(wen[0]!.textContent).toBe("文6");
+    expect(wen[0]!.className).toContain("border-dashed");
+    const b = box("b1");
+    at(b.x + b.w / 2, b.y + b.h / 2);
+    expect(opened()).toBeNull();
+    expect(useTrManyStore.getState().list?.ids).toEqual(ids);
+    expect(screen.getAllByRole("option")).toHaveLength(6);
+    // A row brings its mark forward; the others fade back.
+    fireEvent.mouseEnter(screen.getAllByRole("option")[2]!);
+    expect(drawn("h1").every((el) => el.dataset.back === "")).toBe(true);
+    expect(drawn("b1").some((el) => el.dataset.back === "")).toBe(false);
+    // A row opens its note.
+    fireEvent.click(screen.getAllByRole("option")[2]!);
+    expect(useTrManyStore.getState().list).toBeNull();
+    expect(opened()).toBe("b1");
+    // 文 opens it again; pressed again, it closes.
+    act(() => wen[0]!.click());
+    expect(useTrManyStore.getState().list?.ids).toEqual(ids);
+    act(() => wen[0]!.click());
+    expect(useTrManyStore.getState().list).toBeNull();
   });
 });
 
@@ -365,9 +383,10 @@ describe("several on small text", () => {
         ["h2", 9],
         ["u1", 11],
       ] as const) {
-        fireEvent.pointerDown(screen.getByTestId("a1"), { clientX: 100, clientY: y + at });
-        fireEvent.click(screen.getByTestId("a1"), { clientX: 100, clientY: y + at });
-        expect(useMarkNavStore.getState().card?.markId).toBe(id);
+        // Found where it shows (a click on any opens the paragraph's list).
+        fireEvent.pointerMove(screen.getByTestId("a1"), { clientX: 100, clientY: y + at });
+        // The one under the pointer is ringed.
+        expect(["h1", "h2", "u1"].filter((m) => drawn(m).some((el) => el.style.boxShadow !== ""))).toEqual([id]);
       }
     } finally {
       SPANS.a1 = [x, y, w, 18];
