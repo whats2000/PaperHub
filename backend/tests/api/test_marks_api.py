@@ -245,3 +245,16 @@ async def test_moving_a_translation_mark_via_api(client: AsyncClient, tmp_path: 
     assert refused.status_code == 422
     gone = await client.put(f"/marks/{mark['id']}/translation-words", json={"now": now})
     assert gone.status_code == 409
+
+
+async def test_one_mark_deleted_too(client: AsyncClient) -> None:
+    piece = {**_piece("貓坐著"), "orig": "The cat sat.", "lang": "繁體中文", "source_ref": "h:4"}
+    mark = (await client.post("/marks", json=_body(
+        pieces=[piece], lang="繁體中文", source_ref="h:4"))).json()["mark"]
+    got = await client.get(f"/marks/{mark['id']}")
+    assert got.status_code == 200 and got.json()["deleted_at"] is None
+    await client.delete(f"/marks/{mark['id']}")
+    gone = await client.get(f"/marks/{mark['id']}")
+    assert gone.status_code == 200 and gone.json()["deleted_at"] is not None
+    assert gone.json()["source_ref"] == mark["source_ref"]
+    assert (await client.get("/marks/mk_nope")).status_code == 404

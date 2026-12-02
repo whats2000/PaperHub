@@ -172,6 +172,15 @@ async def list_marks(paper_content_id: int) -> list[dict[str, Any]]:
         return await marks_store.list_marks(conn, paper_content_id)
 
 
+@router.get("/{mark_id}")
+async def get_mark(mark_id: str) -> dict[str, Any]:
+    """One mark as stored, a deleted one too: a quote block whose mark was
+    deleted looks for its words in the paper as the mark has them now (its
+    paragraph key moves with the paper; the block's copy does not)."""
+    async with _db() as conn:
+        return _out(await marks_store.get_mark(conn, mark_id))
+
+
 @router.patch("/{mark_id}", response_model=Restyled)
 async def restyle_mark(mark_id: str, body: Restyle) -> Restyled:
     async with _db() as conn:
@@ -186,7 +195,7 @@ async def move_translation_words(mark_id: str, body: TranslationWords) -> dict[s
     translation (``now``), or back (null). The quote it keeps is the one
     the user marked."""
     async with _db() as conn:
-        before = await marks_store._get(conn, mark_id) if body.revive_on else None
+        before = await marks_store.get_mark(conn, mark_id) if body.revive_on else None
         out = _out(await retarget_mark(conn, mark_id, body.now, undo=body.undo,
                                        revive_on=body.revive_on,
                                        delete_onto=body.delete_onto))
