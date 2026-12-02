@@ -23,7 +23,7 @@ from paperhub.notes.marks import (
 )
 from paperhub.notes.ops import ApplyResult
 from paperhub.notes.store import list_blocks
-from paperhub.notes.translated import retarget_mark
+from paperhub.notes.translated import reanchor_mark, retarget_mark
 
 router = APIRouter(prefix="/marks", tags=["marks"])
 
@@ -80,6 +80,18 @@ class TranslationWords(BaseModel):
     # block (which shows it) and goes on ``now`` in one step ...
     revive_on: str | None = None
     # ... and the undo of that deletes it again on its old block id.
+    delete_onto: str | None = None
+
+
+class PaperWords(BaseModel):
+    """Where a mark on the paper's own words is now: pieces as a mark made
+    on those words would have them (a lost reference put back)."""
+    model_config = ConfigDict(extra="forbid")
+
+    pieces: list[dict[str, Any]]
+    # The words the quote block keeps: they stay its quote.
+    marked: str | None = None
+    revive_on: str | None = None
     delete_onto: str | None = None
 
 
@@ -201,6 +213,20 @@ async def move_translation_words(mark_id: str, body: TranslationWords) -> dict[s
                                        delete_onto=body.delete_onto))
         if before is not None:
             # The block id it had while deleted: its undo deletes it there again.
+            out["revived_from"] = before["block_id"]
+        return out
+
+
+@router.put("/{mark_id}/words")
+async def put_paper_words(mark_id: str, body: PaperWords) -> dict[str, Any]:
+    """Puts a mark made on the paper's own words on other words of it (its
+    quote block's reference was lost): ``revive_on`` brings a deleted mark
+    back on that block in the same step, ``delete_onto`` is its undo."""
+    async with _db() as conn:
+        before = await marks_store.get_mark(conn, mark_id) if body.revive_on else None
+        out = _out(await reanchor_mark(conn, mark_id, body.pieces, marked=body.marked,
+                                       revive_on=body.revive_on, delete_onto=body.delete_onto))
+        if before is not None:
             out["revived_from"] = before["block_id"]
         return out
 

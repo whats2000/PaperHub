@@ -300,7 +300,9 @@ def block_props(m: dict[str, Any]) -> dict[str, Any]:
         source["section"] = m["section_key"]
     props: dict[str, Any] = {
         "markId": m["id"], "color": m["color"], "kind": m["kind"],
-        "quote": joined_quote(live),
+        # Put back on other words from a lost reference: the note still
+        # says what was marked (``marked``); the pieces say where it is now.
+        "quote": first.get("marked") or joined_quote(live),
         "pieces": live, "source": source,
     }
     if m.get("style"):

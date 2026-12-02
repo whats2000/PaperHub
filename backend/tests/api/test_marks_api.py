@@ -258,3 +258,13 @@ async def test_one_mark_deleted_too(client: AsyncClient) -> None:
     assert gone.status_code == 200 and gone.json()["deleted_at"] is not None
     assert gone.json()["source_ref"] == mark["source_ref"]
     assert (await client.get("/marks/mk_nope")).status_code == 404
+
+
+async def test_putting_a_mark_back_on_the_papers_own_words(client: AsyncClient) -> None:
+    mark = (await client.post("/marks", json=_body(pieces=[_piece("hello")]))).json()["mark"]
+    await client.delete(f"/marks/{mark['id']}")
+    refused = await client.put(f"/marks/{mark['id']}/words", json={"pieces": [_piece("hi")], "revive_on": "b_nope"})
+    assert refused.status_code == 422
+    gone = await client.put(f"/marks/{mark['id']}/words", json={"pieces": [_piece("hi")]})
+    assert gone.status_code == 409
+    assert (await client.put("/marks/mk_nope/words", json={"pieces": [_piece("hi")]})).status_code == 404
