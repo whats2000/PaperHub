@@ -57,7 +57,7 @@ function againOf(from: HTMLElement | null): string | null {
 
 /** How long the notes (their tab, or the paper and note they were on) may
  * take to come back before focus gives up. */
-const BACK_MS = 2000;
+const BACK_MS = 6000;
 
 /** Focus back where a move started (取消 / Esc): that control, or the same
  * one drawn anew; false when neither is on the page nor can come back.
@@ -67,13 +67,20 @@ const BACK_MS = 2000;
  * tabs, the notes tab comes back to the front. Each with its own
  * transition; the control then takes the focus. */
 export function focusBack(move: Pick<TrMove, "from" | "again"> & Partial<Pick<TrMove, "paperId" | "back">>): boolean {
-  const find = () =>
-    move.from?.isConnected ? move.from : move.again ? document.querySelector<HTMLElement>(move.again) : null;
+  // The control as it shows now: the one pressed, else the same one of a
+  // block drawn anew, a copy that shows (not one in a hidden editor).
+  const shows = (el: HTMLElement) => el.getClientRects().length > 0;
+  const find = (): HTMLElement | null => {
+    if (move.from?.isConnected && shows(move.from)) return move.from;
+    const all = move.again ? [...document.querySelectorAll<HTMLElement>(move.again)] : [];
+    return all.find((el) => shows(el) && !el.closest("[inert]")) ?? all.find(shows) ?? null;
+  };
+  const focused = (el: HTMLElement) => {
+    el.focus({ preventScroll: true });
+    return document.activeElement === el;
+  };
   const first = find();
-  if (first && !first.closest("[inert]")) {
-    first.focus({ preventScroll: true });
-    return true;
-  }
+  if (first && !first.closest("[inert]") && focused(first)) return true;
   const back = move.back;
   if (!first) {
     if (!back || back.paperId === move.paperId) return false;
@@ -86,10 +93,7 @@ export function focusBack(move: Pick<TrMove, "from" | "again"> & Partial<Pick<Tr
   const tryFocus = () => {
     const el = find();
     const behind = el?.closest("[inert]");
-    if (el && !behind) {
-      el.focus({ preventScroll: true });
-      return;
-    }
+    if (el && !behind && focused(el)) return;
     if (behind?.id === "right-panel-pane-notes" && !asked) {
       asked = true;
       useNotesPaneStore.getState().setActiveTab("notes");

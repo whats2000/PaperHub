@@ -1,6 +1,6 @@
 /** 取消 / Esc of a move: focus goes back to the control it started from,
  * even when the note drew that block anew meanwhile (live, note 463). */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { focusBack, useTrManyStore } from "@/store/trMany";
 
@@ -12,7 +12,15 @@ const block = (id: string) => {
   return el;
 };
 
+// jsdom lays nothing out: an element shows unless it sits in a [data-hidden] copy.
+beforeEach(() => {
+  vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
+    return (this.closest("[data-hidden]") ? [] : [new DOMRect(0, 0, 10, 10)]) as unknown as DOMRectList;
+  });
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
   useTrManyStore.setState({ move: null });
 });
@@ -89,5 +97,18 @@ describe("focusBack after a jump that opened another paper", () => {
     useTrManyStore.getState().requestMove(98, "mk", old.querySelector<HTMLElement>("button"), null, null);
     old.remove();
     expect(focusBack(useTrManyStore.getState().move!)).toBe(false);
+  });
+});
+
+describe("focusBack and a hidden copy of the block", () => {
+  it("skips a copy that does not show (another editor of the same note) for the one that does", () => {
+    const hidden = block("b1");
+    hidden.setAttribute("data-hidden", "");
+    const old = block("b1");
+    useTrManyStore.getState().requestMove(3, "mk", old.querySelector<HTMLElement>('[data-ref-action="move"]'));
+    old.remove();
+    const shown = block("b1").querySelector<HTMLElement>('[data-ref-action="move"]')!;
+    expect(focusBack(useTrManyStore.getState().move!)).toBe(true);
+    expect(document.activeElement).toBe(shown);
   });
 });
