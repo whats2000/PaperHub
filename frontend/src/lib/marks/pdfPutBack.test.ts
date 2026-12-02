@@ -1,0 +1,86 @@
+/** A mark on a PDF's own words put back from its quote block (ref-lost):
+ * the strip, the guess and the handles over the page's text layer. */
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { startPdfPutBack, type PdfPutBackHandle } from "@/lib/marks/pdfPutBack";
+import type { Mark } from "@/types/notes";
+
+const LABELS = {
+  strip: {
+    group: "重新標回論文",
+    label: "方法 · 螢光",
+    cancel: "取消",
+    confirm: "確認",
+    was: "當時標的：",
+    more: "展開",
+    less: "收起",
+    tip: "拖曳兩端的圓點調整範圍（鍵盤：Tab 到圓點，用方向鍵）",
+    none: "論文裡找不到相近的句子，請在論文上拖曳選字",
+    stale: "",
+  },
+  picker: { start: "標記起點", end: "標記終點", startText: (w: string) => w, endText: (w: string) => w },
+};
+const MARK = {
+  id: "mk_p",
+  paper_content_id: 98,
+  block_id: "b",
+  kind: "text",
+  style: "highlight",
+  color: "blue",
+  view: "pdf",
+  pieces: [{ quote: "empathy as selfless care", page: 0 }],
+  lang: null,
+  source_ref: null,
+  section_key: null,
+  status: "ok",
+  created_at: "",
+  deleted_at: "lost",
+} as Mark;
+
+let handle: PdfPutBackHandle | null = null;
+afterEach(() => {
+  handle?.cancel();
+  handle = null;
+  document.body.innerHTML = "";
+});
+
+function page(text: string): HTMLElement {
+  Range.prototype.getClientRects = () => [new DOMRect(10, 100, 200, 20)] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect(10, 100, 200, 20);
+  const el = document.createElement("div");
+  el.setAttribute("data-page-number", "1");
+  el.innerHTML = `<div class="textLayer"><span>${text}</span></div>`;
+  document.body.appendChild(el);
+  return el;
+}
+const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>(".ph-rt-bar button")].find((b) => b.textContent === name)!;
+
+describe("startPdfPutBack", () => {
+  it("chooses the words on the page, puts the strip on the page, and 確認 hands over their range", async () => {
+    const el = page("They saw empathy as selfless care and assistance to others.");
+    const onCommit = vi.fn(() => Promise.resolve(true));
+    const onEnd = vi.fn();
+    handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, onCommit, onEnd });
+    expect(handle.words()).toBe("empathy as selfless care");
+    expect(el.querySelector(".ph-rt-pdf .ph-rt")).not.toBeNull();
+    expect(document.querySelectorAll(".ph-rt-hd[data-on]").length).toBe(2);
+    button("確認").click();
+    await new Promise((r) => setTimeout(r, 0));
+    const calls = onCommit.mock.calls as unknown as [Range][];
+    expect(calls[0]![0].toString()).toBe("empathy as selfless care");
+    expect(onEnd).toHaveBeenCalledWith("commit");
+  });
+
+  it("nothing close: no guess, the strip asks for a drag, 確認 waits; Esc changes nothing", () => {
+    const el = page("Keywords: long term care facility; nursing assistant.");
+    const onCommit = vi.fn(() => Promise.resolve(true));
+    const onEnd = vi.fn();
+    handle = startPdfPutBack({ page: el, mark: { ...MARK, pieces: [{ quote: "完全不相干的一句話" }] }, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, onCommit, onEnd });
+    expect(handle.words()).toBe("");
+    expect(document.querySelector(".ph-rt-tip")!.textContent).toBe(LABELS.strip.none);
+    expect(button("確認").disabled).toBe(true);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onEnd).toHaveBeenCalledWith("cancel");
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+});

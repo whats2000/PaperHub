@@ -836,6 +836,9 @@ ${next.side}`;
   useEffect(() => {
     if (!moveReq || !pdfOnScreen) return;
     const mark = trMarksRef.current?.find((m) => m.id === moveReq.markId) ?? moveReq.lost ?? undefined;
+    // A mark on the PDF's own words is put back on the page (usePdfMarks).
+    const anyMark = useMarksStore.getState().marksByPaper[paperId]?.find((m) => m.id === moveReq.markId) ?? moveReq.lost;
+    if (anyMark && !anyMark.lang) return;
     const para = mark ? markParagraph(mark, cachedRef.current ?? NO_PARAGRAPHS) : null;
     if (!mark?.lang || !para) {
       toast.message(t("notes:trMany.noTranslation", "This paragraph's translation isn't available, so the mark can't be moved onto it."));

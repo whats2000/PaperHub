@@ -58,6 +58,7 @@ import {
   layerSpans,
   PAGE,
   piecesFromFragments,
+  TEXT_LAYER,
   selectionFragments,
   type BoxResult,
   type Frac,
@@ -69,9 +70,14 @@ import type { TranslationPiece } from "@/lib/marks/translationMarks";
 import { useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
 import { prefersReducedMotion } from "@/lib/motion";
 import { useCanvasStore } from "@/store/canvas";
-import { activateMark, hoverMark, registerMarkAnchors } from "@/store/markNav";
+import { activateMark, hoverMark, registerMarkAnchors, useMarkNavStore } from "@/store/markNav";
 import { useMarkFocusIds, useMarksStore } from "@/store/marks";
-import { REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
+import { REVEAL_EVERY_MS, REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
+import { focusBack, useTrManyStore } from "@/store/trMany";
+import { pickLabels, stripLabels } from "@/components/canvas/trManyLabels";
+import { findLostQuote } from "@/lib/marks/findLostQuote";
+import { startPdfPutBack } from "@/lib/marks/pdfPutBack";
+import { markedQuote } from "@/lib/marks/retarget";
 import type { Mark, MarkColor, MarkColorInfo, MarkStyle, PaperPageBlock } from "@/types/notes";
 import { isTextMark } from "@/lib/marks/palette";
 
@@ -450,6 +456,74 @@ export function usePdfMarks({
     },
     [loadPages, paperId],
   );
+  // ---- a mark on the PDF's own words put back from its quote block
+  // (board item ref-lost); a translation mark is PdfTranslationLayer's.
+  const putBack = useTrManyStore((s) => (s.move && s.move.paperId === paperId ? s.move : null));
+  const pdfShown = useCanvasStore((s) => paperId !== null && s.readerView?.paperId === paperId && s.readerView.kind === "pdf");
+  useEffect(() => {
+    if (!putBack || !pdfShown || paperId === null) return;
+    const mark = useMarksStore.getState().marksByPaper[paperId]?.find((m) => m.id === putBack.markId) ?? putBack.lost ?? undefined;
+    if (!mark || mark.lang) return;
+    const root = readerRef.current;
+    if (!root) return;
+    const finish = () => useTrManyStore.getState().endMove(putBack.n);
+    const quote = markedQuote(mark);
+    const wanted = mark.pieces.find((p) => !p.erased && !p.removed && typeof p.page === "number")?.page;
+    let ctl: { cancel: () => void } | null = null;
+    let tries = 0;
+    /** Its page (else the drawn page holding its words), once its text is drawn. */
+    const pageNow = (): HTMLElement | null => {
+      const pages = [...root.querySelectorAll<HTMLElement>(PAGE)];
+      const own = typeof wanted === "number" ? pages.find((el) => Number(el.getAttribute("data-page-number")) - 1 === wanted) : undefined;
+      const drawn = (el: HTMLElement) => !!el.querySelector(TEXT_LAYER)?.textContent?.trim();
+      if (own) return drawn(own) ? own : null;
+      const found = findLostQuote(
+        { quote },
+        pages.filter(drawn).map((el, i) => ({ key: String(i), text: el.querySelector(TEXT_LAYER)!.textContent ?? "" })),
+      );
+      return found ? pages.filter(drawn)[Number(found.key)]! : null;
+    };
+    const own = typeof wanted === "number" ? root.querySelector<HTMLElement>(`[data-page-number="${wanted + 1}"]`) : null;
+    if (own) scrollWithin(own, { block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    const dark = document.documentElement.classList.contains("dark");
+    const timer = setInterval(() => {
+      const page = pageNow();
+      if (!page && tries++ < REVEAL_WAIT_MS / REVEAL_EVERY_MS) return;
+      clearInterval(timer);
+      if (!page) {
+        finish();
+        return;
+      }
+      ctl = startPdfPutBack({
+        page,
+        mark,
+        color: mark.color ? `var(--hl-${mark.color})` : "var(--muted-foreground)",
+        handle: { color: dark ? "oklch(0.72 0.14 255)" : "oklch(0.55 0.19 255)", ring: "var(--secondary)" },
+        labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
+        onCommit: async (range) => {
+          const placed = await placeText(selectionFragments(range, root));
+          if (!placed || placed.missed) return false;
+          const pieces = placed.placed.map(({ piece, at }) => storedPiece(piece, at));
+          return useMarksStore.getState().putBackWords(mark.id, pieces, {
+            marked: quote,
+            ...(putBack.lost ? { lost: putBack.lost } : {}),
+          });
+        },
+        onEnd: (how) => {
+          finish();
+          if (how === "commit") {
+            useMarkNavStore.getState().closeCard();
+            useTrManyStore.getState().markDone(mark.id);
+          } else focusBack(putBack);
+        },
+      });
+    }, REVEAL_EVERY_MS);
+    return () => {
+      clearInterval(timer);
+      ctl?.cancel();
+      finish();
+    };
+  }, [putBack, pdfShown, paperId, readerRef, placeText, t]);
   const penTools = usePdfPen({ paperId, placeText, loadPages, blocksRef });
   useEffect(() => {
     strokeRef.current = penTools.stroke;

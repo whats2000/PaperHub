@@ -1,0 +1,172 @@
+/** Putting a mark made on a PDF's own words back from its quote block, its
+ * reference lost (board item ref-lost): the same confirm strip, guess and
+ * two handles as on a translation (`retarget.ts`), over the page's text
+ * layer. The words its block keeps are chosen when they are on the page,
+ * else the closest run of clauses, else nothing and the strip asks for a
+ * drag. Only 確認 changes anything (`onCommit`, with the chosen range);
+ * 取消 or Esc change nothing. */
+import { buildTextIndexIn, rangeAt, type TextIndex } from "@/lib/marks/anchor";
+import { guessSpan } from "@/lib/marks/findLostQuote";
+import { TEXT_LAYER } from "@/lib/marks/pdfGeometry";
+import { markedQuote } from "@/lib/marks/retarget";
+import { attachPicker, buildStrip, ensurePickStyle, OPEN_MS, type Picker, type PickerLabels, type StripLabels } from "@/lib/marks/wordPicker";
+import { prefersReducedMotion } from "@/lib/motion";
+import type { Mark } from "@/types/notes";
+
+export interface PdfPutBackOptions {
+  /** The page holding (or closest to) its words, its text layer drawn. */
+  page: HTMLElement;
+  mark: Mark;
+  color: string;
+  handle: { color: string; ring: string };
+  labels: { strip: StripLabels; picker: PickerLabels };
+  /** 確認: the chosen words as a range of the page's text layer. */
+  onCommit: (range: Range) => Promise<boolean>;
+  onEnd: (how: "commit" | "cancel") => void;
+}
+
+export interface PdfPutBackHandle {
+  cancel: () => void;
+  /** The words chosen now. */
+  words: () => string;
+}
+
+function layerIn(page: HTMLElement, z: number, cls: string): HTMLElement {
+  const el = page.ownerDocument.createElement("div");
+  el.className = cls;
+  el.setAttribute("data-ph-overlay", "");
+  el.style.zIndex = String(z);
+  page.appendChild(el);
+  return el;
+}
+
+export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
+  const doc = o.page.ownerDocument;
+  const text = o.page.querySelector<HTMLElement>(TEXT_LAYER);
+  let ended = false;
+  let busy = false;
+  let picker: Picker | null = null;
+  const idx: TextIndex | null = text ? buildTextIndexIn(text) : null;
+  ensurePickStyle(doc);
+  // The strip floats above the words on the page; the preview sits under
+  // the text layer, the handles over it.
+  const holder = layerIn(o.page, 5, "ph-rt-pdf");
+  holder.style.position = "absolute";
+  holder.style.left = "12px";
+  holder.style.right = "12px";
+  const strip = buildStrip(doc, {
+    labels: o.labels.strip,
+    quote: markedQuote(o.mark),
+    color: o.color,
+    app: true,
+    onCancel: () => end("cancel"),
+    onConfirm: () => void commit(),
+  });
+  holder.appendChild(strip.el);
+  const under = layerIn(o.page, 1, "ph-rt-layer");
+  const handles = layerIn(o.page, 4, "ph-rt-layer");
+
+  const end = (how: "commit" | "cancel", back = true) => {
+    if (ended) return;
+    ended = true;
+    doc.removeEventListener("keydown", onKey, true);
+    picker?.destroy();
+    strip.close();
+    setTimeout(
+      () => {
+        holder.remove();
+        under.remove();
+        handles.remove();
+      },
+      prefersReducedMotion() ? 0 : OPEN_MS + 40,
+    );
+    if (back) o.onEnd(how);
+  };
+
+  const commit = async () => {
+    const chosen = picker?.get();
+    const range = idx && chosen ? rangeAt(idx, chosen.start, chosen.end) : null;
+    if (!range || ended || busy) return;
+    busy = true;
+    strip.setReady(false);
+    const ok = await o.onCommit(range);
+    busy = false;
+    if (ended) return;
+    if (ok) {
+      end("commit");
+      return;
+    }
+    strip.setReady(true);
+  };
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== "Escape" || ended) return;
+    const el = e.target;
+    if (el instanceof HTMLElement && !holder.contains(el) && (el.isContentEditable || el.closest("input, textarea, select"))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    end("cancel");
+  }
+  doc.addEventListener("keydown", onKey, true);
+
+  /** The strip just above the first line of the words (the page's top
+   * with none chosen). */
+  const placeStrip = () => {
+    const span = picker?.get();
+    const r = idx && span ? rangeAt(idx, span.start, span.end)?.getClientRects()[0] : undefined;
+    const top = r ? r.top - o.page.getBoundingClientRect().top : 8;
+    holder.style.top = `${Math.max(0, top)}px`;
+    holder.style.transform = r ? "translateY(calc(-100% - 6px))" : "";
+  };
+
+  if (!text || !idx) {
+    end("cancel");
+    return { cancel: () => undefined, words: () => "" };
+  }
+  let none = false;
+  picker = attachPicker({
+    doc,
+    text: () => text,
+    index: () => idx,
+    layer: handles,
+    under,
+    ignore: (n) => holder.contains(n),
+    style: o.mark.style ?? "highlight",
+    color: o.color,
+    handle: o.handle,
+    labels: o.labels.picker,
+    onEnter: () => void commit(),
+    onChange: () => {
+      if (!none) return;
+      none = false;
+      strip.setNone(false);
+      strip.setReady(true);
+      strip.ok.focus({ preventScroll: true });
+    },
+  });
+  const guess = guessSpan(markedQuote(o.mark), idx.text);
+  none = guess === null;
+  picker.set(guess);
+  strip.setNone(none);
+  strip.setReady(!none);
+  placeStrip();
+  strip.open();
+  const reduced = prefersReducedMotion();
+  setTimeout(
+    () => {
+      if (ended) return;
+      picker?.redraw();
+      placeStrip();
+      if (!none) strip.ok.focus({ preventScroll: true });
+    },
+    reduced ? 0 : OPEN_MS + 20,
+  );
+
+  return {
+    cancel: () => end("cancel", false),
+    words: () => {
+      const s = picker?.get();
+      return s ? idx.text.slice(s.start, s.end) : "";
+    },
+  };
+}
