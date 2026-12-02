@@ -179,8 +179,8 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
             </span>
           )}
         </span>
-        <span data-head-where="" className={card ? "order-2 inline-flex min-w-0 flex-wrap items-center gap-1" : "contents"}>
-          {card && (where || several) && <span className="whitespace-pre">{"· "}</span>}
+        <span data-head-where="" className={card ? "order-2 min-w-0 [&>*+*]:ml-1" : "contents"}>
+          {card && (where || several) && <span>·</span>}
           {where && (restylable || card) && (
             <span className="min-w-0">
               {where}
