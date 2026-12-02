@@ -99,10 +99,10 @@ async def _rows(conn, pid=1):
         return [tuple(r) for r in await cur.fetchall()]
 
 
-async def _mark(conn, chunk, key, quote, pid=1, **over):
+async def _mark(conn, chunk, key, quote, pid=1, orig="The cat sat.", **over):
     m, _ = await create_mark(conn, MarkIn(
         paper_content_id=pid, kind="highlight", color="green", view="html",
-        pieces=[{"quote": quote, "orig": "The cat sat.", "lang": LANG,
+        pieces=[{"quote": quote, "orig": orig, "lang": LANG,
                  "source_ref": key, "chunk_start": chunk, "chunk_end": chunk}],
         lang=LANG, source_ref=key, section_key="Intro", **over))
     return m
@@ -117,7 +117,8 @@ async def test_rows_and_marks_follow_their_paragraphs(conn, tmp_path):
     await _cache(conn, "h:0", "The cat sat.", "貓坐著。")
     await _cache(conn, "h:1", "The dog ran.", "狗跑了。")
     await _cache(conn, "h:0", "The cat sat.", "猫が座った。", language="日本語")
-    cat, dog = await _mark(conn, c, "h:0", "貓坐著"), await _mark(conn, c, "h:1", "狗跑了")
+    cat = await _mark(conn, c, "h:0", "貓坐著")
+    dog = await _mark(conn, c, "h:1", "狗跑了", orig="The dog ran.")
 
     got = await align_translations(conn, 1, _blocks(h_1="The cat sat.", h_2="The dog ran."))
     assert got.moved == 3 and got.marks_changed == []
@@ -146,7 +147,8 @@ async def test_a_gone_paragraph_whose_number_is_taken_changes_its_marks(conn, tm
     c = await _paper(conn, tmp_path)
     await _cache(conn, "h:0", "The cat sat.", "貓坐著。")
     await _cache(conn, "h:1", "Removed text.", "已刪除的句子。")
-    kept, gone = await _mark(conn, c, "h:0", "貓坐著"), await _mark(conn, c, "h:1", "已刪除")
+    kept = await _mark(conn, c, "h:0", "貓坐著")
+    gone = await _mark(conn, c, "h:1", "已刪除", orig="Removed text.")
     got = await align_translations(conn, 1, _blocks(h_1="The cat sat."))
     assert (got.moved, got.dropped, got.marks_changed) == (1, 1, [gone["id"]])
     marks = {m["id"]: m for m in await list_marks(conn, 1)}
@@ -229,4 +231,64 @@ async def test_nothing_is_kept_when_a_step_fails(conn, tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         await align_translations(conn, 1, _blocks(h_1="The cat sat."))
     assert [r[0] for r in await _rows(conn)] == ["h:0"]
+    assert (await list_marks(conn, 1))[0]["source_ref"] == "h:0"
+
+
+# RoboTTT (paper 99), 2026-12-01: its paragraphs were renumbered and the
+# reader re-translated them by number before align existed. The rows ended up
+# right (h:5 holds the Introduction's paragraph, h:4 the heading), so align
+# had no row to move and left mark mk_g1o594yruk on h:4: moving it onto new
+# words then checked them against the heading's translation (422).
+
+async def _changed(conn, m):
+    await conn.execute("UPDATE note_marks SET status = 'translation_changed' WHERE id = ?",
+                       (m["id"],))
+    await conn.commit()
+
+
+async def test_a_mark_left_on_another_paragraphs_number_goes_back_to_its_own(conn, tmp_path):
+    c = await _paper(conn, tmp_path)
+    await _cache(conn, "h:4", "Introduction", "引言")
+    await _cache(conn, "h:5", "Most models use short context. In contrast, LLMs scale it.",
+                 "多數模型只用短的上下文。相較之下，語言模型擴展了它。")
+    # Its stored paragraph text was read from the chunks: spaced differently.
+    m = await _mark(conn, c, "h:4", "大多數模型都用短上下文",
+                    orig="Most models use short context . In contrast, LLMs scale it.")
+    await _changed(conn, m)
+    blocks = _blocks(h_4="Introduction",
+                     h_5="Most models use short context. In contrast, LLMs scale it.")
+    got = await align_translations(conn, 1, blocks)
+    assert got.moved == 0 and got.marks_moved == [m["id"]] and got.marks_changed == []
+    [now] = await list_marks(conn, 1)
+    assert now["source_ref"] == "h:5"
+    assert {p["source_ref"] for p in now["pieces"]} == {"h:5"}
+    # Judged where it is now: its words are not in that translation either.
+    assert now["status"] == "translation_changed"
+    refs = {b.id: b.props.get("sourceRef") for b in await list_blocks(conn, now["note_id"])}
+    assert refs[now["block_id"]] == "h:5"
+    # Then there is nothing more to do.
+    before = conn.total_changes
+    again = await align_translations(conn, 1, blocks)
+    assert again.marks_moved == [] and conn.total_changes == before
+
+
+async def test_a_mark_back_on_its_paragraph_is_found_there(conn, tmp_path):
+    c = await _paper(conn, tmp_path)
+    await _cache(conn, "h:4", "Introduction", "引言")
+    await _cache(conn, "h:5", "The cat sat.", "貓坐著。")
+    m = await _mark(conn, c, "h:4", "貓坐著")
+    await _changed(conn, m)
+    got = await align_translations(conn, 1, _blocks(h_4="Introduction", h_5="The cat sat."))
+    assert got.marks_moved == [m["id"]] and got.marks_changed == [m["id"]]
+    [now] = await list_marks(conn, 1)
+    assert (now["source_ref"], now["status"]) == ("h:5", "ok")
+
+
+async def test_a_mark_whose_paragraph_is_nowhere_stays(conn, tmp_path):
+    c = await _paper(conn, tmp_path)
+    await _cache(conn, "h:0", "The cat sat down.", "貓坐下了。")
+    m = await _mark(conn, c, "h:0", "貓坐著")
+    await _changed(conn, m)
+    got = await align_translations(conn, 1, _blocks(h_0="The cat sat down.", h_1="A dog."))
+    assert got.marks_moved == []
     assert (await list_marks(conn, 1))[0]["source_ref"] == "h:0"

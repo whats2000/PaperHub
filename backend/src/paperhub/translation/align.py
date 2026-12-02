@@ -11,12 +11,18 @@ now. Only the whole paper can tell a paragraph that *moved* (its text is
 elsewhere: its rows and marks follow it, nothing is re-translated) from one
 that was *edited* (its text is nowhere: left as it is, and re-translating it
 judges its marks as before).
+
+A mark also keeps its paragraph's own text (``orig``). One whose number names
+another paragraph (renumbered before its rows could follow it: they were
+translated again under the new numbers) goes back to the paragraph with its
+text, and is judged there.
 """
 from __future__ import annotations
 
 import json
 import logging
-from collections import defaultdict
+import re
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -157,6 +163,91 @@ async def _move_marks(
     return moved, changed
 
 
+_PLACEHOLDER = re.compile(r"⟦\w+⟧")
+
+
+def _letters(text: str) -> str:
+    """A paragraph's words only: the reader's text and the text a mark keeps
+    differ in spacing, punctuation and placeholders."""
+    return "".join(c for c in _PLACEHOLDER.sub("", text).lower() if c.isalnum())
+
+
+def _dice(a: str, b: str) -> float:
+    x = Counter(a[i:i + 2] for i in range(len(a) - 1))
+    y = Counter(b[i:i + 2] for i in range(len(b) - 1))
+    total = sum(x.values()) + sum(y.values())
+    return 2 * sum((x & y).values()) / total if total else 0.0
+
+
+_SAME = 0.9  # a paragraph that close is the one the mark was made on
+
+
+def home_of(orig: str, key: str, paper: Mapping[str, str]) -> str | None:
+    """Where a mark made on paragraph text ``orig`` belongs, given every
+    paragraph's text now (``paper``): None when ``key`` still holds it (or
+    nothing does); else the closest paragraph holding it, nearest by number."""
+    want = _letters(orig)
+    if not want:
+        return None
+    here = _letters(paper.get(key, ""))
+    if here == want:
+        return None
+    best: tuple[float, int] | None = None
+    home: str | None = None
+    for k, text in paper.items():
+        have = _letters(text)
+        if not have or not 0.7 * len(want) <= len(have) <= 1.3 * len(want):
+            continue
+        score = 1.0 if have == want else _dice(want, have)
+        rank = (score, -abs(_number(k) - _number(key)))
+        if score >= _SAME and (best is None or rank > best):
+            best, home = rank, k
+    if home is None or home == key:
+        return None
+    if here and _dice(want, here) >= (best[0] if best else 1.0):
+        return None
+    return home
+
+
+async def _rehome_marks(
+    conn: aiosqlite.Connection, pid: int, paper: Mapping[str, str], *, write: bool,
+) -> tuple[list[str], list[str]]:
+    """Marks whose number names another paragraph than the one they were made
+    on go back to it, and are judged there (``write``; else only counted)."""
+    async with conn.execute(
+        f"SELECT {MARK_COLS} FROM note_marks WHERE paper_content_id = ? "  # noqa: S608
+        "AND lang IS NOT NULL AND source_ref GLOB 'h:[0-9]*'", (pid,),
+    ) as cur:
+        marks = [mark_from_row(r) for r in await cur.fetchall()]
+    check = TranslationCheck(conn, pid)
+    moved: list[str] = []
+    changed: list[str] = []
+    for m in marks:
+        orig = next((str(p["orig"]) for p in m["pieces"] if p.get("orig")), "")
+        key = str(m["source_ref"])
+        home = home_of(orig, key, paper)
+        if home is None:
+            continue
+        moved.append(m["id"])
+        if not write:
+            continue
+        _follow(m, key, home)
+        await write_row(
+            conn, "UPDATE note_marks SET source_ref = ?, pieces_json = ? WHERE id = ?",
+            (m["source_ref"], json.dumps(m["pieces"], ensure_ascii=False), m["id"]))
+        before = m["status"]
+        if before in ("ok", "partly_lost", CHANGED):
+            base = "partly_lost" if any(p.get("lost") for p in m["pieces"]) else "ok"
+            m["status"] = await check.status(m, base)
+        if m["status"] != before:
+            await save_status(conn, m, m["status"], "Translation found"
+                              if m["status"] != CHANGED else "Translation changed")
+            changed.append(m["id"])
+        else:
+            await push_block(conn, m, "Translation moved")
+    return moved, changed
+
+
 async def align_translations(
     conn: aiosqlite.Connection, pid: int, blocks: Sequence[TranslateBlock],
 ) -> AlignResponse:
@@ -165,12 +256,17 @@ async def align_translations(
     paper). One transaction: all of it or none. Idempotent; writes nothing
     when the numbers already match."""
     paper = {b.key: source_hash(b.text) for b in blocks}
-    if not await _plan(conn, pid, paper):
+    texts = {b.key: b.text for b in blocks}
+    if not await _plan(conn, pid, paper) and not (
+            await _rehome_marks(conn, pid, texts, write=False))[0]:
         return AlignResponse()
     async with tx(conn):
         plan = await _plan(conn, pid, paper)  # again, under the write lock
         await _move_rows(conn, pid, plan)
         marks, changed = await _move_marks(conn, pid, plan)
+        back, judged = await _rehome_marks(conn, pid, texts, write=True)
+        marks += [m for m in back if m not in marks]
+        changed += [m for m in judged if m not in changed]
     moved = sum(len(m) for m, _ in plan.values())
     dropped = sum(len(d) for _, d in plan.values())
     logger.info(
