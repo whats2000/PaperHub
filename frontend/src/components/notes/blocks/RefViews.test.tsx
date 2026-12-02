@@ -270,19 +270,8 @@ describe("Turn into inline citation, shown on hover", () => {
     return { button: screen.getByRole("button", { name: "Turn into inline citation" }), turnIntoCite };
   };
 
-  it("in the notes pane, takes no room in the header: it hangs from the row's zero-width spacer, at its end", () => {
-    const { button } = view(null);
-    const row = screen.getByTestId("paper-ref-b1").firstElementChild!;
-    const layer = button.parentElement!;
-    expect(layer.className).toContain("absolute");
-    const spacer = layer.parentElement!;
-    expect(spacer.parentElement).toBe(row);
-    expect([...spacer.classList]).toEqual(expect.arrayContaining(["relative", "ml-auto", "-mr-1", "h-4"]));
-    expect(spacer.children).toHaveLength(1);
-  });
-
-  it("in the note card, keeps its own room at the end of the first line, over no words (board item card-align)", () => {
-    for (const card of [{ markId: "mk_1", onJump: vi.fn() }, { markId: "other", onJump: vi.fn() }]) {
+  it("keeps its own room at the end of the first line, over no words, in the pane and the note card (board item card-align)", () => {
+    for (const card of [null, { markId: "mk_1", onJump: vi.fn() }, { markId: "other", onJump: vi.fn() }]) {
       const { button } = view(card);
       const row = screen.getByTestId("paper-ref-b1").firstElementChild!;
       const act = button.parentElement!;
@@ -300,7 +289,7 @@ describe("Turn into inline citation, shown on hover", () => {
     }
   });
 
-  it("shows on hover and keyboard focus, over a plain background, and works while unseen (touch)", () => {
+  it("shows on hover and keyboard focus, and works while unseen (touch)", () => {
     const { button, turnIntoCite } = view(null);
     const layer = button.parentElement!;
     expect([...layer.classList]).toEqual(
@@ -308,9 +297,8 @@ describe("Turn into inline citation, shown on hover", () => {
     );
     expect(layer.className).toContain("motion-reduce:transition-none");
     expect(layer.className).not.toContain("pointer-events-none");
-    // The pane's own surface or the sticky note's tint (index.css): in the
-    // dark theme neither is --background.
-    expect(layer.style.backgroundColor).toBe("var(--note-table-surface, var(--background))");
+    // It covers nothing, so it has no background of its own.
+    expect(layer.style.backgroundColor).toBe("");
     button.click();
     expect(turnIntoCite).toHaveBeenCalledWith("b1", "mk_1");
   });
@@ -330,10 +318,11 @@ describe("the quote caption", () => {
     const count = screen.getByText("2 pieces");
     expect(count.parentElement!.closest("[data-ref-head]")).toBe(row);
     expect(count.textContent).toBe("2 pieces");
-    // Never alone at the start of a line inside the section's own lines.
-    // (Its group is `display: contents` in the pane: the one before it then.)
-    const before = count.previousElementSibling ?? count.parentElement!.previousElementSibling!;
-    expect(before.textContent.endsWith("· ")).toBe(true);
+    // Never alone at the start of a line inside the section's own lines:
+    // the text before it in its line ends with its dot.
+    const where = count.closest("[data-head-where]")!;
+    const upTo = where.textContent.slice(0, where.textContent.indexOf("2 pieces")).replace(/⁠/g, "");
+    expect(upTo.endsWith("· ")).toBe(true);
   });
 
   it("does not repeat a section named like the paper", () => {

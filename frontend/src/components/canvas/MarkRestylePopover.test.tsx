@@ -364,16 +364,14 @@ describe("the pill on a reference block", () => {
     expect(ref.style.getPropertyValue("--mc")).toBe("var(--hl-green)");
   });
 
-  it("keeps the dot before the section with the pill, so the section on a line of its own starts with its name", () => {
+  it("keeps the colour with its label, so where it is on a line of its own starts with its dot and name", () => {
     inNote(<PaperQuoteView id="q1" props={props()} />);
     const row = screen.getByTestId("paper-ref-q1").firstElementChild!;
-    // The row wraps between its items, never inside the pill's (its groups
-    // are `display: contents` in the pane: their items are the row's).
-    const items = Array.from(row.children).flatMap((c) => (c.classList.contains("contents") ? Array.from(c.children) : [c]));
-    const at = items.findIndex((item) => item.contains(pill()));
-    expect(items[at]!.textContent).toBe("Key result · ");
-    expect(items[at]!.className).toContain("shrink-0");
-    expect(items[at + 1]!.textContent).toBe("§2");
+    // The row wraps between its two groups, never inside the pill's.
+    const what = row.querySelector("[data-head-what]")!;
+    expect(what.contains(pill())).toBe(true);
+    expect(what.textContent).toBe("From the paper · Key result");
+    expect(row.querySelector("[data-head-where]")!.textContent).toBe(" · §2");
     expect(row.textContent).toBe("From the paper · Key result · §2");
   });
 
@@ -401,7 +399,7 @@ describe("the pill on a reference block", () => {
     useMarksStore.setState({ marksByPaper: { 3: [] } });
     inNote(<PaperQuoteView id="q1" props={props()} />);
     expect(pill()).toBeNull();
-    expect(screen.getByText("From the paper · Key result · §2")).toBeInTheDocument();
+    expect(screen.getByTestId("paper-ref-q1").firstElementChild!.textContent).toBe("From the paper · Key result · §2");
     inNote(<PaperQuoteView id="q2" props={props({ markId: "" })} />);
     expect(pill()).toBeNull();
   });
