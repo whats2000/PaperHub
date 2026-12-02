@@ -10,7 +10,7 @@
 # Usage:
 #     .\scripts\start.ps1                    # backend :8000, MCP daemons up
 #     .\scripts\start.ps1 -BackendPort 8765  # custom backend port
-#     .\scripts\start.ps1 -NoReload          # production-style: no uvicorn --reload
+#     .\scripts\start.ps1 -NoReload          # production-style: no restart on code changes
 #     .\scripts\start.ps1 -NoWebSearch       # skip launching external MCP daemons (open-websearch)
 #     .\scripts\start.ps1 -Workspace D:/ws -McpConfig D:/ws/mcp_servers.toml   # isolated instance
 #
@@ -18,7 +18,7 @@
 param(
     [int]$BackendPort = 8000,
     [string]$BindHost = "127.0.0.1",     # $Host is a PowerShell reserved automatic
-    [switch]$NoReload,                   # default: uvicorn --reload on
+    [switch]$NoReload,                   # default: restart on src/ .py changes
     [switch]$NoWebSearch,                # default: ensure external MCP daemons (open-websearch)
     [switch]$NoReap,                     # default: reap stale listeners from a prior run before starting
     [string]$Workspace = "",             # optional: sets PAPERHUB_WORKSPACE (isolated instance)
@@ -56,9 +56,9 @@ function Stop-PortListeners([int]$port, [string]$why) {
 # reliable cleanup).
 $mcpPortsFile = Join-Path $PSScriptRoot "..\.mcp_daemon_ports"
 $cleanup = {
-    # Backend: foreground `& uv` should exit with the script, but uvicorn
-    # --reload workers (multiprocessing spawn children) can outlive a Ctrl+C —
-    # reap the port to catch orphaned ~580 MB workers.
+    # Backend: foreground `& uv` should exit with the script, but the server
+    # (a multiprocessing spawn child of the reload supervisor) can outlive a
+    # Ctrl+C — reap the port to catch orphaned ~580 MB servers.
     Stop-PortListeners $script:BackendPort "backend"
 
     # MCP daemons paperhub-mcp-up started (open-websearch, etc.). NOTE: we do NOT
@@ -78,7 +78,7 @@ $cleanup = {
 try {
     # Step 0: reap stragglers from a prior run. PowerShell's `finally` does NOT
     # reliably run when a native foreground command (`& uv`) catches Ctrl+C, so
-    # leaked ~580 MB --reload workers accumulate across runs and eventually OOM
+    # leaked ~580 MB server processes accumulate across runs and eventually OOM
     # the box. Tree-kill anything still holding OUR port before we spawn fresh.
     # (MCP :3000 is intentionally left alone — detach-and-leak by design.)
     # Skip with -NoReap.
@@ -90,9 +90,10 @@ try {
     # Step 1: ensure external MCP daemons are up (open-websearch today; sql/fs
     # later). `paperhub-mcp-up` reads mcp_servers.toml and launches every
     # `launch`-declaring server via a detached subprocess.Popen — loop-
-    # independent, so it works even though uvicorn --reload forces a
-    # SelectorEventLoop on Windows (where the in-worker asyncio spawn raises
-    # NotImplementedError). The daemons are detach-and-leak: they survive
+    # independent, so it works under any event loop the server runs (the old
+    # `uvicorn --reload` forced a SelectorEventLoop on Windows, where the
+    # in-worker asyncio spawn raises NotImplementedError). The daemons are
+    # detach-and-leak: they survive
     # backend reloads and are reused on the next boot. NON-FATAL: web search
     # is optional, so a failure here just means the agent falls back to
     # papers-only — we warn and keep booting. Skip with -NoWebSearch.
@@ -110,20 +111,26 @@ try {
         Write-Host "Skipping external MCP daemons (-NoWebSearch)" -ForegroundColor DarkGray
     }
 
-    # Step 2: start the backend in the foreground. --reload watches
-    # src/ only so workspace/ writes and .venv/ activity don't trigger
-    # spurious worker restarts.
-    $uvicornArgs = @(
-        "run", "uvicorn", "paperhub.app:app",
-        "--host", $BindHost, "--port", $BackendPort
-    )
-    if (-not $NoReload) {
-        $uvicornArgs += @("--reload", "--reload-dir", "src")
+    # Step 2: start the backend in the foreground. With reload on, the
+    # paperhub.devserver supervisor restarts the server when a .py file under
+    # src/ changes (workspace/ and .venv/ activity is ignored). It replaces
+    # `uvicorn --reload`, whose Windows reload hangs at "Reloading..." and
+    # leaves the old code serving — see src/paperhub/devserver.py.
+    if ($NoReload) {
+        $uvicornArgs = @(
+            "run", "uvicorn", "paperhub.app:app",
+            "--host", $BindHost, "--port", $BackendPort
+        )
+    } else {
+        $uvicornArgs = @(
+            "run", "python", "-m", "paperhub.devserver",
+            "--watch", "src", "--host", $BindHost, "--port", $BackendPort
+        )
     }
 
     # Per-run log file id: the backend writes this run's log to
-    # workspace/logs/paperhub-<id>.log (--reload workers inherit the env, so
-    # hot reloads keep appending to the same file). Old logs self-clean
+    # workspace/logs/paperhub-<id>.log (a restarted server inherits the env,
+    # so hot reloads keep appending to the same file). Old logs self-clean
     # (14-day retention + ~200 MB cap) — see src/paperhub/logfile.py.
     $env:PAPERHUB_LOG_SESSION = Get-Date -Format "yyyyMMdd-HHmmss"
     Write-Host "Starting backend on ${BindHost}:$BackendPort ..." -ForegroundColor Cyan
