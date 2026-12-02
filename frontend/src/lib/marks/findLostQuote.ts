@@ -43,7 +43,7 @@ const number = (key: string | null | undefined) => {
  * layer breaks "relation-
 ship" across lines; "Long‐Term" and
  * "Long-Term" are the same words). */
-const IGNORED = /[\s\-‐‑­]/;
+const IGNORED = /[\s\-\u2010\u2011\u00ad]/;
 
 /** `text` without what is left out, with where each kept character was. */
 function unspaced(text: string): { s: string; at: number[] } {
