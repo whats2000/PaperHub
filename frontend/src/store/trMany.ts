@@ -5,6 +5,7 @@
  * put lights up while its words are chosen. */
 import { create } from "zustand";
 
+import { useNotesPaneStore } from "@/store/notesPane";
 import type { Mark } from "@/types/notes";
 
 /** How long a block lights up once its mark is on the new words. */
@@ -44,11 +45,32 @@ function againOf(from: HTMLElement | null): string | null {
   return block && action ? `[data-testid="${CSS.escape(block)}"] [data-ref-action="${CSS.escape(action)}"]` : null;
 }
 
+/** How long the notes tab may take to come back before focus gives up. */
+const TAB_BACK_MS = 600;
+
 /** Focus back where a move started (取消 / Esc): that control, or the same
- * one drawn anew; false when neither is on the page. */
+ * one drawn anew; false when neither is on the page. With the reader and
+ * the notes as tabs, the jump brought the reader to the front: the notes
+ * tab comes back first (its own transition), then the control takes the
+ * focus once it can. */
 export function focusBack(move: Pick<TrMove, "from" | "again">): boolean {
   const el = move.from?.isConnected ? move.from : move.again ? document.querySelector<HTMLElement>(move.again) : null;
   if (!el) return false;
+  const behind = el.closest("[inert]");
+  if (behind && behind.id === "right-panel-pane-notes") {
+    useNotesPaneStore.getState().setActiveTab("notes");
+    const until = performance.now() + TAB_BACK_MS;
+    const tryFocus = () => {
+      const now = el.isConnected ? el : move.again ? document.querySelector<HTMLElement>(move.again) : null;
+      if (now && !now.closest("[inert]")) {
+        now.focus({ preventScroll: true });
+        return;
+      }
+      if (performance.now() < until) requestAnimationFrame(tryFocus);
+    };
+    requestAnimationFrame(tryFocus);
+    return true;
+  }
   el.focus({ preventScroll: true });
   return true;
 }

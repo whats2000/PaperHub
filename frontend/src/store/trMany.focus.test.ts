@@ -41,3 +41,25 @@ describe("focusBack", () => {
     expect(focusBack(useTrManyStore.getState().move!)).toBe(false);
   });
 });
+
+describe("focusBack with the reader and the notes as tabs", () => {
+  it("brings the notes tab back, then focuses the control once its tab is in front", async () => {
+    const { useNotesPaneStore } = await import("@/store/notesPane");
+    useNotesPaneStore.setState({ activeTab: "reader" });
+    const pane = document.createElement("div");
+    pane.id = "right-panel-pane-notes";
+    pane.setAttribute("inert", "");
+    document.body.appendChild(pane);
+    const b = block("b1");
+    pane.appendChild(b);
+    const from = b.querySelector<HTMLElement>('[data-ref-action="move"]')!;
+    useTrManyStore.getState().requestMove(3, "mk", from);
+    expect(focusBack(useTrManyStore.getState().move!)).toBe(true);
+    expect(useNotesPaneStore.getState().activeTab).toBe("notes");
+    expect(document.activeElement).not.toBe(from);
+    // The tab comes to the front (what RightPanel does for the active tab).
+    pane.removeAttribute("inert");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(document.activeElement).toBe(from);
+  });
+});
