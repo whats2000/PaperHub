@@ -858,29 +858,46 @@ export const useMarksStore = create<MarksState>()(
         }
       };
 
+      /** Whether a loaded note still shows a mark other than in this block:
+       * an inline citation of it, or another block of it (the server keeps
+       * such a mark when this block goes, notes/ops.py `keep_used`). */
+      const stillUsed = (markId: string, blockId: string): boolean =>
+        Object.values(useNotesStore.getState().notes).some((n) =>
+          n.blocks.some(
+            (b) =>
+              b.id !== blockId &&
+              ((MARK_TYPES.has(b.type) && b.props.markId === markId) || citeBlockOf([b], markId) !== null),
+          ),
+        );
+
       /** A note change deleted mark blocks or put one back (or the server
        * changed the note out of sight: `change` null): the reader follows
        * at once, and a delete says so with Undo. */
       onMarkBlocksChanged((noteId, change) => {
         const papers = new Set<number>();
         const gone: [number, Mark][] = [];
-        const blocks = useNotesStore.getState().notes[noteId]?.blocks ?? [];
+        let kept = false;
         for (const [pid, list] of Object.entries(get().marksByPaper)) {
           for (const m of list) {
             if (m.note_id !== noteId) continue;
             papers.add(Number(pid));
             if (!change?.deleted.includes(m.block_id)) continue;
-            // Its block turned into an inline citation: the same mark in its
-            // other form. The server deleted it with the block; it comes back.
-            if (citeBlockOf(blocks, m.id) !== null) restoreStep(Number(pid), m);
-            else gone.push([Number(pid), m]);
+            // Another live block still uses it (an inline citation of it, a
+            // copy of its block): the server keeps it, so nothing is
+            // restored or reloaded and the editor's own undo stays whole. Its
+            // paper's marks are fetched again: on a copy, its block is that.
+            if (stillUsed(m.id, m.block_id)) {
+              kept = true;
+              continue;
+            }
+            gone.push([Number(pid), m]);
           }
         }
         for (const [key, id] of Object.entries(useNotesStore.getState().byTarget)) {
           const pid = Number(key.slice("paper:".length));
           if (id === noteId && key.startsWith("paper:") && get().marksByPaper[pid]) papers.add(pid);
         }
-        if (change && !gone.length && !change.revived) return;
+        if (change && !gone.length && !change.revived && !kept) return;
         for (const [pid, m] of gone) put(pid, (list) => list.filter((x) => x.id !== m.id));
         papers.forEach(resync);
         if (gone.length) {
