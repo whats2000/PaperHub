@@ -10,7 +10,7 @@ import { joinedQuote } from "@/lib/marks/pieces";
 import { quoteToKatexHtml } from "@/lib/quoteMath";
 
 import { CropImage } from "./CropImage";
-import { markPieces, type MarkProps } from "./markProps";
+import { markPieces, useNoteEditorContext, type MarkProps } from "./markProps";
 import { PaperRefFrame } from "./PaperRefFrame";
 import { QuoteFold } from "./QuoteFold";
 
@@ -21,6 +21,7 @@ interface ViewProps {
 
 export function PaperQuoteView({ id, props }: ViewProps) {
   const { t } = useTranslation();
+  const { card } = useNoteEditorContext();
   // Several pieces: "…" for words skipped between strokes, a paragraph
   // break within one stroke.
   const pieces = markPieces(props);
@@ -36,8 +37,12 @@ export function PaperQuoteView({ id, props }: ViewProps) {
       {/* A stroke across paragraphs keeps its paragraph breaks; its $…$
           math (from the HTML view's reading text) is drawn, not shown raw.
           quoteToKatexHtml escapes the text. A quote over 8 lines shows its
-          head and tail (QuoteFold). */}
-      <QuoteFold html={quoteHtml} className="font-paper text-[14px] leading-normal text-muted-foreground" />
+          head and tail (QuoteFold); one in the note card over 5 lines. */}
+      <QuoteFold
+        html={quoteHtml}
+        place={card ? "card" : "pane"}
+        className="font-paper text-[14px] leading-normal text-muted-foreground"
+      />
     </PaperRefFrame>
   );
 }

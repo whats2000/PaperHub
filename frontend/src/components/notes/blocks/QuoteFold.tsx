@@ -19,9 +19,8 @@ import { useTranslation } from "react-i18next";
 import { prefersReducedMotion } from "@/lib/motion";
 
 import {
-  QUOTE_FOLD_HEAD,
-  QUOTE_FOLD_MAX,
-  QUOTE_FOLD_TAIL,
+  QUOTE_FOLD,
+  type QuoteFoldPlace,
   QUOTE_REVEAL_EVENT,
   type QuoteRevealDetail,
 } from "./quoteReveal";
@@ -70,14 +69,24 @@ function hitLine(text: HTMLElement, query: string, nth: number): number | null {
   return null;
 }
 
-export function QuoteFold({ html, className }: { html: string; className?: string }) {
+export function QuoteFold({
+  html,
+  className,
+  place = "pane",
+}: {
+  html: string;
+  className?: string;
+  /** Where it shows: the note card folds sooner and keeps less. */
+  place?: QuoteFoldPlace;
+}) {
+  const { max, head, tail } = QUOTE_FOLD[place];
   const { t } = useTranslation();
   const root = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLQuoteElement>(null);
   const [lines, setLines] = useState(0);
   const [open, setOpen] = useState(false);
-  const foldable = lines > QUOTE_FOLD_MAX;
+  const foldable = lines > max;
   const folded = foldable && !open;
   // A toggle's starting height and where focus goes after it.
   const pending = useRef<{ from: number; focus: "gap" | "collapse" | null } | null>(null);
@@ -179,19 +188,19 @@ export function QuoteFold({ html, className }: { html: string; className?: strin
 
   // Find's current match: a hit not plainly shown (in the hidden middle or
   // on a fading line) expands the quote.
-  const live = useRef({ folded, lines });
+  const live = useRef({ folded, lines, head, tail });
   useEffect(() => {
-    live.current = { folded, lines };
+    live.current = { folded, lines, head, tail };
   });
   useEffect(() => {
     const el = root.current;
     if (!el) return;
     const onReveal = (e: Event) => {
-      const { folded: isFolded, lines: n } = live.current;
+      const { folded: isFolded, lines: n, head: h, tail: tl } = live.current;
       if (!isFolded || !text.current) return;
       const { query, nth } = (e as CustomEvent<QuoteRevealDetail>).detail;
       const line = hitLine(text.current, query, nth);
-      const shown = line !== null && (line < QUOTE_FOLD_HEAD - 1 || line >= n - QUOTE_FOLD_TAIL + 1);
+      const shown = line !== null && (line < h - 1 || line >= n - tl + 1);
       if (!shown) toggle(true, null);
     };
     el.addEventListener(QUOTE_REVEAL_EVENT, onReveal);
@@ -224,7 +233,8 @@ export function QuoteFold({ html, className }: { html: string; className?: strin
           <>
             <div
               data-quote-head
-              className="max-h-[3lh] overflow-hidden [mask-image:linear-gradient(to_bottom,#000_calc(100%-1lh),transparent)]"
+              className="overflow-hidden [mask-image:linear-gradient(to_bottom,#000_calc(100%-1lh),transparent)]"
+              style={{ maxHeight: `${head}lh` }}
             >
               {quote}
             </div>
@@ -242,14 +252,15 @@ export function QuoteFold({ html, className }: { html: string; className?: strin
               <span className="inline-flex items-center rounded-full bg-muted px-2 py-px whitespace-nowrap transition-colors duration-150 group-hover/gap:bg-accent group-hover/gap:text-foreground group-focus-visible/gap:bg-accent group-focus-visible/gap:text-foreground group-focus-visible/gap:ring-2 group-focus-visible/gap:ring-ring motion-reduce:transition-none">
                 {t("notes:ref.foldGap", {
                   defaultValue: "⋯ {{count}} more lines · Show all",
-                  count: lines - QUOTE_FOLD_HEAD - QUOTE_FOLD_TAIL,
+                  count: lines - head - tail,
                 })}
               </span>
             </button>
             <div
               data-quote-tail
               aria-hidden="true"
-              className="flex h-[2lh] flex-col justify-end overflow-hidden [mask-image:linear-gradient(to_top,#000_calc(100%-0.8lh),transparent)]"
+              className="flex flex-col justify-end overflow-hidden [mask-image:linear-gradient(to_top,#000_calc(100%-0.8lh),transparent)]"
+              style={{ height: `${tail}lh` }}
             >
               <div
                 className="m-0 whitespace-pre-line [&_.katex-display]:my-1"
