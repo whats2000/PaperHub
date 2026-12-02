@@ -232,3 +232,33 @@ describe("putting a changed mark on the new translation", () => {
   });
 });
 
+
+describe("putting a mark back on the paper's own words (ref-lost)", () => {
+  const PARA = "Most models use short context. In contrast, context length scales language models.";
+  const onPaper = (quote: string): Mark => ({ ...mark, lang: null, source_ref: null, status: "ok", pieces: [{ quote }] });
+  function paperDoc(): Document {
+    const doc = makeDoc();
+    doc.body.innerHTML = `<p id="src">${PARA}</p><p>Next.</p>`;
+    return doc;
+  }
+
+  it("the strip goes above the paragraph; the exact words are chosen and 確認 saves their place in its text", async () => {
+    const doc = paperDoc();
+    const src = doc.getElementById("src")!;
+    const opts = await start(doc, { mark: onPaper("context length scales"), onPaper: true, open: vi.fn(() => Promise.resolve(src)) });
+    expect(src.previousElementSibling?.classList.contains("ph-rt")).toBe(true);
+    expect(handle!.words()).toBe("context length scales");
+    button(doc, "確認").click();
+    await settle();
+    const at = PARA.indexOf("context length scales");
+    expect(opts.onCommit).toHaveBeenCalledWith(expect.objectContaining({ quote: "context length scales", tr_start: at, tr_end: at + 21 }));
+  });
+
+  it("nothing close in the paragraph: no guess, the strip asks for a drag", async () => {
+    const doc = paperDoc();
+    const src = doc.getElementById("src")!;
+    await start(doc, { mark: onPaper("完全不相干的一句話"), onPaper: true, open: vi.fn(() => Promise.resolve(src)) });
+    expect(handle!.words()).toBe("");
+    expect(button(doc, "確認").disabled).toBe(true);
+  });
+});

@@ -16,7 +16,7 @@
  * are chosen, and the strip says so in a yellow line. 取消 or Esc change
  * nothing. Whichever way it ends, the translation stays on. */
 import { prefersReducedMotion } from "@/lib/motion";
-import { type TextIndex } from "@/lib/marks/anchor";
+import { buildTextIndexIn, type TextIndex } from "@/lib/marks/anchor";
 import { guessSpan } from "@/lib/marks/findLostQuote";
 import { closestSpan, type Span } from "@/lib/marks/suggest";
 import { translationIndex } from "@/lib/marks/translationMarks";
@@ -41,6 +41,10 @@ export interface RetargetOptions {
   refresh: (box: HTMLElement) => Promise<boolean>;
   onCommit: (now: TrNow) => Promise<"moved" | "stale" | "failed">;
   onEnd: (how: "commit" | "cancel") => void;
+  /** On the paper's own words (a mark made there whose reference was
+   * lost): `open` gives the paragraph itself, the strip goes above it, and
+   * the words are its own text (`now` then holds their place in it). */
+  onPaper?: boolean;
 }
 
 export interface RetargetHandle {
@@ -59,8 +63,10 @@ function nowSpan(m: Mark, text: string): Span | null {
   return at >= 0 ? { start: at, end: at + now.quote.length } : null;
 }
 
-/** What the user marked: every live piece's words. */
+/** What the user marked: every live piece's words (put back on other
+ * words before: the words its block keeps). */
 export const markedQuote = (m: Mark) =>
+  m.pieces.find((p) => !p.erased && !p.removed && typeof p.marked === "string")?.marked ??
   m.pieces
     .filter((p) => !p.erased && !p.removed)
     .map((p) => p.quote)
@@ -82,8 +88,15 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
   let busy = false;
   let ro: ResizeObserver | null = null;
   const timers: ReturnType<typeof setTimeout>[] = [];
-  const index = (): TextIndex | null => (box ? translationIndex(box) : null);
-  const inner = () => (box ? (box.querySelector<HTMLElement>(INNER) ?? box) : null);
+  // The paper's own paragraph keeps its text: indexed once.
+  let own: TextIndex | null = null;
+  const index = (): TextIndex | null => {
+    if (!box) return null;
+    if (!o.onPaper) return translationIndex(box);
+    own ??= buildTextIndexIn(box);
+    return own;
+  };
+  const inner = () => (box ? (o.onPaper ? box : (box.querySelector<HTMLElement>(INNER) ?? box)) : null);
   const strip = buildStrip(doc, {
     labels: o.labels.strip,
     quote: markedQuote(o.mark),
@@ -134,7 +147,7 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
       end("commit");
       return;
     }
-    if (got === "stale" && box && (await o.refresh(box)) && !ended) {
+    if (got === "stale" && box && !o.onPaper && (await o.refresh(box)) && !ended) {
       // The newest text: the strip back above it, the words closest to the
       // ones chosen.
       const at = inner();
@@ -175,7 +188,10 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
     }
     box = got;
     const at = inner()!;
-    at.insertBefore(strip.el, at.firstChild);
+    // Above the paragraph (the paper's own words), or at the top of its
+    // translation.
+    if (o.onPaper) at.parentNode?.insertBefore(strip.el, at);
+    else at.insertBefore(strip.el, at.firstChild);
     strip.open();
     const text = index()?.text ?? "";
     picker = attachPicker({

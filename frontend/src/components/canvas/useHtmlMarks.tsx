@@ -22,7 +22,9 @@ import { ObjectMarkButton } from "@/components/canvas/ObjectMarkButton";
 import { armMarkDrag, type DropPlace } from "@/components/canvas/markDrag/controller";
 import { useMarkSave, usePenSave, type MarkGroup } from "@/components/canvas/useMarkSave";
 import {
+  buildTextIndexIn,
   groupBySection,
+  rangeAt,
   selectionToPieces,
   selectionToPlacedPieces,
   type ChunkMap,
@@ -45,10 +47,11 @@ import {
   translationUnder,
   type PlacedTranslationPiece,
 } from "@/lib/marks/translationMarks";
-import { startRetarget } from "@/lib/marks/retarget";
+import { markedQuote, startRetarget } from "@/lib/marks/retarget";
 import { pickLabels, stripLabels } from "@/components/canvas/trManyLabels";
 import { extractBlocks, renderTranslation, TR_LANG_ATTR } from "@/lib/htmlTranslation";
 import { dice } from "@/lib/marks/suggest";
+import { findLostQuote } from "@/lib/marks/findLostQuote";
 import { prefersReducedMotion } from "@/lib/motion";
 import { translateBlocks } from "@/lib/api";
 import { alignFirst, alignTranslations } from "@/lib/translationAlign";
@@ -101,6 +104,26 @@ function lostParagraph(doc: Document, lost: Mark, byWords: Element | null): Elem
   const all = [...new Set([byWords, byKey].filter((x): x is Element => x !== null))];
   if (!orig.trim() || all.length < 2) return all[0] ?? null;
   return all.reduce((a, b) => (dice(orig, b.textContent ?? "") > dice(orig, a.textContent ?? "") ? b : a));
+}
+
+/** The paragraph of the paper a mark on its own words is closest to now:
+ * its exact words, else the closest run of clauses, else (nothing close:
+ * no words will be chosen) the paragraph sharing most of its words. */
+function ownParagraph(doc: Document, quote: string): HTMLElement | null {
+  const blocks = extractBlocks(doc);
+  const paras = blocks.map((b, i) => ({ key: String(i), text: buildTextIndexIn(b.el).text }));
+  const found = findLostQuote({ quote }, paras);
+  if (found) return blocks[Number(found.key)]!.el as HTMLElement;
+  let best: HTMLElement | null = null;
+  let score = -1;
+  paras.forEach((p, i) => {
+    const v = dice(quote, p.text);
+    if (v > score) {
+      score = v;
+      best = blocks[i]!.el as HTMLElement;
+    }
+  });
+  return best;
 }
 
 function translationGroups(placed: PlacedTranslationPiece[]): MarkGroup[] {
@@ -834,6 +857,59 @@ export function useHtmlMarks({
       (lost && mark === lost ? lostParagraph(doc, lost, handleRef.current?.paragraphFor(lost) ?? null) : handleRef.current?.paragraphOf(markId)) ??
       null;
     const lang = mark?.lang;
+    const looks = (m: Mark) => {
+      const layer = doc.querySelector<HTMLElement>(".ph-mk-layer");
+      const v = m.color ? layer?.style.getPropertyValue(`--mk-${m.color}`) : "";
+      return {
+        color: v || layer?.style.getPropertyValue("--mk-neutral") || "#7b7b7b",
+        handle: latest.current.isDark
+          ? { color: darkPreimage(HANDLE.dark), ring: "#ffffff" }
+          : { color: HANDLE.light, ring: "#ffffff" },
+      };
+    };
+    const onEnd = (how: "commit" | "cancel") => {
+      finish();
+      if (how === "commit") {
+        useMarkNavStore.getState().closeCard();
+        useTrManyStore.getState().markDone(markId);
+      } else if (!focusBack(move)) doc.defaultView?.focus();
+    };
+    if (mark && !lang) {
+      // A mark on the paper's own words whose reference was lost: put back
+      // on words of the paragraph its words are closest to (ref-lost).
+      const quote = markedQuote(mark);
+      const para = ownParagraph(doc, quote);
+      if (!para) {
+        finish();
+        return;
+      }
+      const ctl = startRetarget(doc, {
+        source: para,
+        mark,
+        ...looks(mark),
+        labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
+        onPaper: true,
+        open: () => {
+          if (typeof para.scrollIntoView === "function") {
+            para.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+          }
+          return Promise.resolve(para);
+        },
+        refresh: () => Promise.resolve(false),
+        onCommit: async (now) => {
+          const range = rangeAt(buildTextIndexIn(para), now.tr_start, now.tr_end);
+          const pieces = range ? selectionToPieces(doc, range, latest.current.chunks) : [];
+          if (!pieces.length) return "failed";
+          const ok = await useMarksStore.getState().putBackWords(markId, pieces, { marked: quote, ...(lost ? { lost } : {}) });
+          return ok ? "moved" : "failed";
+        },
+        onEnd,
+      });
+      return () => {
+        ctl.cancel();
+        finish();
+      };
+    }
     const unavailable = () =>
       toast.message(t("trMany.noTranslation", "This paragraph's translation isn't available, so the mark can't be put on it."));
     if (!mark || !lang || !source) {
@@ -899,28 +975,15 @@ export function useHtmlMarks({
         return false;
       }
     };
-    const dark = latest.current.isDark;
-    const colorHexNow = (() => {
-      const layer = doc.querySelector<HTMLElement>(".ph-mk-layer");
-      const v = mark.color ? layer?.style.getPropertyValue(`--mk-${mark.color}`) : "";
-      return v || layer?.style.getPropertyValue("--mk-neutral") || "#7b7b7b";
-    })();
     const ctl = startRetarget(doc, {
       source,
       mark,
-      color: colorHexNow,
-      handle: dark ? { color: darkPreimage(HANDLE.dark), ring: "#ffffff" } : { color: HANDLE.light, ring: "#ffffff" },
+      ...looks(mark),
       labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
       open,
       refresh,
       onCommit: (now) => useMarksStore.getState().moveMark(markId, now, lost ? { lost } : {}),
-      onEnd: (how) => {
-        finish();
-        if (how === "commit") {
-          useMarkNavStore.getState().closeCard();
-          useTrManyStore.getState().markDone(markId);
-        } else if (!focusBack(move)) doc.defaultView?.focus();
-      },
+      onEnd,
     });
     return () => {
       ctl.cancel();
