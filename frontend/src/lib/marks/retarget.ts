@@ -235,8 +235,12 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
           redraw();
           const r = box.getBoundingClientRect();
           const h = doc.defaultView?.innerHeight ?? 0;
-          if ((r.top < 0 || r.bottom > h) && typeof box.scrollIntoView === "function") {
-            box.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+          // On the paper's own words the strip sits above the paragraph:
+          // it is what must show first.
+          const top = o.onPaper ? Math.min(strip.el.getBoundingClientRect().top, r.top) : r.top;
+          const first: HTMLElement = o.onPaper ? strip.el : box;
+          if ((top < 0 || r.bottom > h) && typeof first.scrollIntoView === "function") {
+            first.scrollIntoView({ block: o.onPaper ? "start" : "nearest", behavior: reduced ? "auto" : "smooth" });
           }
           if (!none) strip.ok.focus({ preventScroll: true });
         },
