@@ -29,6 +29,12 @@ The reader judges by the same rule (``findInTranslation`` in
 A mark whose words are gone is ``translation_changed`` (its quote is kept);
 found again, it is ``ok``. Checked on re-anchor and whenever H1 writes a
 new translation of the block into the cache (``recheck_translation_marks``).
+
+A changed mark can be moved onto words of the new translation
+(``retarget_mark``): its first live piece's ``tr_now`` holds those words
+(and the hash of the text they were picked in), its other live pieces are
+``tr_folded``; ``quote`` stays what the user marked. A piece is judged by
+``judged_words``.
 """
 from __future__ import annotations
 
@@ -46,11 +52,15 @@ from paperhub.notes.mark_pieces import live_pieces
 from paperhub.notes.marks import (
     BLOCK_TYPE,
     MARK_COLS,
+    MarkConflict,
+    MarkInputError,
+    _get,
     _has_block,
     _note_id,
     _with_cross,
     block_props,
     mark_from_row,
+    save_pieces,
     write_row,
 )
 from paperhub.notes.ops import BlockIn, Op, _apply_in_tx
@@ -222,9 +232,94 @@ class TranslationCheck:
                 self._copies = await _html_copies(self._conn, self._pcid)
             copies = self._copies.get(made_from)
         live = [p for p in live_pieces(m["pieces"]) if not p.get("lost")]
-        found = all(in_translation(str(p.get("quote") or ""), text, math, copies=copies)
-                    for p in live)
+        words = [w for w in map(judged_words, live) if w is not None]
+        found = all(in_translation(w, text, math, copies=copies) for w in words)
         return base if found else CHANGED
+
+    async def holds(self, m: dict[str, Any], quote: str) -> tuple[bool, str] | None:
+        """Whether the mark's cached translation holds ``quote``, and the
+        hash of the text it was made from; None with no cached translation."""
+        cached = await self._row(m["source_ref"], m["lang"])
+        if cached is None:
+            return None
+        probe = {**m, "pieces": [{"quote": quote}]}
+        return await self.status(probe, "ok") == "ok", cached[1]
+
+
+def judged_words(p: dict[str, Any]) -> str | None:
+    """The translated words a piece is judged by: the words it was moved
+    onto (``tr_now``), else the words marked; None for a piece folded into
+    the first one by that move (``tr_folded``)."""
+    if p.get("tr_folded"):
+        return None
+    now = p.get("tr_now")
+    if isinstance(now, dict) and isinstance(now.get("quote"), str):
+        return str(now["quote"])
+    return str(p.get("quote") or "")
+
+
+_NOW_KEYS = ("quote", "tr_start", "tr_end", "tr_prefix", "tr_suffix")
+
+
+def _moved(pieces: list[dict[str, Any]], now: dict[str, Any] | None,
+           made_from: str) -> list[dict[str, Any]]:
+    """The pieces with the move applied: every earlier move cleared, then
+    (``now``) the first live piece onto those words, the other live pieces
+    folded into it."""
+    out = [{k: v for k, v in p.items() if k not in ("tr_now", "tr_folded")}
+           for p in pieces]
+    if now is None:
+        return out
+    first = True
+    for p in out:
+        if p.get("erased") or p.get("removed") or p.get("lost"):
+            continue
+        if first:
+            p["tr_now"] = {**{k: now[k] for k in _NOW_KEYS}, "hash": made_from}
+            first = False
+        else:
+            p["tr_folded"] = True
+    return out
+
+
+async def retarget_mark(conn: aiosqlite.Connection, mark_id: str,
+                        now: dict[str, Any] | None) -> dict[str, Any]:
+    """Moves a mark made on a translation onto words of the paragraph's
+    current translation (``now``: quote, tr_start, tr_end, tr_prefix,
+    tr_suffix), or back to its own words (None: drawn on the original again
+    while they are gone). The quote the user marked is kept; only the words
+    it is judged and drawn by change. Its status follows; its block too.
+
+    ``MarkInputError``: not a mark on a translation, or words that are not
+    in the translation. ``MarkConflict``: deleted, or no translation cached
+    to judge by (a stale view)."""
+    if now is not None:
+        missing = [k for k in _NOW_KEYS if k not in now]
+        if missing or not isinstance(now.get("quote"), str) or not now["quote"].strip():
+            raise MarkInputError(f"the new words need {', '.join(_NOW_KEYS)}")
+    async with tx(conn):
+        m = await _get(conn, mark_id)
+        if not m["lang"] or not m["source_ref"]:
+            raise MarkInputError(f"mark {mark_id} was not made on a translation")
+        if m["deleted_at"] is not None:
+            raise MarkConflict(f"mark {mark_id} is deleted")
+        check = TranslationCheck(conn, m["paper_content_id"])
+        made_from = ""
+        if now is not None:
+            held = await check.holds(m, now["quote"])
+            if held is None:
+                raise MarkConflict("this paragraph's translation is not cached")
+            if not held[0]:
+                raise MarkInputError("those words are not in the paragraph's translation")
+            made_from = held[1]
+        m["pieces"] = _moved(m["pieces"], now, made_from)
+        base = ("partly_lost" if any(p.get("lost") for p in live_pieces(m["pieces"]))
+                else "ok") if m["status"] != "lost" else "lost"
+        status = await check.status(m, base)
+        await save_pieces(conn, m)
+        await save_status(conn, m, status,
+                          "Mark moved onto the translation" if now else "Mark back on the original")
+        return await _get(conn, mark_id)
 
 
 async def push_block(conn: aiosqlite.Connection, m: dict[str, Any],

@@ -208,3 +208,28 @@ async def test_the_palette_route_is_not_taken_for_a_mark(client: AsyncClient) ->
     r = await client.patch("/marks/colors/green", json={"name": "Finding"})
     assert r.status_code == 200
     assert next(c for c in r.json() if c["color"] == "green")["name"] == "Finding"
+
+
+
+async def test_moving_a_translation_mark_via_api(client: AsyncClient, tmp_path: Path) -> None:
+    async with aiosqlite.connect(tmp_path / "paperhub.db") as conn:
+        await conn.execute(
+            "INSERT INTO translations (paper_content_id, block_key, language, "
+            "source_hash, memory_hash, text, model) VALUES "
+            "(1, 'h:0', '繁體中文', 'h2', 'm', '那隻貓待著。', 'x')")
+        await conn.commit()
+    piece = {**_piece("貓坐著"), "orig": "The cat sat.", "lang": "繁體中文", "source_ref": "h:0"}
+    mark = (await client.post("/marks", json=_body(
+        pieces=[piece], lang="繁體中文", source_ref="h:0"))).json()["mark"]
+    now = {"quote": "那隻貓", "tr_start": 0, "tr_end": 3, "tr_prefix": "", "tr_suffix": "待著"}
+    r = await client.put(f"/marks/{mark['id']}/translation-words", json={"now": now})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["status"] == "ok" and out["pieces"][0]["tr_now"]["hash"] == "h2"
+    assert out["block_props"]["quote"] == "貓坐著"
+    bad = await client.put(f"/marks/{mark['id']}/translation-words",
+                           json={"now": {**now, "quote": "狗"}})
+    assert bad.status_code == 422
+    back = await client.put(f"/marks/{mark['id']}/translation-words", json={"now": None})
+    assert back.status_code == 200 and back.json()["status"] == "translation_changed"
+    assert (await client.put("/marks/mk_nope/translation-words", json={"now": None})).status_code == 404

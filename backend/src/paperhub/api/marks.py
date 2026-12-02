@@ -23,6 +23,7 @@ from paperhub.notes.marks import (
 )
 from paperhub.notes.ops import ApplyResult
 from paperhub.notes.store import list_blocks
+from paperhub.notes.translated import retarget_mark
 
 router = APIRouter(prefix="/marks", tags=["marks"])
 
@@ -64,6 +65,14 @@ class Restyled(BaseModel):
 def _out(m: dict[str, Any]) -> dict[str, Any]:
     """A mark as the client gets it: with its reference block's props."""
     return {**m, "block_props": block_props(m)}
+
+
+class TranslationWords(BaseModel):
+    """Where a mark on a translation is drawn now: words of the paragraph's
+    current translation, or None (its own words, gone: the original)."""
+    model_config = ConfigDict(extra="forbid")
+
+    now: dict[str, Any] | None
 
 
 class ColorPatch(BaseModel):
@@ -161,6 +170,15 @@ async def restyle_mark(mark_id: str, body: Restyle) -> Restyled:
         mark, redrawn = await marks_store.restyle_mark(
             conn, mark_id, body.model_dump(exclude_unset=True))
         return Restyled(mark=_out(mark), redrawn=redrawn)
+
+
+@router.put("/{mark_id}/translation-words")
+async def move_translation_words(mark_id: str, body: TranslationWords) -> dict[str, Any]:
+    """Moves a mark whose translated words are gone onto words of the new
+    translation (``now``), or back (null). The quote it keeps is the one
+    the user marked."""
+    async with _db() as conn:
+        return _out(await retarget_mark(conn, mark_id, body.now))
 
 
 @router.delete("/{mark_id}", response_model=ApplyResult)

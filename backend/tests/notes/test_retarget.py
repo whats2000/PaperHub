@@ -1,0 +1,132 @@
+"""Moving a mark whose translated words are gone onto words of the new
+translation (board item tr-many): the words it is judged by change, the
+quote the user marked never does."""
+import json
+
+import pytest
+
+from paperhub.notes.marks import (
+    MarkConflict,
+    MarkIn,
+    MarkInputError,
+    create_mark,
+    delete_mark,
+    list_marks,
+)
+from paperhub.notes.store import list_blocks
+from paperhub.notes.translated import judged_words, recheck_translation_marks, retarget_mark
+
+LANG = "繁體中文"
+
+
+async def _changed_mark(conn, tmp_path, pieces=None):
+    html = tmp_path / "source.html"
+    html.write_text("<html><body><p>The cat sat.</p></body></html>", encoding="utf-8")
+    await conn.execute(
+        "INSERT INTO paper_content (id, content_key, kind, arxiv_id, title, "
+        "sections_json, source_path, source_dir_path, html_path) "
+        "VALUES (1, 'arxiv:1', 'arxiv', '1', 'A Paper', ?, 's', 'd', ?)",
+        (json.dumps([{"name": "Intro"}]), str(html)))
+    cur = await conn.execute(
+        "INSERT INTO chunks (paper_content_id, section, char_start, char_end, "
+        "text, dom_id) VALUES (1, 'Intro', 0, 12, 'The cat sat.', 'phchunk-0')")
+    c = cur.lastrowid
+    await _cache(conn, "貓坐著。")
+    base = {"orig": "The cat sat.", "lang": LANG, "source_ref": "h:0",
+            "chunk_start": c, "chunk_end": c}
+    m, _ = await create_mark(conn, MarkIn(
+        paper_content_id=1, kind="text", style="highlight", color="green", view="html",
+        pieces=[{**base, **p} for p in (pieces or [{"quote": "貓坐著"}])],
+        lang=LANG, source_ref="h:0", section_key="Intro"))
+    # The paragraph is translated again: the words are gone.
+    await _cache(conn, "那隻貓待在墊子上。", made_from="h2")
+    assert await recheck_translation_marks(conn, 1, ["h:0"], LANG) == [m["id"]]
+    return m
+
+
+async def _cache(conn, text, made_from="h1"):
+    await conn.execute(
+        "INSERT INTO translations (paper_content_id, block_key, language, "
+        "source_hash, memory_hash, text, model) VALUES (1, 'h:0', ?, ?, 'm', ?, "
+        "'x') ON CONFLICT(paper_content_id, block_key, language) DO UPDATE "
+        "SET text = excluded.text, source_hash = excluded.source_hash",
+        (LANG, made_from, text))
+    await conn.commit()
+
+
+NOW = {"quote": "那隻貓", "tr_start": 0, "tr_end": 3, "tr_prefix": "", "tr_suffix": "待在墊子上"}
+
+
+async def _block(conn, m):
+    [lm] = [x for x in await list_marks(conn, 1) if x["id"] == m["id"]]
+    [b] = [b for b in await list_blocks(conn, lm["note_id"]) if b.id == m["block_id"]]
+    return lm, b
+
+
+async def test_moving_it_onto_new_words_makes_it_ok_and_keeps_the_quote(conn, tmp_path):
+    m = await _changed_mark(conn, tmp_path)
+    out = await retarget_mark(conn, m["id"], NOW)
+    assert out["status"] == "ok"
+    p = out["pieces"][0]
+    assert p["quote"] == "貓坐著"
+    assert p["tr_now"] == {**NOW, "hash": "h2"}
+    lm, b = await _block(conn, m)
+    assert lm["status"] == "ok" and "translationChanged" not in b.props
+    # The note keeps what the user marked.
+    assert b.props["quote"] == "貓坐著"
+
+
+async def test_back_onto_the_original_is_changed_again(conn, tmp_path):
+    m = await _changed_mark(conn, tmp_path)
+    await retarget_mark(conn, m["id"], NOW)
+    out = await retarget_mark(conn, m["id"], None)
+    assert out["status"] == "translation_changed"
+    assert "tr_now" not in out["pieces"][0]
+    lm, b = await _block(conn, m)
+    assert b.props["translationChanged"] is True
+
+
+async def test_words_not_in_the_translation_are_refused(conn, tmp_path):
+    m = await _changed_mark(conn, tmp_path)
+    with pytest.raises(MarkInputError):
+        await retarget_mark(conn, m["id"], {**NOW, "quote": "一隻狗"})
+    assert (await _block(conn, m))[0]["status"] == "translation_changed"
+
+
+async def test_a_deleted_mark_is_a_conflict(conn, tmp_path):
+    m = await _changed_mark(conn, tmp_path)
+    await delete_mark(conn, m["id"])
+    with pytest.raises(MarkConflict):
+        await retarget_mark(conn, m["id"], NOW)
+
+
+async def test_a_mark_not_on_a_translation_is_refused(conn, tmp_path):
+    await _changed_mark(conn, tmp_path)
+    c = (await list_marks(conn, 1))[0]["pieces"][0]["chunk_start"]
+    own, _ = await create_mark(conn, MarkIn(
+        paper_content_id=1, kind="text", style="highlight", color="green", view="html",
+        pieces=[{"quote": "The cat", "chunk_start": c, "chunk_end": c}], section_key="Intro"))
+    with pytest.raises(MarkInputError):
+        await retarget_mark(conn, own["id"], NOW)
+
+
+async def test_the_other_pieces_fold_into_the_first(conn, tmp_path):
+    m = await _changed_mark(conn, tmp_path, [{"quote": "貓"}, {"quote": "坐著"}])
+    out = await retarget_mark(conn, m["id"], NOW)
+    a, b = out["pieces"]
+    assert a["tr_now"]["quote"] == "那隻貓" and b.get("tr_folded") is True
+    assert [judged_words(p) for p in out["pieces"]] == ["那隻貓", None]
+    assert out["status"] == "ok"
+    out = await retarget_mark(conn, m["id"], None)
+    assert all("tr_now" not in p and "tr_folded" not in p for p in out["pieces"])
+
+
+async def test_a_later_translation_judges_the_new_words(conn, tmp_path):
+    m = await _changed_mark(conn, tmp_path)
+    await retarget_mark(conn, m["id"], NOW)
+    # Translated again, still holding them: nothing to report.
+    await _cache(conn, "那隻貓待在墊子上了。", made_from="h3")
+    assert await recheck_translation_marks(conn, 1, ["h:0"], LANG) == []
+    # Gone again.
+    await _cache(conn, "一隻狗。", made_from="h4")
+    assert await recheck_translation_marks(conn, 1, ["h:0"], LANG) == [m["id"]]
