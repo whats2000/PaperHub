@@ -165,7 +165,8 @@ export function colorLabel(color: string, name: string | undefined, t: TFunction
 export function useColorName(color: string): string {
   const { t } = useTranslation();
   const custom = useNotesStore((s) => s.colorNames[color]);
-  if (custom) return custom;
-  const d = DEFAULT_COLOR_NAMES[color];
-  return d ? t(d[0], d[1]) : "";
+  // A stored name that is the English default is the default: in the
+  // user's language, as colorLabel says it (a deleted mark's block showed
+  // "Key result" in a Chinese UI).
+  return colorLabel(color, custom || undefined, t);
 }
