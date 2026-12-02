@@ -73,3 +73,12 @@ describe("guessSpan", () => {
     expect(guessSpan("完全不相干的一句話", H30)).toBeNull();
   });
 });
+
+describe("the exact words on a PDF page", () => {
+  it("are found across a line-end hyphen and another hyphen character", () => {
+    const page = "the therapeutic relation-\nship between Long‐Term care providers";
+    const got = findLostQuote({ quote: "therapeutic relationship between Long-Term care" }, [{ key: "p", text: page }]);
+    expect(got).toMatchObject({ exact: true });
+    expect(page.slice(got!.span.start, got!.span.end)).toBe("therapeutic relation-\nship between Long‐Term care");
+  });
+});

@@ -39,12 +39,18 @@ const number = (key: string | null | undefined) => {
   return Number.isFinite(n) ? n : null;
 };
 
-/** `text` without whitespace, with where each kept character was. */
+/** Left out when comparing words: spacing, and hyphens (a PDF's text
+ * layer breaks "relation-
+ship" across lines; "Long‐Term" and
+ * "Long-Term" are the same words). */
+const IGNORED = /[\s\-‐‑­]/;
+
+/** `text` without what is left out, with where each kept character was. */
 function unspaced(text: string): { s: string; at: number[] } {
   let s = "";
   const at: number[] = [];
   for (let i = 0; i < text.length; i++) {
-    if (/\s/.test(text[i]!)) continue;
+    if (IGNORED.test(text[i]!)) continue;
     s += text[i];
     at.push(i);
   }
