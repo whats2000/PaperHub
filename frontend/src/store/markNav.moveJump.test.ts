@@ -66,3 +66,24 @@ describe("the jump to put a changed mark on new words", () => {
     expect(useTranslationStore.getState().reveal).toBeNull();
   });
 });
+
+describe("a quote block whose mark is gone from the client (deleted: lost reference)", () => {
+  it("a translation mark: translation on the same way, and its words are put back from the block's copy", async () => {
+    useMarksStore.setState({ marksByPaper: { 3: [] } });
+    useTranslationStore.setState({ language: "English", recent: [], enabledByPaper: {}, reveal: null });
+    const lost = { ...mark("gone1", "translation_changed"), block_id: "b_live", deleted_at: "lost" };
+    expect(await openMarkInReader("gone1", { paperId: 3, move: null, lost })).toBe(true);
+    expect(translation()).toMatchObject({ language: "繁體中文", enabledByPaper: { 3: true } });
+    expect(toastFn.mock.calls[0]![0]).toBe("Translation turned on (繁中) to show this mark");
+    expect(useTrManyStore.getState().move).toMatchObject({ paperId: 3, markId: "gone1", lost });
+  });
+
+  it("a mark on the paper's own words: the reader opens at its passage (the citation jump)", async () => {
+    useMarksStore.setState({ marksByPaper: { 3: [] } });
+    const { useCanvasStore } = await import("@/store/canvas");
+    const lost = { ...mark("gone2", "ok"), lang: null, source_ref: null, pieces: [{ quote: "agent pose", chunk_start: 42 }], deleted_at: "lost" } as Mark;
+    expect(await openMarkInReader("gone2", { paperId: 3, lost })).toBe(true);
+    expect(useCanvasStore.getState()).toMatchObject({ open: true, requestedChunkId: 42 });
+    expect(useTrManyStore.getState().move).toBeNull();
+  });
+});

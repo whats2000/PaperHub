@@ -437,6 +437,10 @@ export interface OpenInReaderOptions {
    * translated words are gone); focus goes back here when that is
    * cancelled. */
   move?: HTMLElement | null;
+  /** The mark as its quote block keeps it, for a block whose mark the
+   * paper no longer has (deleted): the reader looks for its words there
+   * and it comes back as the same mark. */
+  lost?: Mark;
 }
 
 /** Opens the reader at a mark: its paper, in the view it was made in (the
@@ -446,13 +450,17 @@ export interface OpenInReaderOptions {
  * its words are gone: it is on the original. */
 export async function openMarkInReader(markId: string, opts: OpenInReaderOptions = {}): Promise<boolean> {
   let mark = findMark(markId);
-  if (!mark && opts.paperId !== undefined) {
+  // A lost one was looked for among the loaded marks already.
+  if (!mark && opts.paperId !== undefined && !opts.lost) {
     await useMarksStore
       .getState()
       .loadPaper(opts.paperId)
       .catch(() => undefined);
     mark = findMark(markId);
   }
+  // Not on the paper (its mark deleted): the words its block keeps.
+  const lost = mark ? null : (opts.lost ?? null);
+  mark ??= lost;
   if (!mark) return false;
   const paperId = mark.paper_content_id;
   const canvas = useCanvasStore.getState();
@@ -462,6 +470,22 @@ export async function openMarkInReader(markId: string, opts: OpenInReaderOptions
   const pane = useNotesPaneStore.getState();
   if (pane.activeTab !== "reader") pane.setActiveTab("reader");
   showHiddenFor(mark);
+  if (lost && !lost.lang) {
+    // On the paper's own words: the reader opens at its passage, as a
+    // citation of those words does.
+    const piece = lost.pieces.find((p) => !p.erased && !p.removed && typeof p.chunk_start === "number");
+    const start = piece?.chunk_start;
+    const end = piece?.chunk_end;
+    if (typeof start === "number") canvas.openCitation(start, typeof end === "number" ? end : undefined);
+    return true;
+  }
+  // Its translated words gone, or deleted: put back on words of the
+  // translation, found from the words its block keeps.
+  if (lost) {
+    useTranslationStore.getState().showMark(markId, { reveal: false, mark: lost });
+    useTrManyStore.getState().requestMove(paperId, markId, opts.move ?? null, lost);
+    return true;
+  }
   // Its translated words gone: nothing on the paper to show. Translation
   // turns on as for any mark on a translation (with the way back), and the
   // reader puts it on words of the new translation (board item tr-many).

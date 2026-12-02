@@ -5,6 +5,8 @@
  * put lights up while its words are chosen. */
 import { create } from "zustand";
 
+import type { Mark } from "@/types/notes";
+
 /** How long a block lights up once its mark is on the new words. */
 export const DONE_MS = 1200;
 
@@ -13,6 +15,12 @@ export interface TrMove {
   markId: string;
   /** Where focus goes back when it ends without a change (取消 / Esc). */
   from: HTMLElement | null;
+  /** The same control found again, when the note drew its block anew
+   * meanwhile (`from` is then gone from the page). */
+  again: string | null;
+  /** The mark as its quote block keeps it, when it is not on the paper
+   * any more (deleted): put back from there, as the same mark. */
+  lost: Mark | null;
   n: number;
 }
 
@@ -21,18 +29,36 @@ interface TrManyState {
   /** The mark just put on new words: its block flashes, its source link
    * takes the focus. */
   done: { markId: string; n: number } | null;
-  requestMove: (paperId: number, markId: string, from: HTMLElement | null) => void;
+  requestMove: (paperId: number, markId: string, from: HTMLElement | null, lost?: Mark | null) => void;
   endMove: (n: number) => void;
   markDone: (markId: string) => void;
 }
 
 let count = 0;
+
+/** A selector for `from` that outlives its element: its reference block and
+ * which of its controls it is (`data-ref-action`). */
+function againOf(from: HTMLElement | null): string | null {
+  const block = from?.closest<HTMLElement>('[data-testid^="paper-ref-"]')?.dataset.testid;
+  const action = from?.closest<HTMLElement>("[data-ref-action]")?.dataset.refAction;
+  return block && action ? `[data-testid="${CSS.escape(block)}"] [data-ref-action="${CSS.escape(action)}"]` : null;
+}
+
+/** Focus back where a move started (取消 / Esc): that control, or the same
+ * one drawn anew; false when neither is on the page. */
+export function focusBack(move: Pick<TrMove, "from" | "again">): boolean {
+  const el = move.from?.isConnected ? move.from : move.again ? document.querySelector<HTMLElement>(move.again) : null;
+  if (!el) return false;
+  el.focus({ preventScroll: true });
+  return true;
+}
 let doneTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const useTrManyStore = create<TrManyState>()((set, get) => ({
   move: null,
   done: null,
-  requestMove: (paperId, markId, from) => set({ move: { paperId, markId, from, n: ++count } }),
+  requestMove: (paperId, markId, from, lost = null) =>
+    set({ move: { paperId, markId, from, again: againOf(from), lost, n: ++count } }),
   endMove: (n) => {
     if (get().move?.n === n) set({ move: null });
   },

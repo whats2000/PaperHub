@@ -165,3 +165,52 @@ describe("moveMark (確認 in the reader)", () => {
     expect(toastFn).toHaveBeenCalledWith("Undone, but the words it was on last time are no longer in the new translation", expect.anything());
   });
 });
+
+describe("moveMark for a quote block whose mark was deleted (lost reference)", () => {
+  const lost: Mark = { ...MARK, id: "mk_gone", block_id: "b_live", deleted_at: "lost" };
+  it("brings it back on that block and the new words in one step; 復原 deletes it again where it was", async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.put(`${API_BASE_URL}/marks/mk_gone/translation-words`, async ({ request }) => {
+        const body = (await request.json()) as { now: TrNow | null; revive_on?: string; delete_onto?: string };
+        bodies.push(body);
+        if (body.revive_on) {
+          return HttpResponse.json({ ...lost, deleted_at: null, status: "ok", revived_from: "b_old",
+            pieces: [{ ...lost.pieces[0], tr_now: { ...body.now, hash: "h" } }] });
+        }
+        return HttpResponse.json({ ...lost, deleted_at: "2026-12-03", block_id: "b_old" });
+      }),
+      http.get(`${API_BASE_URL}/notes/:id`, () => HttpResponse.json({}, { status: 404 })),
+    );
+    useMarksStore.setState({ marksByPaper: { 3: [] } });
+    resetMarkHistory();
+    expect(await useMarksStore.getState().moveMark("mk_gone", NOW, { lost })).toBe("moved");
+    expect(bodies[0]).toEqual({ now: NOW, revive_on: "b_live" });
+    expect(useMarksStore.getState().marksByPaper[3]!.map((m) => [m.id, m.deleted_at])).toEqual([["mk_gone", null]]);
+    const opts = toastFn.mock.calls.at(-1)![1] as { action: { onClick: () => void } };
+    opts.action.onClick();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(bodies[1]).toEqual({ now: null, undo: true, delete_onto: "b_old" });
+    expect(useMarksStore.getState().marksByPaper[3]).toEqual([]);
+  });
+});
+
+describe("moveMark for a deleted mark whose translation did not change", () => {
+  it("says the words were put back from a lost reference, and the notice says it is on the paper again", async () => {
+    const lost: Mark = { ...MARK, id: "mk_ok", status: "ok", block_id: "b_live", deleted_at: "lost" };
+    const bodies: unknown[] = [];
+    server.use(
+      http.put(`${API_BASE_URL}/marks/mk_ok/translation-words`, async ({ request }) => {
+        const body = (await request.json()) as { now: TrNow };
+        bodies.push(body);
+        return HttpResponse.json({ ...lost, deleted_at: null, revived_from: "b_old", pieces: [{ ...lost.pieces[0], tr_now: { ...body.now, hash: "h" } }] });
+      }),
+      http.get(`${API_BASE_URL}/notes/:id`, () => HttpResponse.json({}, { status: 404 })),
+    );
+    useMarksStore.setState({ marksByPaper: { 3: [] } });
+    resetMarkHistory();
+    expect(await useMarksStore.getState().moveMark("mk_ok", NOW, { lost })).toBe("moved");
+    expect(bodies[0]).toEqual({ now: { ...NOW, via: "lost" }, revive_on: "b_live" });
+    expect(toastFn.mock.calls.at(-1)![0]).toBe("Marked on the paper again");
+  });
+});

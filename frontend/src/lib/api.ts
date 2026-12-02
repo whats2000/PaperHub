@@ -1448,6 +1448,12 @@ export async function listMarks(paperContentId: number, signal?: AbortSignal): P
   return apiFetch<Mark[]>(`/marks?paper_content_id=${paperContentId}`, { signal });
 }
 
+/** One mark as stored, a deleted one too (a quote block whose mark was
+ * deleted looks for its words where the mark is now). */
+export async function getMark(markId: string, signal?: AbortSignal): Promise<Mark> {
+  return apiFetch<Mark>(`/marks/${encodeURIComponent(markId)}`, { signal });
+}
+
 /** `cite`: Undo of a short mark's creation also takes its inline citation
  * out (`dropBlock`: the paragraph made for it, when left empty). */
 export async function deleteMark(
@@ -1505,10 +1511,18 @@ export async function moveTranslationWords(
   now: TrNow | null,
   signal?: AbortSignal,
   undo = false,
-): Promise<Mark> {
-  return apiFetch<Mark>(`/marks/${encodeURIComponent(markId)}/translation-words`, {
+  /** A quote block whose mark was deleted: back on that live block
+   * (`reviveOn`), or (its undo) deleted again on its old block id
+   * (`deleteOnto`). */
+  lost: { reviveOn?: string; deleteOnto?: string } = {},
+): Promise<Mark & { revived_from?: string }> {
+  const body: Record<string, unknown> = { now };
+  if (undo) body.undo = true;
+  if (lost.reviveOn) body.revive_on = lost.reviveOn;
+  if (lost.deleteOnto) body.delete_onto = lost.deleteOnto;
+  return apiFetch<Mark & { revived_from?: string }>(`/marks/${encodeURIComponent(markId)}/translation-words`, {
     method: "PUT",
-    body: JSON.stringify(undo ? { now, undo } : { now }),
+    body: JSON.stringify(body),
     signal,
   });
 }

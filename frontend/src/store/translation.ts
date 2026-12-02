@@ -5,6 +5,7 @@ import { createJSONStorage, persist, type StateStorage } from "zustand/middlewar
 import i18n, { LANGUAGE_ENDONYMS, type SupportedLanguage } from "@/lib/i18n";
 import { langShort } from "@/components/notes/blocks/markProps";
 import { useMarksStore } from "@/store/marks";
+import type { Mark } from "@/types/notes";
 
 const MAX_RECENT = 5;
 
@@ -84,8 +85,10 @@ interface TranslationState {
    * previous state (null: a mark that is unknown or not on a translation).
    * A mark whose words are gone is shown the same way: its reader puts it on
    * words of the new translation (board item tr-many). `reveal: false`: no
-   * reader is asked to show it (the caller has asked for that itself). */
-  showMark: (markId: string, opts?: { reveal?: boolean }) => TranslationShown | null;
+   * reader is asked to show it (the caller has asked for that itself).
+   * `mark`: the mark when it is not in the store (a quote block whose mark
+   * was deleted: its words are put back from the block). */
+  showMark: (markId: string, opts?: { reveal?: boolean; mark?: Mark }) => TranslationShown | null;
   /** Asks the reader showing `paperId` to scroll to a mark and flash it,
    * leaving translation as it is (a mark on the paper's own text). */
   requestReveal: (paperId: number, markId: string, opts?: { fallback?: boolean }) => void;
@@ -200,7 +203,8 @@ export const useTranslationStore = create<TranslationState>()(
       markHintSeen: () => set({ hintSeen: true }),
       reveal: null,
       showMark: (markId, opts) => {
-        const found = findMark(markId);
+        const found =
+          findMark(markId) ?? (opts?.mark ? { paperId: opts.mark.paper_content_id, mark: opts.mark } : null);
         const lang = found?.mark.lang;
         if (!found || !lang) return null;
         const { paperId } = found;

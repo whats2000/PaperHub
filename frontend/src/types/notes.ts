@@ -252,6 +252,9 @@ export interface TrNow {
   tr_prefix: string;
   tr_suffix: string;
   hash?: string;
+  /** Put back from a lost reference (its mark deleted, its anchor gone),
+   * not moved off a changed translation. */
+  via?: "lost";
 }
 
 export interface MarkPiece {
