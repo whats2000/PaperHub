@@ -87,3 +87,17 @@ describe("a quote block whose mark is gone from the client (deleted: lost refere
     expect(translation()).toMatchObject({ enabledByPaper: {} });
   });
 });
+
+describe("the jump remembers the paper it left", () => {
+  it("another paper in the reader: kept for 取消; the same paper: none", async () => {
+    const { useCanvasStore } = await import("@/store/canvas");
+    useMarksStore.setState({ marksByPaper: { 3: [] } });
+    const lost = { ...mark("gone3", "ok"), lang: null, source_ref: null, deleted_at: "lost" } as Mark;
+    useCanvasStore.setState({ activePaperId: 98, readerView: { paperId: 98, kind: "pdf" } } as never);
+    await openMarkInReader("gone3", { paperId: 3, move: null, lost });
+    expect(useTrManyStore.getState().move!.back).toEqual({ paperId: 98, view: "pdf" });
+    useCanvasStore.setState({ activePaperId: 3 } as never);
+    await openMarkInReader("gone3", { paperId: 3, move: null, lost });
+    expect(useTrManyStore.getState().move!.back).toBeNull();
+  });
+});

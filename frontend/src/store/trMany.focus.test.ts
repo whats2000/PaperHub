@@ -1,6 +1,6 @@
 /** 取消 / Esc of a move: focus goes back to the control it started from,
  * even when the note drew that block anew meanwhile (live, note 463). */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { focusBack, useTrManyStore } from "@/store/trMany";
 
@@ -61,5 +61,33 @@ describe("focusBack with the reader and the notes as tabs", () => {
     pane.removeAttribute("inert");
     await new Promise((r) => setTimeout(r, 50));
     expect(document.activeElement).toBe(from);
+  });
+});
+
+describe("focusBack after a jump that opened another paper", () => {
+  it("puts the paper it came from back in the reader, then focuses the control once its note shows it again", async () => {
+    const { useCanvasStore } = await import("@/store/canvas");
+    const openPaper = vi.fn();
+    const requestReaderTab = vi.fn();
+    useCanvasStore.setState({ openPaper, requestReaderTab } as never);
+    const old = block("b1");
+    const from = old.querySelector<HTMLElement>('[data-ref-action="move"]')!;
+    useTrManyStore.getState().requestMove(99, "mk", from, null, { paperId: 98, view: "pdf" });
+    // The jump opened paper 99: the pane shows its note, not this block.
+    old.remove();
+    expect(focusBack(useTrManyStore.getState().move!)).toBe(true);
+    expect(openPaper).toHaveBeenCalledWith(98);
+    expect(requestReaderTab).toHaveBeenCalledWith(98, "pdf");
+    // Paper 98 back: its note shows the block again.
+    const fresh = block("b1").querySelector<HTMLElement>('[data-ref-action="move"]')!;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(document.activeElement).toBe(fresh);
+  });
+
+  it("the same paper: nothing to put back, false when the control is gone", () => {
+    const old = block("b1");
+    useTrManyStore.getState().requestMove(98, "mk", old.querySelector<HTMLElement>("button"), null, null);
+    old.remove();
+    expect(focusBack(useTrManyStore.getState().move!)).toBe(false);
   });
 });

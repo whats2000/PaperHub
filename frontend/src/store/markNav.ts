@@ -464,6 +464,12 @@ export async function openMarkInReader(markId: string, opts: OpenInReaderOptions
   if (!mark) return false;
   const paperId = mark.paper_content_id;
   const canvas = useCanvasStore.getState();
+  // Where the reader was: 取消 of a put-back opened from another paper's
+  // note goes back there.
+  const back =
+    canvas.activePaperId !== null && canvas.activePaperId !== paperId
+      ? { paperId: canvas.activePaperId, view: canvas.readerView?.kind ?? null }
+      : null;
   canvas.openPaper(paperId);
   canvas.requestReaderTab(paperId, mark.view);
   // As tabs, the reader comes to the front (side by side, both show).
@@ -474,7 +480,7 @@ export async function openMarkInReader(markId: string, opts: OpenInReaderOptions
   // block keeps (on a translation, translation turned on as showMark does).
   if (lost) {
     if (lost.lang) useTranslationStore.getState().showMark(markId, { reveal: false, mark: lost });
-    useTrManyStore.getState().requestMove(paperId, markId, opts.move ?? null, lost);
+    useTrManyStore.getState().requestMove(paperId, markId, opts.move ?? null, lost, back);
     return true;
   }
   // Its translated words gone: nothing on the paper to show. Translation
@@ -483,7 +489,7 @@ export async function openMarkInReader(markId: string, opts: OpenInReaderOptions
   if (opts.move !== undefined) {
     // (A mark on the paper's own words whose anchor is gone: no translation.)
     if (mark.lang) useTranslationStore.getState().showMark(markId, { reveal: false });
-    useTrManyStore.getState().requestMove(paperId, markId, opts.move);
+    useTrManyStore.getState().requestMove(paperId, markId, opts.move, null, back);
   } else if (mark.lang) useTranslationStore.getState().showMark(markId);
   else useTranslationStore.getState().requestReveal(paperId, markId, { fallback: true });
   return true;

@@ -5,6 +5,7 @@
  * put lights up while its words are chosen. */
 import { create } from "zustand";
 
+import { useCanvasStore } from "@/store/canvas";
 import { useNotesPaneStore } from "@/store/notesPane";
 import type { Mark } from "@/types/notes";
 
@@ -22,6 +23,9 @@ export interface TrMove {
   /** The mark as its quote block keeps it, when it is not on the paper
    * any more (deleted): put back from there, as the same mark. */
   lost: Mark | null;
+  /** The paper the reader showed before the jump (and its view), when the
+   * jump opened another: 取消 puts it back. */
+  back: { paperId: number; view: "html" | "pdf" | null } | null;
   n: number;
 }
 
@@ -30,7 +34,13 @@ interface TrManyState {
   /** The mark just put on new words: its block flashes, its source link
    * takes the focus. */
   done: { markId: string; n: number } | null;
-  requestMove: (paperId: number, markId: string, from: HTMLElement | null, lost?: Mark | null) => void;
+  requestMove: (
+    paperId: number,
+    markId: string,
+    from: HTMLElement | null,
+    lost?: Mark | null,
+    back?: TrMove["back"],
+  ) => void;
   endMove: (n: number) => void;
   markDone: (markId: string) => void;
 }
@@ -45,33 +55,48 @@ function againOf(from: HTMLElement | null): string | null {
   return block && action ? `[data-testid="${CSS.escape(block)}"] [data-ref-action="${CSS.escape(action)}"]` : null;
 }
 
-/** How long the notes tab may take to come back before focus gives up. */
-const TAB_BACK_MS = 600;
+/** How long the notes (their tab, or the paper and note they were on) may
+ * take to come back before focus gives up. */
+const BACK_MS = 2000;
 
 /** Focus back where a move started (取消 / Esc): that control, or the same
- * one drawn anew; false when neither is on the page. With the reader and
- * the notes as tabs, the jump brought the reader to the front: the notes
- * tab comes back first (its own transition), then the control takes the
- * focus once it can. */
-export function focusBack(move: Pick<TrMove, "from" | "again">): boolean {
-  const el = move.from?.isConnected ? move.from : move.again ? document.querySelector<HTMLElement>(move.again) : null;
-  if (!el) return false;
-  const behind = el.closest("[inert]");
-  if (behind && behind.id === "right-panel-pane-notes") {
-    useNotesPaneStore.getState().setActiveTab("notes");
-    const until = performance.now() + TAB_BACK_MS;
-    const tryFocus = () => {
-      const now = el.isConnected ? el : move.again ? document.querySelector<HTMLElement>(move.again) : null;
-      if (now && !now.closest("[inert]")) {
-        now.focus({ preventScroll: true });
-        return;
-      }
-      if (performance.now() < until) requestAnimationFrame(tryFocus);
-    };
-    requestAnimationFrame(tryFocus);
+ * one drawn anew; false when neither is on the page nor can come back.
+ * Nothing stays changed: a jump that opened another paper (a mark filed in
+ * another paper's note) puts the paper it came from back in the reader,
+ * and with it its note and the block; with the reader and the notes as
+ * tabs, the notes tab comes back to the front. Each with its own
+ * transition; the control then takes the focus. */
+export function focusBack(move: Pick<TrMove, "from" | "again"> & Partial<Pick<TrMove, "paperId" | "back">>): boolean {
+  const find = () =>
+    move.from?.isConnected ? move.from : move.again ? document.querySelector<HTMLElement>(move.again) : null;
+  const first = find();
+  if (first && !first.closest("[inert]")) {
+    first.focus({ preventScroll: true });
     return true;
   }
-  el.focus({ preventScroll: true });
+  const back = move.back;
+  if (!first) {
+    if (!back || back.paperId === move.paperId) return false;
+    const canvas = useCanvasStore.getState();
+    canvas.openPaper(back.paperId);
+    if (back.view) canvas.requestReaderTab(back.paperId, back.view);
+  }
+  const until = performance.now() + BACK_MS;
+  let asked = false;
+  const tryFocus = () => {
+    const el = find();
+    const behind = el?.closest("[inert]");
+    if (el && !behind) {
+      el.focus({ preventScroll: true });
+      return;
+    }
+    if (behind?.id === "right-panel-pane-notes" && !asked) {
+      asked = true;
+      useNotesPaneStore.getState().setActiveTab("notes");
+    }
+    if (performance.now() < until) requestAnimationFrame(tryFocus);
+  };
+  tryFocus();
   return true;
 }
 let doneTimer: ReturnType<typeof setTimeout> | undefined;
@@ -79,8 +104,8 @@ let doneTimer: ReturnType<typeof setTimeout> | undefined;
 export const useTrManyStore = create<TrManyState>()((set, get) => ({
   move: null,
   done: null,
-  requestMove: (paperId, markId, from, lost = null) =>
-    set({ move: { paperId, markId, from, again: againOf(from), lost, n: ++count } }),
+  requestMove: (paperId, markId, from, lost = null, back = null) =>
+    set({ move: { paperId, markId, from, again: againOf(from), lost, back, n: ++count } }),
   endMove: (n) => {
     if (get().move?.n === n) set({ move: null });
   },
