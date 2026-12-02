@@ -69,7 +69,8 @@ const BACK_MS = 6000;
 export function focusBack(move: Pick<TrMove, "from" | "again"> & Partial<Pick<TrMove, "paperId" | "back">>): boolean {
   // The control as it shows now: the one pressed, else the same one of a
   // block drawn anew, a copy that shows (not one in a hidden editor).
-  const shows = (el: HTMLElement) => el.getClientRects().length > 0;
+  // (No layout to ask, as in tests: it shows.)
+  const shows = (el: HTMLElement) => (typeof el.checkVisibility === "function" ? el.checkVisibility() : true);
   const find = (): HTMLElement | null => {
     if (move.from?.isConnected && shows(move.from)) return move.from;
     const all = move.again ? [...document.querySelectorAll<HTMLElement>(move.again)] : [];

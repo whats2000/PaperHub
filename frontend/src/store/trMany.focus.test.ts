@@ -12,15 +12,16 @@ const block = (id: string) => {
   return el;
 };
 
-// jsdom lays nothing out: an element shows unless it sits in a [data-hidden] copy.
+// jsdom has no checkVisibility: here an element shows unless it sits in a [data-hidden] copy.
+const proto = Element.prototype as unknown as { checkVisibility?: (this: Element) => boolean };
 beforeEach(() => {
-  vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
-    return (this.closest("[data-hidden]") ? [] : [new DOMRect(0, 0, 10, 10)]) as unknown as DOMRectList;
-  });
+  proto.checkVisibility = function (this: Element) {
+    return !this.closest("[data-hidden]");
+  };
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  delete proto.checkVisibility;
   document.body.innerHTML = "";
   useTrManyStore.setState({ move: null });
 });
