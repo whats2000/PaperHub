@@ -44,6 +44,7 @@ import { useCanvasStore } from "@/store/canvas";
 import { useMarksStore } from "@/store/marks";
 import { useTrManyStore } from "@/store/trMany";
 import { markedWords } from "@/lib/marks/trList";
+import { colorLabel } from "@/components/notes/blocks/markProps";
 import type { CardMove } from "@/components/canvas/TranslationCard";
 
 /** The bottom of the open note card when it sits in the gutter. */
@@ -906,7 +907,9 @@ ${next.side}`;
           labels: {
             was: t("notes:trMany.barWas", {
               defaultValue: "What you marked ({{label}} · {{style}}):",
-              label: useMarksStore.getState().colors.find((c) => c.color === movingMark.color)?.name ?? "",
+              label: movingMark.color
+                ? colorLabel(movingMark.color, useMarksStore.getState().colors.find((c) => c.color === movingMark.color)?.name, t)
+                : "",
               style: t(`notes:marks.style.${movingMark.style ?? "highlight"}`),
             }),
             hintSuggest: t(

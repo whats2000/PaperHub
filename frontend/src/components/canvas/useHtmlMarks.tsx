@@ -41,6 +41,7 @@ import { colorLabel } from "@/components/notes/blocks/markProps";
 import { STYLE_NAME } from "@/lib/marks/palette";
 import { collapseTranslation, extractBlocks, renderTranslation, TR_LANG_ATTR } from "@/lib/htmlTranslation";
 import { translateBlocks } from "@/lib/api";
+import { alignFirst, alignTranslations } from "@/lib/translationAlign";
 import { sameLanguage } from "@/lib/language";
 import { useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
 import { trManyLabel, trMarkerLabel } from "@/components/canvas/trMarkerLabel";
@@ -57,7 +58,7 @@ import { hasOpenLayer } from "@/lib/openLayer";
 import { rangeBox, rangeRects } from "@/lib/rangeRects";
 import { useCanvasStore } from "@/store/canvas";
 import { activateMark, activateMarker, hoverMark, registerMarkAnchors, useMarkNavStore } from "@/store/markNav";
-import { undoKey, useMarkFocusIds, useMarksStore } from "@/store/marks";
+import { marksChanged, undoKey, useMarkFocusIds, useMarksStore } from "@/store/marks";
 import type { Mark, MarkColor, MarkStyle, TrNow } from "@/types/notes";
 
 const NO_MARKS: Mark[] = [];
@@ -876,7 +877,17 @@ export function useHtmlMarks({
       const box = renderTranslation(block, "pending", trLabels);
       box.setAttribute(TR_LANG_ATTR, lang);
       try {
-        const res = await translateBlocks({ paper_content_id: paperId, language: lang, blocks: [{ key: block.key, text: block.text }] });
+        // As the paper's own translation does: a re-render may have
+        // renumbered the paragraphs the cache is kept under, so the server
+        // moves the cache (and the marks on it) along first.
+        const send = alignFirst(translateBlocks, {
+          paperId,
+          blocks: extractBlocks(doc).map(({ key, text }) => ({ key, text })),
+          align: alignTranslations,
+          onMarks: (ids) => marksChanged(paperId, ids),
+        });
+        const res = await send({ paper_content_id: paperId, language: lang, blocks: [{ key: block.key, text: block.text }] });
+        if (res.marks_changed?.length) marksChanged(paperId, res.marks_changed);
         const r = res.results.find((x) => x.key === block.key);
         if (r?.status !== "ok" || !r.text) throw new Error("unavailable");
         renderTranslation(block, r, trLabels).setAttribute(TR_LANG_ATTR, lang);

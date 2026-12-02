@@ -142,6 +142,7 @@ describe("重新標到新譯文 in the reader", () => {
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : null;
       calls.push({ method: init?.method ?? "GET", url, body });
       const json = (v: unknown) => Promise.resolve(new Response(JSON.stringify(v)));
+      if (url.endsWith("/translations/align")) return json({ moved: 0, dropped: 0, marks_moved: [], marks_changed: [] });
       if (url.endsWith("/translations")) {
         return json({ results: [{ key: "h:1", status: "ok", text: NEWTR, model: "m", stale_terminology: false }], marks_changed: [] });
       }
@@ -165,10 +166,15 @@ describe("重新標到新譯文 in the reader", () => {
     await settle();
     const box = doc.querySelector<HTMLElement>(".ph-tr")!;
     expect(box.getAttribute("data-ph-tr-lang")).toBe(LANG);
+    // The cache is moved along a re-render's numbering first, as the paper's own translation does.
+    expect(calls.filter((c) => c.url.includes("/translations")).map((c) => c.url.replace(/^.*\/translations/, "/translations"))).toEqual([
+      "/translations/align",
+      "/translations",
+    ]);
     expect(doc.querySelector(".ph-rt-bar")!.textContent).toContain("預測代理的姿態");
     expect(doc.querySelectorAll(".ph-rt-sug").length).toBeGreaterThan(0);
     act(() => barButton(doc, "Cancel").click());
-    expect(calls.filter((c) => c.method !== "GET" && !c.url.endsWith("/translations"))).toEqual([]);
+    expect(calls.filter((c) => c.method !== "GET" && !c.url.includes("/translations"))).toEqual([]);
     expect(box.hasAttribute("data-ph-tr-leaving")).toBe(true);
     expect(useTrManyStore.getState().move).toBeNull();
     expect(useMarksStore.getState().marksByPaper[3]![0]!.status).toBe("translation_changed");

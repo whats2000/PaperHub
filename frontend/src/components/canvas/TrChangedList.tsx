@@ -10,7 +10,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
-import { useColorName } from "@/components/notes/blocks/markProps";
+import { colorLabel } from "@/components/notes/blocks/markProps";
+import { useNotesStore } from "@/store/notes";
 import { listHeader, markedWords, placeList, WIDTH, type ListAnchor, type Placed } from "@/lib/marks/trList";
 import { usePresence } from "@/hooks/usePresence";
 import { STYLE_NAME } from "@/lib/marks/palette";
@@ -55,7 +56,10 @@ export function StyleGlyph({ style, color }: { style: MarkStyle | null | undefin
 
 function Row({ mark, onOpen, onHover }: { mark: Mark; onOpen: (id: string) => void; onHover: (id: string) => void }) {
   const { t } = useTranslation();
-  const label = useColorName(mark.color ?? "");
+  // As the colour pill names it: the user's own name, else the default in
+  // the UI language.
+  const custom = useNotesStore((s) => (mark.color ? s.colorNames[mark.color] : undefined));
+  const label = mark.color ? colorLabel(mark.color, custom, t) : "";
   const style: MarkStyle = mark.style ?? "highlight";
   const styleName = t(`notes:marks.style.${style}`, STYLE_NAME[style]);
   return (
