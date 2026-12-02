@@ -31,6 +31,7 @@ import aiosqlite
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from paperhub.db.connection import in_write_transaction, write_transaction
+from paperhub.notes.inline_cite import has_cite
 from paperhub.notes.inline_merge import (
     MARK_BLOCK_TYPES,
     MARK_EDITABLE_PROPS,
@@ -237,6 +238,9 @@ class _Ctx:
         self.marks: list[dict[str, Any]] = []
         self.redrawn: list[dict[str, Any]] = []
         self.cited: list[dict[str, Any]] = []
+        # Marks deleted with a block this call: (mark id, block id). One
+        # another live block of the note still uses is kept (``keep_used``).
+        self.dropped: list[tuple[str, str]] = []
         # Ids of inserts that failed: an op naming one fails with them.
         self.failed: set[str] = set()
         self.op_index: int | None = None
@@ -374,15 +378,51 @@ class _Ctx:
         )
         if state["type"] in MARK_BLOCK_TYPES:
             # A mark lives and dies with its block, whoever deletes or
-            # brings the block back (editor, agent, undo, restore).
+            # brings the block back (editor, agent, undo, restore) — unless
+            # another live block still uses it: a copy of its block (it
+            # lives on there) or an inline citation of it.
             if state["deleted_at"] is not None:
-                await self.conn.execute(
-                    "UPDATE note_marks SET deleted_at = ? "
-                    "WHERE block_id = ? AND deleted_at IS NULL",
-                    (state["deleted_at"], block_id))
+                await self._delete_marks(block_id, state["deleted_at"])
             else:
                 await self._revive_marks(block_id)
         return state
+
+    async def _delete_marks(self, block_id: str, at: str) -> None:
+        async with self.conn.execute(
+            "SELECT id FROM note_marks WHERE block_id = ? AND deleted_at IS NULL",
+            (block_id,),
+        ) as cur:
+            ids = [str(r[0]) for r in await cur.fetchall()]
+        for mark_id in ids:
+            await self.conn.execute(
+                "UPDATE note_marks SET deleted_at = ? WHERE id = ?", (at, mark_id))
+            self.dropped.append((mark_id, block_id))
+
+    async def keep_used(self) -> None:
+        """After the whole call: a mark deleted with its block that another
+        live block of the note still uses stays — on a copy of its block
+        (it moves there), or as an inline citation of it (no block, as a
+        restore of such a mark has it). So deleting one of them, or turning
+        the block into a chip in the same burst, never loses the mark."""
+        if not self.dropped:
+            return
+        async with self.conn.execute(
+            "SELECT id, type, payload_json FROM note_blocks "
+            "WHERE note_id = ? AND deleted_at IS NULL", (self.note_id,),
+        ) as cur:
+            live = [(str(r[0]), str(r[1]), json.loads(r[2])) for r in await cur.fetchall()]
+        for mark_id, block_id in self.dropped:
+            if any(b == block_id for b, _, _ in live):
+                continue  # its own block is back: revived already
+            copy = next((b for b, kind, payload in live if kind in MARK_BLOCK_TYPES
+                         and (payload.get("props") or {}).get("markId") == mark_id), None)
+            cited = any(has_cite(payload.get("content"), mark_id) for _, _, payload in live)
+            if copy is None and not cited:
+                continue
+            await self.conn.execute(
+                "UPDATE note_marks SET deleted_at = NULL, block_id = ? "
+                "WHERE id = ? AND deleted_at = ?",
+                (copy or block_id, mark_id, self.now))
 
     async def _draw_mark(self, block_id: str, state: dict[str, Any],
                          asked: frozenset[str]) -> dict[str, Any]:
@@ -1115,6 +1155,7 @@ async def _apply_in_tx(
         res.revision = ctx.rev - 1
         res.change_set_id = None
         return res
+    await ctx.keep_used()
     await _follow_cites(ctx)
     await conn.execute("RELEASE apply_ops")
     await _record_change_set(ctx, base_revision=base_revision,

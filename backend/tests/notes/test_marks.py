@@ -604,3 +604,70 @@ async def test_a_short_mark_at_an_empty_line_goes_into_that_line(conn):
     blocks = await list_blocks(conn, note.id)
     assert [b.id for b in blocks] == [x, line, y]
     assert blocks[1].content[0]["type"] == "markCite"
+
+
+# Live bug B (2026-12-03, RoboTTT note 463): a mark's block was deleted
+# while the note still cited the mark inline, and (2026-11-22) a paste had
+# copied a mark block with the same markId. A mark another live block still
+# uses must not go with one of its blocks.
+
+async def test_deleting_a_mark_block_keeps_a_mark_the_note_still_cites(conn):
+    from paperhub.notes.inline_cite import cite_run
+
+    await _paper(conn)
+    m, saved = await create_mark(conn, _in([_piece("hello")]))
+    cite = await _para_after(conn, saved.note_id, m["block_id"],
+                             [{"type": "text", "text": "see "}, cite_run(m["id"], 1)])
+    note = await get_note(conn, saved.note_id)
+    res = await apply_ops(conn, note.id, base_revision=note.revision, actor="user",
+                          ops=[Op(op="delete", block_id=m["block_id"])])
+    assert res.applied == [m["block_id"]]
+    [still] = await list_marks(conn, 1)
+    assert still["id"] == m["id"]
+    assert any(b.id == cite for b in await list_blocks(conn, saved.note_id))
+    # The editor's undo puts the block back: one mark, live, on its block.
+    note = await get_note(conn, saved.note_id)
+    await apply_ops(conn, note.id, base_revision=note.revision, actor="user",
+                    ops=[Op(op="insert", block_id=m["block_id"], after=None,
+                            block=BlockIn(type="paperQuote", props={"markId": m["id"]}))])
+    [back] = await list_marks(conn, 1)
+    assert (back["id"], back["block_id"]) == (m["id"], m["block_id"])
+
+
+async def test_deleting_one_of_two_blocks_of_a_mark_keeps_it_on_the_other(conn):
+    await _paper(conn)
+    m, saved = await create_mark(conn, _in([_piece("hello")]))
+    note = await get_note(conn, saved.note_id)
+    blocks = await list_blocks(conn, saved.note_id)
+    copy = await apply_ops(conn, note.id, base_revision=note.revision, actor="user",
+                           ops=[Op(op="insert", after=m["block_id"],
+                                   block=BlockIn(type="paperQuote", props=blocks[0].props))])
+    copy_id = copy.applied[0]
+    note = await get_note(conn, saved.note_id)
+    await apply_ops(conn, note.id, base_revision=note.revision, actor="user",
+                    ops=[Op(op="delete", block_id=m["block_id"])])
+    [still] = await list_marks(conn, 1)
+    assert (still["id"], still["block_id"]) == (m["id"], copy_id)
+    # The last one goes: the mark goes with it, and comes back with it.
+    note = await get_note(conn, saved.note_id)
+    res = await apply_ops(conn, note.id, base_revision=note.revision, actor="user",
+                          ops=[Op(op="delete", block_id=copy_id)])
+    assert await list_marks(conn, 1) == []
+    from paperhub.notes.ops import undo_change_set
+    await undo_change_set(conn, res.change_set_id)
+    assert [x["id"] for x in await list_marks(conn, 1)] == [m["id"]]
+
+
+async def test_a_block_turned_into_a_chip_in_one_call_keeps_its_mark(conn):
+    from paperhub.notes.inline_cite import cite_run
+
+    await _paper(conn)
+    m, saved = await create_mark(conn, _in([_piece("hello")]))
+    p = await _para_after(conn, saved.note_id, m["block_id"], "see")
+    note = await get_note(conn, saved.note_id)
+    await apply_ops(conn, note.id, base_revision=note.revision, actor="user", ops=[
+        Op(op="delete", block_id=m["block_id"]),
+        Op(op="update", block_id=p, block=BlockIn(
+            type="paragraph", content=[{"type": "text", "text": "see "}, cite_run(m["id"], 1)])),
+    ])
+    assert [x["id"] for x in await list_marks(conn, 1)] == [m["id"]]
