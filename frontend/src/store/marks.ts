@@ -60,6 +60,16 @@ import type {
 const DELETE_NOTICE_MS = 2000;
 /** One notice for a mark's delete (and its undo): a new one replaces it. */
 const DELETE_TOAST = "mark-deleted";
+/** The one "marked on the new translation · Undo" notice. */
+export const MOVED_TOAST = "tr-many-moved";
+let movedShown = false;
+
+/** Takes that notice away (Ctrl+Z, another paper), if it is up. */
+export function dismissMovedNotice(): void {
+  if (!movedShown) return;
+  movedShown = false;
+  toast.dismiss(MOVED_TOAST);
+}
 
 /** The server no longer has what the client acted on (another tab, the
  * note pane, an earlier request): stale state, not a failure. */
@@ -88,6 +98,10 @@ export type MarkAction =
       after: MarkLookPatch;
       pen: { before: MarkColor; after: MarkColor };
     }
+  /** A mark whose translated words were gone, put on words of the new
+   * translation (`after`) from where it was (`before`: its own words, null,
+   * or other new words). */
+  | { kind: "move"; paperId: number; markId: string; before: TrNow | null; after: TrNow }
   /** One user action that made several (a stroke or a selection across
    * sections): undone and redone together. */
   | { kind: "group"; actions: MarkAction[] };
@@ -281,6 +295,11 @@ interface MarksState {
    * translation (`now`), or back to its own words (null): the mark as the
    * server then has it, or null when it couldn't (said in a toast). */
   moveWords: (markId: string, now: TrNow | null, opts?: { undo?: boolean }) => Promise<Mark | null>;
+  /** 確認 in the reader: puts a mark whose translated words are gone onto
+   * `now`, one history entry (Ctrl+Z, the notice's Undo). `stale`: those
+   * words are not in the paragraph's translation any more (it was just
+   * translated again), so nothing changed and nothing is said. */
+  moveMark: (markId: string, now: TrNow) => Promise<"moved" | "stale" | "failed">;
   /** Draws a mark another way: shown at once on the paper and in the notes,
    * saved in the order picked, undone with Ctrl+Z (no toast). A picked
    * colour is remembered. A highlight always has a colour: made one with
@@ -814,6 +833,20 @@ export const useMarksStore = create<MarksState>()(
           case "erase":
             pieceStep(action.paperId, action.mark.id, action.index, !undo, action.mark);
             return;
+          case "move":
+            dismissMovedNotice();
+            void moveWords(action.markId, undo ? action.before : action.after, { undo }).then((m) => {
+              // Back onto other new words that a translation since has lost:
+              // it waits again, and says why.
+              if (undo && action.before && m?.status === "translation_changed") {
+                movedShown = true;
+                toast(
+                  t("notes:trMany.undoneGone", "Undone, but the words it was on last time are no longer in the new translation"),
+                  { id: MOVED_TOAST },
+                );
+              }
+            });
+            return;
           case "restyle": {
             const { before, after } = action.pen;
             const [from, to] = undo ? [after, before] : [before, after];
@@ -986,6 +1019,49 @@ export const useMarksStore = create<MarksState>()(
           { onTimeout: failed, paperId: paperOf(markId) },
         ).catch(() => undefined);
         return out;
+      };
+
+      const moveMark = async (markId: string, now: TrNow): Promise<"moved" | "stale" | "failed"> => {
+        let result: "moved" | "stale" | "failed" = "failed";
+        await queueMarkOp(
+          async (signal) => {
+            const entry = find(markId);
+            if (!entry) return;
+            const [paperId, mark] = entry;
+            const before = mark.pieces.find((p) => !p.erased && !p.removed && !p.lost && p.tr_now)?.tr_now ?? null;
+            let out: Mark;
+            try {
+              out = await moveTranslationWords(markId, now, signal, false);
+            } catch (err) {
+              if (signal.aborted) return;
+              if (err instanceof ApiError && err.status === 422) {
+                result = "stale";
+                return;
+              }
+              if (isStale(err)) resync(paperId);
+              toast.error(t("notes:marks.moveFailed", "Couldn't move the mark."));
+              return;
+            }
+            replace(paperId, mark, out);
+            refreshNote(mark.note_id);
+            const action: MarkAction = {
+              kind: "move",
+              paperId,
+              markId,
+              before: before && { quote: before.quote, tr_start: before.tr_start, tr_end: before.tr_end, tr_prefix: before.tr_prefix, tr_suffix: before.tr_suffix },
+              after: now,
+            };
+            record(action);
+            result = "moved";
+            movedShown = true;
+            toast(t("notes:trMany.moved", "Marked on the new translation"), {
+              id: MOVED_TOAST,
+              action: { label: t("notes:trMany.undo", "Undo"), onClick: () => undoAction(action) },
+            });
+          },
+          { onTimeout: () => toast.error(t("notes:marks.moveFailed", "Couldn't move the mark.")), paperId: paperOf(markId) },
+        ).catch(() => undefined);
+        return result;
       };
 
       return {
@@ -1175,6 +1251,7 @@ export const useMarksStore = create<MarksState>()(
         split,
         restyle,
         moveWords,
+        moveMark,
       };
     },
     {

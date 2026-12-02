@@ -5,11 +5,11 @@ import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API_BASE_URL } from "@/lib/api";
-import { resetMarkOps, useMarksStore } from "@/store/marks";
+import { resetMarkHistory, resetMarkOps, undoKey, useMarksStore } from "@/store/marks";
 import type { Mark, TrNow } from "@/types/notes";
 
 const { toastFn, toastError } = vi.hoisted(() => ({ toastFn: vi.fn(), toastError: vi.fn() }));
-vi.mock("sonner", () => ({ toast: Object.assign(toastFn, { error: toastError, success: vi.fn(), message: vi.fn() }) }));
+vi.mock("sonner", () => ({ toast: Object.assign(toastFn, { error: toastError, success: vi.fn(), message: vi.fn(), dismiss: vi.fn() }) }));
 
 const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
@@ -94,5 +94,74 @@ describe("moveWords", () => {
     expect(await useMarksStore.getState().moveWords("mk_t", NOW)).toBeNull();
     expect(toastError).toHaveBeenCalledTimes(1);
     expect(useMarksStore.getState().marksByPaper[3]![0]).toEqual(MARK);
+  });
+});
+
+describe("moveMark (確認 in the reader)", () => {
+  const answer = (status = 200) =>
+    http.put(`${API_BASE_URL}/marks/mk_t/translation-words`, async ({ request }) => {
+      const body = (await request.json()) as { now: TrNow | null; undo?: boolean };
+      sent.push(body);
+      if (status !== 200) return HttpResponse.json({ detail: "x" }, { status });
+      return HttpResponse.json({
+        ...MARK,
+        status: body.now && !gone ? "ok" : "translation_changed",
+        pieces: [{ ...MARK.pieces[0], ...(body.now && !gone ? { tr_now: { ...body.now, hash: "h" } } : {}) }],
+      });
+    });
+  const notes = http.get(`${API_BASE_URL}/notes/:id`, () => HttpResponse.json({}, { status: 404 }));
+  let gone = false;
+  beforeEach(() => {
+    gone = false;
+    resetMarkHistory();
+  });
+  const ctrlZ = () => undoKey(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, cancelable: true }));
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+
+  it("saves the words and says so with 復原", async () => {
+    server.use(answer(), notes);
+    expect(await useMarksStore.getState().moveMark("mk_t", NOW)).toBe("moved");
+    expect(sent).toEqual([{ now: NOW }]);
+    const [message, opts] = toastFn.mock.calls[0]! as [string, { action: { label: string } }];
+    expect([message, opts.action.label]).toEqual(["Marked on the new translation", "Undo"]);
+  });
+
+  it("the translation just changed (422): nothing saved, no error", async () => {
+    server.use(answer(422), notes);
+    expect(await useMarksStore.getState().moveMark("mk_t", NOW)).toBe("stale");
+    expect(toastError).not.toHaveBeenCalled();
+    expect(toastFn).not.toHaveBeenCalled();
+    expect(useMarksStore.getState().marksByPaper[3]![0]).toEqual(MARK);
+  });
+
+  it("復原 in the notice puts it back where it was", async () => {
+    server.use(answer(), notes);
+    await useMarksStore.getState().moveMark("mk_t", NOW);
+    const opts = toastFn.mock.calls[0]![1] as { action: { onClick: () => void } };
+    opts.action.onClick();
+    await settle();
+    expect(sent[1]).toEqual({ now: null, undo: true });
+    expect(useMarksStore.getState().marksByPaper[3]![0]!.status).toBe("translation_changed");
+  });
+
+  it("Ctrl+Z undoes it too, and the notice goes", async () => {
+    server.use(answer(), notes);
+    await useMarksStore.getState().moveMark("mk_t", NOW);
+    ctrlZ();
+    await settle();
+    expect(sent[1]).toEqual({ now: null, undo: true });
+    expect((toastFn as unknown as { dismiss: ReturnType<typeof vi.fn> }).dismiss).toHaveBeenCalledWith("tr-many-moved");
+  });
+
+  it("undoing a second move after a re-translation says the earlier words are gone", async () => {
+    const moved: Mark = { ...MARK, status: "ok", pieces: [{ ...MARK.pieces[0]!, tr_now: { ...NOW, hash: "h" } }] };
+    useMarksStore.setState({ marksByPaper: { 3: [moved] } });
+    server.use(answer(), notes);
+    await useMarksStore.getState().moveMark("mk_t", { ...NOW, quote: "別的字" });
+    gone = true;
+    ctrlZ();
+    await settle();
+    expect(sent[1]).toEqual({ now: { ...NOW }, undo: true });
+    expect(toastFn).toHaveBeenCalledWith("Undone, but the words it was on last time are no longer in the new translation", expect.anything());
   });
 });
