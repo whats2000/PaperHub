@@ -42,6 +42,7 @@ const LABELS: StripLabels = {
   more: "展開",
   less: "收起",
   tip: "拖曳兩端的圓點調整範圍（鍵盤：Tab 到圓點，用方向鍵）",
+  none: "論文裡找不到相近的句子，請在論文上拖曳選字",
   stale: "譯文剛又更新，已改到新版裡最接近的位置",
 };
 
@@ -61,6 +62,15 @@ describe("the confirm strip", () => {
     s.cancel.click();
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for a drag when nothing close was found, and says the handle tip again once there are words", () => {
+    const strip = buildStrip(document, { labels: LABELS, quote: "x", color: "#000", onCancel: vi.fn(), onConfirm: vi.fn() });
+    const tip = strip.el.querySelector(".ph-rt-tip")!;
+    strip.setNone(true);
+    expect([tip.textContent, tip.classList.contains("ph-rt-none")]).toEqual([LABELS.none, true]);
+    strip.setNone(false);
+    expect([tip.textContent, tip.classList.contains("ph-rt-none")]).toEqual([LABELS.tip, false]);
   });
 
   it("展開 / 收起 the words marked", () => {

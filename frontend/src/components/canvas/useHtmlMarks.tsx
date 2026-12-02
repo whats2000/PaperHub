@@ -48,13 +48,14 @@ import {
 import { startRetarget } from "@/lib/marks/retarget";
 import { pickLabels, stripLabels } from "@/components/canvas/trManyLabels";
 import { extractBlocks, renderTranslation, TR_LANG_ATTR } from "@/lib/htmlTranslation";
+import { dice } from "@/lib/marks/suggest";
 import { prefersReducedMotion } from "@/lib/motion";
 import { translateBlocks } from "@/lib/api";
 import { alignFirst, alignTranslations } from "@/lib/translationAlign";
 import { sameLanguage } from "@/lib/language";
 import { useTrWordsStore, wordsGone, wordsState } from "@/lib/marks/trWords";
 import { trMarkerLabel } from "@/components/canvas/trMarkerLabel";
-import { useTrManyStore } from "@/store/trMany";
+import { focusBack, useTrManyStore } from "@/store/trMany";
 import {
   explainUnshown,
   REVEAL_EVERY_MS,
@@ -88,6 +89,20 @@ interface Selected {
 
 
 /** A translation selection as marks: one per translated paragraph. */
+/** The paragraph a deleted mark (as its quote block keeps it) was made on:
+ * of the one its own words find and the one its translation is kept under,
+ * the one whose text is closest to the original words it keeps. */
+function lostParagraph(doc: Document, lost: Mark, byWords: Element | null): Element | null {
+  const orig = lost.pieces
+    .filter((p) => !p.erased && !p.removed)
+    .map((p) => (typeof p.orig === "string" ? p.orig : ""))
+    .join(" ");
+  const byKey = extractBlocks(doc).find((x) => x.key === lost.source_ref)?.el ?? null;
+  const all = [...new Set([byWords, byKey].filter((x): x is Element => x !== null))];
+  if (!orig.trim() || all.length < 2) return all[0] ?? null;
+  return all.reduce((a, b) => (dice(orig, b.textContent ?? "") > dice(orig, a.textContent ?? "") ? b : a));
+}
+
 function translationGroups(placed: PlacedTranslationPiece[]): MarkGroup[] {
   return placed.map(({ piece, section }) => ({ section, pieces: [piece], lang: piece.lang, source_ref: piece.source_ref }));
 }
@@ -810,11 +825,14 @@ export function useHtmlMarks({
   const move = useTrManyStore((s) => (s.move && s.move.paperId === paperId ? s.move : null));
   useEffect(() => {
     if (!move || !doc?.body || !onScreen || paperId === null) return;
-    const { markId, n, from } = move;
+    const { markId, n, lost } = move;
     const t = tRef.current;
     const finish = () => useTrManyStore.getState().endMove(n);
-    const mark = latest.current.marks.find((m) => m.id === markId);
-    const source = handleRef.current?.paragraphOf(markId) ?? null;
+    // A deleted mark: as its quote block keeps it, found by its own words.
+    const mark = latest.current.marks.find((m) => m.id === markId) ?? lost ?? undefined;
+    const source =
+      (lost && mark === lost ? lostParagraph(doc, lost, handleRef.current?.paragraphFor(lost) ?? null) : handleRef.current?.paragraphOf(markId)) ??
+      null;
     const lang = mark?.lang;
     const unavailable = () =>
       toast.message(t("trMany.noTranslation", "This paragraph's translation isn't available, so the mark can't be put on it."));
@@ -850,7 +868,7 @@ export function useHtmlMarks({
     // The jump turned translation on in the mark's language (as any jump to
     // a translation mark does); one that came another way does so now.
     const tr = useTranslationStore.getState();
-    if (!tr.enabledByPaper[paperId] || !sameLanguage(tr.language, lang)) tr.showMark(markId, { reveal: false });
+    if (!tr.enabledByPaper[paperId] || !sameLanguage(tr.language, lang)) tr.showMark(markId, { reveal: false, mark });
     /** The paper's own translation of the paragraph, once it has loaded (in
      * view, so the overlay translates it). */
     const open = async (): Promise<HTMLElement | null> => {
@@ -895,14 +913,13 @@ export function useHtmlMarks({
       labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
       open,
       refresh,
-      onCommit: (now) => useMarksStore.getState().moveMark(markId, now),
+      onCommit: (now) => useMarksStore.getState().moveMark(markId, now, lost ? { lost } : {}),
       onEnd: (how) => {
         finish();
         if (how === "commit") {
           useMarkNavStore.getState().closeCard();
           useTrManyStore.getState().markDone(markId);
-        } else if (from?.isConnected) from.focus({ preventScroll: true });
-        else doc.defaultView?.focus();
+        } else if (!focusBack(move)) doc.defaultView?.focus();
       },
     });
     return () => {

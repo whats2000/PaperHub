@@ -5,10 +5,11 @@
  * The paragraph's translation is the paper's own, under it (`open` waits
  * for it: the jump turned translation on, as any jump to a translation
  * mark does). The confirm strip
- * (`buildStrip`) opens above its words, and the run of clauses closest to
- * what was marked (`closestSpan`) — or, moving it again, the words it is on
- * now — is drawn in the mark's style with a handle at each end
- * (`attachPicker`). Only 確認 changes anything (`onCommit`, with the words,
+ * (`buildStrip`) opens above its words, and the words it marked — else the
+ * run of clauses closest to them (`guessSpan`), or, moving it again, the
+ * words it is on now — are drawn in the mark's style with a handle at each
+ * end (`attachPicker`). With nothing close, nothing is drawn: the strip
+ * asks for a drag across the words, and 確認 waits for it. Only 確認 changes anything (`onCommit`, with the words,
  * their place and context, as a mark made there would have them). If the
  * paragraph was translated again meanwhile (`stale`), nothing is saved: the
  * newest text is shown (`refresh`), the words closest to the ones chosen
@@ -16,6 +17,7 @@
  * nothing. Whichever way it ends, the translation stays on. */
 import { prefersReducedMotion } from "@/lib/motion";
 import { type TextIndex } from "@/lib/marks/anchor";
+import { guessSpan } from "@/lib/marks/findLostQuote";
 import { closestSpan, type Span } from "@/lib/marks/suggest";
 import { translationIndex } from "@/lib/marks/translationMarks";
 import { attachPicker, buildStrip, ensurePickStyle, OPEN_MS, type Picker, type PickerLabels, type StripLabels } from "@/lib/marks/wordPicker";
@@ -98,6 +100,7 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
     if (ended) return;
     ended = true;
     doc.removeEventListener("keydown", onKey, true);
+    if (app) app.removeEventListener("keydown", onAppKey);
     doc.defaultView?.removeEventListener("resize", redraw);
     ro?.disconnect();
     timers.forEach(clearTimeout);
@@ -151,6 +154,18 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
     end("cancel");
   }
   doc.addEventListener("keydown", onKey, true);
+  // Focus still in the app (on the button it started from, while nothing
+  // is chosen yet): Esc there ends it too, unless something there took it
+  // or it is typing.
+  const app = typeof document !== "undefined" && document !== doc ? document : null;
+  function onAppKey(e: KeyboardEvent) {
+    if (e.key !== "Escape" || e.defaultPrevented || ended) return;
+    const el = e.target;
+    if (el instanceof HTMLElement && (el.isContentEditable || el.closest("input, textarea, select, [contenteditable]"))) return;
+    e.preventDefault();
+    end("cancel");
+  }
+  if (app) app.addEventListener("keydown", onAppKey);
 
   void o.open().then((got) => {
     if (ended) return;
@@ -175,9 +190,20 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
       handle: o.handle,
       labels: o.labels.picker,
       onEnter: () => void commit(),
+      onChange: () => {
+        // Nothing was close: the words the user dragged.
+        if (!none) return;
+        none = false;
+        strip.setNone(false);
+        strip.setReady(true);
+        strip.ok.focus({ preventScroll: true });
+      },
     });
-    picker.set(nowSpan(o.mark, text) ?? closestSpan(markedQuote(o.mark), text));
-    strip.setReady(true);
+    const guess = nowSpan(o.mark, text) ?? guessSpan(markedQuote(o.mark), text);
+    let none = guess === null;
+    picker.set(guess);
+    strip.setNone(none);
+    strip.setReady(!none);
     doc.defaultView?.addEventListener("resize", redraw);
     const RO = (doc.defaultView as { ResizeObserver?: typeof ResizeObserver } | null)?.ResizeObserver ?? globalThis.ResizeObserver;
     if (RO) {
@@ -196,7 +222,7 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
           if ((r.top < 0 || r.bottom > h) && typeof box.scrollIntoView === "function") {
             box.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
           }
-          strip.ok.focus({ preventScroll: true });
+          if (!none) strip.ok.focus({ preventScroll: true });
         },
         reduced ? 0 : OPEN_MS + 20,
       ),

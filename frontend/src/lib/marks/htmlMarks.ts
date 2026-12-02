@@ -314,6 +314,9 @@ export interface HtmlMarksHandle {
   rects: (markId: string) => DOMRect[];
   /** The paragraph a mark on a translation translates, drawn or not. */
   paragraphOf: (markId: string) => Element | null;
+  /** The source paragraph of a mark not drawn here (a quote block's copy of
+   * a deleted mark), found by its own words as a drawn one is. */
+  paragraphFor: (m: Mark) => Element | null;
   /** Removes every overlay node, style and listener. */
   detach: () => void;
 }
@@ -1084,6 +1087,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       const m = o.marks.find((x) => x.id === markId);
       return m?.lang ? sourceFor(m, shownPieces(m)) : null;
     },
+    paragraphFor: (m) => (m.lang ? sourceFor(m, shownPieces(m)) : null),
     detach: () => {
       detached = true;
       doc.removeEventListener("mousemove", onMove);

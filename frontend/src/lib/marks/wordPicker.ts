@@ -100,6 +100,7 @@ const STYLE = `
 .ph-rt-bar button.ph-rt-more { flex: none; border: 0; background: none; padding: 0; color: var(--rt-muted); text-decoration: underline; }
 .ph-rt-bar button.ph-rt-more:hover { background: none; color: var(--rt-fg); }
 .ph-rt-tip { font-size: 11.5px; }
+.ph-rt-tip.ph-rt-none { color: var(--rt-fg); }
 .ph-rt-stw { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows ${OPEN_MS}ms ease-out, opacity ${OPEN_MS}ms ease-out; }
 .ph-rt-stw[data-state="open"] { grid-template-rows: 1fr; opacity: 1; }
 .ph-rt-stw > div { min-height: 0; overflow: hidden; }
@@ -172,6 +173,8 @@ export interface StripLabels {
   more: string;
   less: string;
   tip: string;
+  /** No words close to the marked ones: the user drags them. */
+  none: string;
   stale: string;
 }
 
@@ -184,6 +187,8 @@ export interface Strip {
   close: () => void;
   setReady: (ready: boolean) => void;
   setStale: (on: boolean) => void;
+  /** Nothing chosen (no close words found): the tip asks for a drag. */
+  setNone: (on: boolean) => void;
 }
 
 export function buildStrip(
@@ -229,6 +234,7 @@ export function buildStrip(
   more.hidden = true;
   was.append(el(doc, "span", undefined, L.was), words, more);
   const tip = el(doc, "div", "ph-rt-tip", L.tip);
+  tip.setAttribute("aria-live", "polite");
   const stw = el(doc, "div", "ph-rt-stw");
   stw.setAttribute("data-state", "closed");
   // Closed, it is not read out (its words are only folded away).
@@ -265,6 +271,11 @@ export function buildStrip(
     },
     setReady: (ready) => {
       ok.disabled = !ready;
+    },
+    setNone: (on) => {
+      const text = on ? L.none : L.tip;
+      if (tip.textContent !== text) tip.textContent = text;
+      tip.classList.toggle("ph-rt-none", on);
     },
     setStale: (on) => {
       if ((stw.getAttribute("data-state") === "open") === on) return;
@@ -514,7 +525,8 @@ export function attachPicker(o: PickerOptions): Picker {
   // Dragging across the words picks new ones; a plain click keeps them.
   const onText = (e: PointerEvent) => {
     const t = o.text();
-    if (!t || !span || e.button !== 0 || !t.contains(e.target as Node) || o.ignore?.(e.target as Node)) return;
+    // Nothing chosen yet (no words close to the marked ones): a drag picks the first.
+    if (!t || e.button !== 0 || !t.contains(e.target as Node) || o.ignore?.(e.target as Node)) return;
     e.preventDefault();
     e.stopPropagation();
     const target = e.target as Element;

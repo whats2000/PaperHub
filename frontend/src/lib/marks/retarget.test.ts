@@ -17,6 +17,7 @@ const LABELS: RetargetOptions["labels"] = {
     more: "展開",
     less: "收起",
     tip: "拖曳兩端的圓點調整範圍（鍵盤：Tab 到圓點，用方向鍵）",
+    none: "論文裡找不到相近的句子，請在論文上拖曳選字",
     stale: "譯文剛又更新，已改到新版裡最接近的位置",
   },
   picker: {
@@ -105,6 +106,36 @@ describe("putting a changed mark on the new translation", () => {
     const hs = doc.querySelectorAll(".ph-rt-hd[data-on]");
     expect(hs.length).toBe(2);
     expect(hs[0]!.getAttribute("aria-label")).toBe("標記起點");
+  });
+
+  it("a lost reference whose words are still there: exactly those words", async () => {
+    const doc = makeDoc();
+    await start(doc, { mark: { ...mark, status: "ok", pieces: [{ quote: "但長的上下文仍然重要。" }] } });
+    expect(handle!.words()).toBe("但長的上下文仍然重要。");
+    expect(button(doc, "確認").disabled).toBe(false);
+  });
+
+  it("nothing close: no guess, no handles, the strip asks for a drag and 確認 waits", async () => {
+    const doc = makeDoc();
+    await start(doc, { mark: { ...mark, pieces: [{ quote: "完全不相干的一句話" }] } });
+    expect(handle!.words()).toBe("");
+    expect(doc.querySelectorAll(".ph-rt-hd[data-on]").length).toBe(0);
+    const tip = strip(doc)!.querySelector(".ph-rt-tip")!;
+    expect(tip.textContent).toBe(LABELS.strip.none);
+    expect(tip.classList.contains("ph-rt-none")).toBe(true);
+    expect(button(doc, "確認").disabled).toBe(true);
+  });
+
+  it("Esc in the app (focus still on the button it started from) ends it too; typing in a field keeps it", async () => {
+    const doc = makeDoc();
+    const opts = await start(doc, { mark: { ...mark, pieces: [{ quote: "完全不相干的一句話" }] } });
+    const field = document.createElement("textarea");
+    document.body.appendChild(field);
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(opts.onEnd).not.toHaveBeenCalled();
+    field.remove();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(opts.onEnd).toHaveBeenCalledWith("cancel");
   });
 
   it("starts from the words it is on now (改標別的字)", async () => {

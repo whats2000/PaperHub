@@ -41,7 +41,7 @@ import { useMarkNavStore } from "@/store/markNav";
 import { toast } from "sonner";
 import { useCanvasStore } from "@/store/canvas";
 import { useMarksStore } from "@/store/marks";
-import { useTrManyStore } from "@/store/trMany";
+import { focusBack, useTrManyStore } from "@/store/trMany";
 import { pickLabels, stripLabels } from "@/components/canvas/trManyLabels";
 import type { CardMove } from "@/components/canvas/TranslationCard";
 
@@ -810,6 +810,9 @@ ${next.side}`;
     key: string;
     n: number;
     from: HTMLElement | null;
+    again: string | null;
+    /** A deleted mark, as its quote block keeps it. */
+    lost: Mark | null;
     /** The translation changed while confirming: the words chosen then. */
     near: string | null;
   } | null>(null);
@@ -822,7 +825,7 @@ ${next.side}`;
       if (committed) {
         useMarkNavStore.getState().closeCard();
         useTrManyStore.getState().markDone(moving.markId);
-      } else if (moving.from?.isConnected) moving.from.focus({ preventScroll: true });
+      } else focusBack(moving);
       return true;
     },
     [moving],
@@ -832,7 +835,7 @@ ${next.side}`;
   }, [endMoving]);
   useEffect(() => {
     if (!moveReq || !pdfOnScreen) return;
-    const mark = trMarksRef.current?.find((m) => m.id === moveReq.markId);
+    const mark = trMarksRef.current?.find((m) => m.id === moveReq.markId) ?? moveReq.lost ?? undefined;
     const para = mark ? markParagraph(mark, cachedRef.current ?? NO_PARAGRAPHS) : null;
     if (!mark?.lang || !para) {
       toast.message(t("notes:trMany.noTranslation", "This paragraph's translation isn't available, so the mark can't be moved onto it."));
@@ -842,8 +845,9 @@ ${next.side}`;
     // Translation on in the mark's language, as any jump to a translation
     // mark turns it on (with the way back); left on when this ends.
     const st = useTranslationStore.getState();
-    if (!st.enabledByPaper[paperId] || !sameLanguage(st.language, mark.lang)) st.showMark(mark.id, { reveal: false });
-    setMoving({ markId: mark.id, key: para.key, n: moveReq.n, from: moveReq.from, near: null });
+    if (!st.enabledByPaper[paperId] || !sameLanguage(st.language, mark.lang)) st.showMark(mark.id, { reveal: false, mark });
+    const lost = mark === moveReq.lost ? moveReq.lost : null;
+    setMoving({ markId: mark.id, key: para.key, n: moveReq.n, from: moveReq.from, again: moveReq.again, near: null, lost });
     // Its paragraph, scrolled to, its card pinned open (as a jump to a mark
     // on it pins it).
     let tries = 0;
@@ -861,7 +865,7 @@ ${next.side}`;
     }, REVEAL_EVERY_MS);
     return () => clearInterval(timer);
   }, [moveReq, pdfOnScreen, paperId, readerRef, place, clearHideTimer, t]);
-  const movingMark = moving ? trMarks?.find((m) => m.id === moving.markId) : undefined;
+  const movingMark = moving ? (trMarks?.find((m) => m.id === moving.markId) ?? moving.lost ?? undefined) : undefined;
   const dark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");
   const cardMove: CardMove | null =
     moving && movingMark && shown?.key === moving.key
@@ -874,7 +878,7 @@ ${next.side}`;
           onCommit: (now: TrNow) => {
             void useMarksStore
               .getState()
-              .moveMark(movingMark.id, now)
+              .moveMark(movingMark.id, now, moving.lost ? { lost: moving.lost } : {})
               .then((got) => {
                 if (got === "moved") {
                   endMoving(true);

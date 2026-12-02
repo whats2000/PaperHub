@@ -7,6 +7,7 @@ import "katex/dist/katex.min.css";
 
 import { useLeaving } from "@/components/canvas/useLeaving";
 import { markedQuote } from "@/lib/marks/retarget";
+import { guessSpan } from "@/lib/marks/findLostQuote";
 import { closestSpan, type Span } from "@/lib/marks/suggest";
 import { attachPicker, buildStrip, OPEN_MS, type Picker, type PickerLabels, type Strip, type StripLabels } from "@/lib/marks/wordPicker";
 import { usePresence } from "@/hooks/usePresence";
@@ -310,6 +311,8 @@ export function TranslationCard({
   const handlesRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<Strip | null>(null);
   const pickerRef = useRef<Picker | null>(null);
+  // No words close to the marked ones: nothing chosen until a drag.
+  const noneRef = useRef(false);
   const moveRef = useRef(move);
   useLayoutEffect(() => {
     moveRef.current = move;
@@ -349,10 +352,11 @@ export function TranslationCard({
     stripRef.current = strip;
     // The words may already be chosen (their effect runs first): ready.
     if (pickerRef.current) {
-      strip.setReady(true);
+      strip.setNone(noneRef.current);
+      strip.setReady(!noneRef.current);
       strip.setStale(m.near !== null);
       setTimeout(() => {
-        if (stripRef.current === strip) strip.ok.focus({ preventScroll: true });
+        if (stripRef.current === strip && !noneRef.current) strip.ok.focus({ preventScroll: true });
       }, prefersReducedMotion() ? 0 : OPEN_MS + 20);
     }
     return () => {
@@ -380,14 +384,28 @@ export function TranslationCard({
       handle: m.handle,
       labels: m.labels.picker,
       onEnter: commitMove,
+      onChange: () => {
+        // Nothing was close: the words the user dragged.
+        if (!noneRef.current) return;
+        noneRef.current = false;
+        stripRef.current?.setNone(false);
+        stripRef.current?.setReady(true);
+        stripRef.current?.ok.focus({ preventScroll: true });
+      },
     });
     const words = index()?.text ?? "";
-    picker.set(m.near !== null ? closestSpan(m.near, words) : (nowSpan(m.mark, words) ?? closestSpan(markedQuote(m.mark), words)));
+    const guess =
+      m.near !== null ? closestSpan(m.near, words) : (nowSpan(m.mark, words) ?? guessSpan(markedQuote(m.mark), words));
+    noneRef.current = guess === null;
+    picker.set(guess);
     pickerRef.current = picker;
-    stripRef.current?.setReady(true);
+    stripRef.current?.setNone(noneRef.current);
+    stripRef.current?.setReady(!noneRef.current);
     stripRef.current?.setStale(m.near !== null);
     // Once the strip is open: 確認 takes the focus.
-    const focus = setTimeout(() => stripRef.current?.ok.focus({ preventScroll: true }), prefersReducedMotion() ? 0 : OPEN_MS + 20);
+    const focus = setTimeout(() => {
+      if (!noneRef.current) stripRef.current?.ok.focus({ preventScroll: true });
+    }, prefersReducedMotion() ? 0 : OPEN_MS + 20);
     const later = [60, 160, 260].map((ms) => setTimeout(() => picker.redraw(), ms));
     return () => {
       clearTimeout(focus);
