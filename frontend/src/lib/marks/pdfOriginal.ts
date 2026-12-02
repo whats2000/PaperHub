@@ -4,7 +4,7 @@
  * page). */
 import { normaliseText } from "@/lib/marks/anchor";
 import { lineBoxes, type Frac, type LayerSpan } from "@/lib/marks/pdfGeometry";
-import { cardIndex, findInTranslation, paragraphText } from "@/lib/marks/translationMarks";
+import { cardIndex, findInTranslation, nowPiece, paragraphText } from "@/lib/marks/translationMarks";
 import { isLivePiece } from "@/lib/marks/trWords";
 import { mathToKatexHtml } from "@/lib/pdfTranslation";
 import type { Mark } from "@/types/notes";
@@ -28,7 +28,10 @@ export function translationHolds(m: Mark, text: string, math: readonly string[])
   const el = document.createElement("div");
   el.innerHTML = mathToKatexHtml(text, math);
   const index = cardIndex(el);
-  return m.pieces.filter(isLivePiece).every((p) => findInTranslation(index, p) !== null);
+  return m.pieces.filter(isLivePiece).every((p) => {
+    const now = nowPiece(p);
+    return now === null || findInTranslation(index, now) !== null;
+  });
 }
 
 /** A block's box (PDF points, top-left origin) as page fractions. */

@@ -54,6 +54,23 @@ export interface TranslationPiece extends MarkPiece {
   tr_suffix: string;
 }
 
+/** A piece as its words are found now: on the words it was moved onto
+ * (`tr_now`) when it was moved, else as marked; null when it was folded
+ * into another piece by that move. */
+export function nowPiece(p: MarkPiece): MarkPiece | null {
+  if (p.tr_folded) return null;
+  const now = p.tr_now;
+  return now && typeof now.quote === "string" ? { ...p, ...now } : p;
+}
+
+/** The words a moved mark is on now (null: not moved). */
+export function movedWords(m: Pick<Mark, "pieces">): string | null {
+  for (const p of m.pieces) {
+    if (!p.erased && !p.removed && !p.lost && p.tr_now) return p.tr_now.quote;
+  }
+  return null;
+}
+
 /** Whether a mark was made on a translation. */
 export const isTranslationMark = (m: Pick<Mark, "lang">) => typeof m.lang === "string" && m.lang !== "";
 

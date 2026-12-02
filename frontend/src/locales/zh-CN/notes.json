@@ -488,6 +488,7 @@
     "joined": "已并入同一个标记",
     "split": "拆开",
     "splitFailed": "无法拆开这个标记。",
+    "moveFailed": "无法移动这个标记。",
     "eraseFailed": "无法擦掉这一段。",
     "retry": "重试",
     "placeTimeout": "没能及时找到这段文字在论文中的位置。",

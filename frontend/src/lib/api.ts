@@ -64,6 +64,7 @@ import type {
   ChangeSetStatus,
   CiteAt,
   Mark,
+  TrNow,
   MarkColor,
   MarkColorInfo,
   MarkColorPatch,
@@ -1491,6 +1492,16 @@ export async function restyleMark(markId: string, patch: MarkLookPatch, signal?:
   return apiFetch<MarkRestyled>(`/marks/${encodeURIComponent(markId)}`, {
     method: "PATCH",
     body: JSON.stringify(patch),
+    signal,
+  });
+}
+
+/** Moves a mark whose translated words are gone onto words of the new
+ * translation (`now`), or back to its own words (null). */
+export async function moveTranslationWords(markId: string, now: TrNow | null, signal?: AbortSignal): Promise<Mark> {
+  return apiFetch<Mark>(`/marks/${encodeURIComponent(markId)}/translation-words`, {
+    method: "PUT",
+    body: JSON.stringify({ now }),
     signal,
   });
 }

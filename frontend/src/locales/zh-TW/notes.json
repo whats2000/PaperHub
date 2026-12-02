@@ -488,6 +488,7 @@
     "joined": "已併入同一個標記",
     "split": "拆開",
     "splitFailed": "無法拆開這個標記。",
+    "moveFailed": "無法移動這個標記。",
     "eraseFailed": "無法擦掉這一段。",
     "retry": "重試",
     "placeTimeout": "沒能及時找到這段文字在論文中的位置。",

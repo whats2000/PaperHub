@@ -33,7 +33,14 @@ export const useTrWordsStore = create<TrWordsStore>()(() => ({ seen: {}, looked:
 /** A piece the mark still shows (not erased, moved out or lost). */
 export const isLivePiece = (p: MarkPiece) => !p.erased && !p.removed && !p.lost;
 
-const judged = (m: Mark) => JSON.stringify([m.status, m.lang, m.pieces.filter(isLivePiece).map((p) => p.quote)]);
+// The words it is judged by: those it was moved onto, if it was (a folded
+// piece has none).
+const judged = (m: Mark) =>
+  JSON.stringify([
+    m.status,
+    m.lang,
+    m.pieces.filter(isLivePiece).map((p) => (p.tr_folded ? null : (p.tr_now?.quote ?? p.quote))),
+  ]);
 
 const soughtIn = (m: Mark) =>
   JSON.stringify([m.paper_content_id, m.view, m.pieces.filter(isLivePiece).map((p) => [p.quote, p.orig])]);

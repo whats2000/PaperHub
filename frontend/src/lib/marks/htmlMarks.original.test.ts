@@ -421,3 +421,36 @@ describe("clicks on a mark on the original", () => {
     expect(Math.abs(l1! - l2!)).toBeGreaterThanOrEqual(4);
   });
 });
+
+describe("a mark moved onto words of the new translation", () => {
+  const moved = (over: Partial<Mark> = {}) =>
+    trMark("mt", {
+      pieces: [
+        {
+          quote: "預測代理的姿態",
+          orig: SOURCE,
+          lang: LANG,
+          source_ref: "h:3",
+          chunk_start: 102,
+          chunk_end: 102,
+          tr_now: { quote: "全新的翻譯", tr_start: 0, tr_end: 5, tr_prefix: "", tr_suffix: "。" },
+        },
+        { quote: "姿態", orig: SOURCE, lang: LANG, source_ref: "h:3", chunk_start: 102, chunk_end: 102, tr_folded: true },
+      ],
+      ...over,
+    });
+
+  it("is drawn on those words in a translation of its language, also one opened for that paragraph alone", () => {
+    const doc = makeDoc(boxHtml(NEW));
+    const h = attach(doc, { marks: [moved()], translation: null });
+    expect(h.shownAs("mt")).toBe("text");
+    expect(drawn(doc)).toHaveLength(1);
+    expect(wordsGone(moved())).toBe(false);
+  });
+
+  it("goes back to the original once those words are gone too", () => {
+    const doc = makeDoc(boxHtml("又一個翻譯。"));
+    const h = attach(doc, { marks: [moved()], translation: LANG });
+    expect(h.shownAs("mt")).toBe("original");
+  });
+});

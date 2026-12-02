@@ -488,6 +488,7 @@
     "joined": "Joined to the same mark",
     "split": "Split",
     "splitFailed": "Couldn't split the mark.",
+    "moveFailed": "Couldn't move the mark.",
     "eraseFailed": "Couldn't erase that piece.",
     "retry": "Retry",
     "placeTimeout": "Couldn't find where this passage is in the paper in time.",

@@ -37,6 +37,7 @@ import { TR_LANG_ATTR } from "@/lib/htmlTranslation";
 import {
   TR_BOX,
   findInTranslation,
+  nowPiece,
   sourceParagraph,
   translationIndex,
   translationUnder,
@@ -868,15 +869,22 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         const source = sourceFor(m, shown);
         if (shown.length && (source || textFinal)) lookedForOriginal(m, source !== null);
         // Its words where they are on screen: all of them, or none (a piece
-        // missing is a change of the whole mark).
-        const box = source && sameLanguage(o.translation, m.lang) ? translationUnder(source, m.lang) : null;
+        // missing is a change of the whole mark). A mark moved onto new
+        // words is looked for there; a piece folded by that move is not.
+        // A translation in its language under the paragraph shows them,
+        // the paper's or one opened for that paragraph alone.
+        const sought = shown.filter(([p]) => nowPiece(p) !== null).length;
+        const box = source ? translationUnder(source, m.lang) : null;
         if (box) {
           const tIndex = translationIndex(box);
-          placeEach((p) => findInTranslation(tIndex, p, box));
-          sawWords(m, ranges.length === shown.length);
+          placeEach((p) => {
+            const now = nowPiece(p);
+            return now ? findInTranslation(tIndex, now, box) : null;
+          });
+          sawWords(m, ranges.length === sought);
         }
         // Else 文 on the paragraph; and with its words gone, the paragraph.
-        if (!box || ranges.length < shown.length) {
+        if (!box || ranges.length < sought) {
           ranges.length = 0;
           rangePiece.length = 0;
           marker = source;

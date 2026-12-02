@@ -8,7 +8,7 @@ import "katex/dist/katex.min.css";
 import { useLeaving } from "@/components/canvas/useLeaving";
 import { usePresence } from "@/hooks/usePresence";
 import { contentScrollTop, type CardPlacement } from "@/lib/cardPlacement";
-import { cardIndex, findInTranslation } from "@/lib/marks/translationMarks";
+import { cardIndex, findInTranslation, nowPiece } from "@/lib/marks/translationMarks";
 import { prefersReducedMotion } from "@/lib/motion";
 import { rangeRects } from "@/lib/rangeRects";
 import { cn } from "@/lib/utils";
@@ -204,7 +204,11 @@ export function TranslationCard({
     const next: CardMarkBox[] = [];
     const shown = new Set<string>();
     for (const m of marks) {
-      const live = m.pieces.filter((p) => !p.erased && !p.removed && !p.lost);
+      // Moved onto new words: those (a folded piece is not looked for).
+      const live = m.pieces
+        .filter((p) => !p.erased && !p.removed && !p.lost)
+        .map(nowPiece)
+        .filter((p) => p !== null);
       const ranges = live.map((p) => findInTranslation(index, p));
       // Every piece's words, or the 文 marker on the page instead.
       if (!live.length || ranges.some((r) => r === null)) continue;

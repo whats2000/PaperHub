@@ -24,6 +24,7 @@ import {
   restorePiece,
   restyleMark,
   splitMark,
+  moveTranslationWords,
 } from "@/lib/api";
 import i18n from "@/lib/i18n";
 import { chunkMap, type ChunkMap } from "@/lib/marks/anchor";
@@ -51,6 +52,7 @@ import type {
   MarkLookPatch,
   MarkStyle,
   SplitResult,
+  TrNow,
 } from "@/types/notes";
 
 /** The delete notice is short: Ctrl+Z undoes the delete any time later
@@ -275,6 +277,10 @@ interface MarksState {
   erase: (markId: string, index: number) => Promise<void>;
   /** The newest piece of a joined mark becomes its own mark. */
   split: (markId: string) => Promise<void>;
+  /** Moves a mark whose translated words are gone onto words of the new
+   * translation (`now`), or back to its own words (null): the mark as the
+   * server then has it, or null when it couldn't (said in a toast). */
+  moveWords: (markId: string, now: TrNow | null) => Promise<Mark | null>;
   /** Draws a mark another way: shown at once on the paper and in the notes,
    * saved in the order picked, undone with Ctrl+Z (no toast). A picked
    * colour is remembered. A highlight always has a colour: made one with
@@ -954,6 +960,32 @@ export const useMarksStore = create<MarksState>()(
           paperId: paperOf(markId),
         }).catch(() => undefined);
 
+      /** The mark on new translated words, or back on its own, after the
+       * operations queued before it. */
+      const moveWords = async (markId: string, now: TrNow | null): Promise<Mark | null> => {
+        const failed = () => toast.error(t("notes:marks.moveFailed", "Couldn't move the mark."));
+        let out: Mark | null = null;
+        await queueMarkOp(
+          async (signal) => {
+            const entry = find(markId);
+            if (!entry) return;
+            const [paperId, mark] = entry;
+            try {
+              out = await moveTranslationWords(markId, now, signal);
+            } catch (err) {
+              if (signal.aborted) return;
+              if (isStale(err)) resync(paperId);
+              failed();
+              return;
+            }
+            replace(paperId, mark, out);
+            refreshNote(mark.note_id);
+          },
+          { onTimeout: failed, paperId: paperOf(markId) },
+        ).catch(() => undefined);
+        return out;
+      };
+
       return {
         marksByPaper: {},
         chunksByPaper: {},
@@ -1140,6 +1172,7 @@ export const useMarksStore = create<MarksState>()(
         erase,
         split,
         restyle,
+        moveWords,
       };
     },
     {
