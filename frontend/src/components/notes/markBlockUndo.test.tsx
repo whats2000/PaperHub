@@ -133,7 +133,7 @@ function setup(blocks: NoteBlock[]) {
           was.gone = true;
           if (was.props.markId === "mk_1" && !usedElsewhere(o.block_id)) srv.mark = { ...srv.mark, deleted_at: "x" };
         } else if (o.op === "insert") {
-          srv.blocks.set(o.block_id, { ...(was ?? blk(o.block_id, {})), ...o.block, gone: false } as NoteBlock);
+          srv.blocks.set(o.block_id, { ...(was ?? blk(o.block_id, {})), ...o.block, gone: false });
           if (o.block?.props?.markId === "mk_1") srv.mark = { ...srv.mark, deleted_at: null, block_id: o.block_id };
         } else if (o.op === "update" && was) {
           Object.assign(was, o.block);
