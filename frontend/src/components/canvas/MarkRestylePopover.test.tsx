@@ -367,8 +367,9 @@ describe("the pill on a reference block", () => {
   it("keeps the dot before the section with the pill, so the section on a line of its own starts with its name", () => {
     inNote(<PaperQuoteView id="q1" props={props()} />);
     const row = screen.getByTestId("paper-ref-q1").firstElementChild!;
-    // The row wraps between its items, never inside the pill's.
-    const items = Array.from(row.children);
+    // The row wraps between its items, never inside the pill's (its groups
+    // are `display: contents` in the pane: their items are the row's).
+    const items = Array.from(row.children).flatMap((c) => (c.classList.contains("contents") ? Array.from(c.children) : [c]));
     const at = items.findIndex((item) => item.contains(pill()));
     expect(items[at]!.textContent).toBe("Key result · ");
     expect(items[at]!.className).toContain("shrink-0");
