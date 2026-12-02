@@ -272,6 +272,10 @@ export interface MarkPiece {
   /** A mark on a translation moved onto words of the new translation (its
    * own words were gone): those words. `quote` stays what was marked. */
   tr_now?: TrNow;
+  /** Put back on other words from a lost reference (a mark on the paper's
+   * own words): the words its quote block keeps, and how it got here. */
+  marked?: string;
+  via?: "lost";
   /** Folded into the first live piece by that move: not found or judged. */
   tr_folded?: boolean;
   [key: string]: unknown;

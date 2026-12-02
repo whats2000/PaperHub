@@ -470,19 +470,10 @@ export async function openMarkInReader(markId: string, opts: OpenInReaderOptions
   const pane = useNotesPaneStore.getState();
   if (pane.activeTab !== "reader") pane.setActiveTab("reader");
   showHiddenFor(mark);
-  if (lost && !lost.lang) {
-    // On the paper's own words: the reader opens at its passage, as a
-    // citation of those words does.
-    const piece = lost.pieces.find((p) => !p.erased && !p.removed && typeof p.chunk_start === "number");
-    const start = piece?.chunk_start;
-    const end = piece?.chunk_end;
-    if (typeof start === "number") canvas.openCitation(start, typeof end === "number" ? end : undefined);
-    return true;
-  }
-  // Its translated words gone, or deleted: put back on words of the
-  // translation, found from the words its block keeps.
+  // Deleted: put back where its words are now, found from the words its
+  // block keeps (on a translation, translation turned on as showMark does).
   if (lost) {
-    useTranslationStore.getState().showMark(markId, { reveal: false, mark: lost });
+    if (lost.lang) useTranslationStore.getState().showMark(markId, { reveal: false, mark: lost });
     useTrManyStore.getState().requestMove(paperId, markId, opts.move ?? null, lost);
     return true;
   }
@@ -490,7 +481,8 @@ export async function openMarkInReader(markId: string, opts: OpenInReaderOptions
   // turns on as for any mark on a translation (with the way back), and the
   // reader puts it on words of the new translation (board item tr-many).
   if (opts.move !== undefined) {
-    useTranslationStore.getState().showMark(markId, { reveal: false });
+    // (A mark on the paper's own words whose anchor is gone: no translation.)
+    if (mark.lang) useTranslationStore.getState().showMark(markId, { reveal: false });
     useTrManyStore.getState().requestMove(paperId, markId, opts.move);
   } else if (mark.lang) useTranslationStore.getState().showMark(markId);
   else useTranslationStore.getState().requestReveal(paperId, markId, { fallback: true });

@@ -214,3 +214,33 @@ describe("moveMark for a deleted mark whose translation did not change", () => {
     expect(toastFn.mock.calls.at(-1)![0]).toBe("Marked on the paper again");
   });
 });
+
+describe("putBackWords (a mark on the paper's own words, its reference lost)", () => {
+  it("restores the same mark on the confirmed words and its block; 復原 puts its old words back and deletes it again", async () => {
+    const old = [{ quote: "agent pose", chunk_start: 1, chunk_end: 1 }];
+    const lost: Mark = { ...MARK, id: "mk_p", lang: null, source_ref: null, pieces: old, status: "ok", block_id: "b_live", deleted_at: "lost", note_id: 7 };
+    const bodies: unknown[] = [];
+    server.use(
+      http.put(`${API_BASE_URL}/marks/mk_p/words`, async ({ request }) => {
+        const body = (await request.json()) as { pieces: unknown[]; revive_on?: string; delete_onto?: string };
+        bodies.push(body);
+        return body.revive_on
+          ? HttpResponse.json({ ...lost, deleted_at: null, revived_from: "b_old", pieces: body.pieces })
+          : HttpResponse.json({ ...lost, deleted_at: "x", block_id: "b_old", pieces: body.pieces });
+      }),
+      http.get(`${API_BASE_URL}/notes/:id`, () => HttpResponse.json({}, { status: 404 })),
+    );
+    useMarksStore.setState({ marksByPaper: { 3: [] } });
+    resetMarkHistory();
+    const now = [{ quote: "the agent's pose", chunk_start: 2, chunk_end: 2 }];
+    expect(await useMarksStore.getState().putBackWords("mk_p", now, { marked: "agent pose", lost })).toBe(true);
+    expect(bodies[0]).toEqual({ pieces: now, marked: "agent pose", revive_on: "b_live" });
+    expect(useMarksStore.getState().marksByPaper[3]!.map((m) => [m.id, m.deleted_at])).toEqual([["mk_p", null]]);
+    expect(toastFn.mock.calls.at(-1)![0]).toBe("Marked on the paper again");
+    const opts = toastFn.mock.calls.at(-1)![1] as { action: { onClick: () => void } };
+    opts.action.onClick();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(bodies[1]).toEqual({ pieces: old, delete_onto: "b_old" });
+    expect(useMarksStore.getState().marksByPaper[3]).toEqual([]);
+  });
+});

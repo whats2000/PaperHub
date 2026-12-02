@@ -78,12 +78,12 @@ describe("a quote block whose mark is gone from the client (deleted: lost refere
     expect(useTrManyStore.getState().move).toMatchObject({ paperId: 3, markId: "gone1", lost });
   });
 
-  it("a mark on the paper's own words: the reader opens at its passage (the citation jump)", async () => {
+  it("a mark on the paper's own words: put back the same way, translation left as it is", async () => {
     useMarksStore.setState({ marksByPaper: { 3: [] } });
-    const { useCanvasStore } = await import("@/store/canvas");
+    useTranslationStore.setState({ language: "English", recent: [], enabledByPaper: {}, reveal: null });
     const lost = { ...mark("gone2", "ok"), lang: null, source_ref: null, pieces: [{ quote: "agent pose", chunk_start: 42 }], deleted_at: "lost" } as Mark;
-    expect(await openMarkInReader("gone2", { paperId: 3, lost })).toBe(true);
-    expect(useCanvasStore.getState()).toMatchObject({ open: true, requestedChunkId: 42 });
-    expect(useTrManyStore.getState().move).toBeNull();
+    expect(await openMarkInReader("gone2", { paperId: 3, move: null, lost })).toBe(true);
+    expect(useTrManyStore.getState().move).toMatchObject({ paperId: 3, markId: "gone2", lost });
+    expect(translation()).toMatchObject({ enabledByPaper: {} });
   });
 });

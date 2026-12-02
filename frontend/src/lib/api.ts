@@ -64,6 +64,7 @@ import type {
   ChangeSetStatus,
   CiteAt,
   Mark,
+  MarkPiece,
   TrNow,
   MarkColor,
   MarkColorInfo,
@@ -1506,6 +1507,26 @@ export async function restyleMark(markId: string, patch: MarkLookPatch, signal?:
  * translation (`now`), or back to its own words (null). `undo` (復原): words
  * no longer in the translation put it back on its own words instead of
  * being refused. */
+/** Puts a mark made on the paper's own words on other words of it (its
+ * quote block's reference was lost): `pieces` as a mark made there has
+ * them, `marked` the words the block keeps. `reviveOn` brings a deleted
+ * mark back on that block; `deleteOnto` (its undo) deletes it again. */
+export async function putPaperWords(
+  markId: string,
+  body: { pieces: MarkPiece[]; marked?: string; reviveOn?: string; deleteOnto?: string },
+  signal?: AbortSignal,
+): Promise<Mark & { revived_from?: string }> {
+  const json: Record<string, unknown> = { pieces: body.pieces };
+  if (body.marked) json.marked = body.marked;
+  if (body.reviveOn) json.revive_on = body.reviveOn;
+  if (body.deleteOnto) json.delete_onto = body.deleteOnto;
+  return apiFetch<Mark & { revived_from?: string }>(`/marks/${encodeURIComponent(markId)}/words`, {
+    method: "PUT",
+    body: JSON.stringify(json),
+    signal,
+  });
+}
+
 export async function moveTranslationWords(
   markId: string,
   now: TrNow | null,
