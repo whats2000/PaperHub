@@ -370,14 +370,17 @@ describe("putting a changed mark on the new translation, from its block (tr-many
       fireEvent.click(button);
       await Promise.resolve();
     });
-    expect(useTrManyStore.getState().move).toMatchObject({ paperId: 3, markId: "mk_1", from: button });
+    // (`from` by identity: a deep compare of a DOM node never ends.)
+    expect(useTrManyStore.getState().move).toMatchObject({ paperId: 3, markId: "mk_1" });
+    expect(useTrManyStore.getState().move!.from).toBe(button);
     act(() => useTrManyStore.setState({ move: null }));
     const source = screen.getByRole("button", { name: /Open in the paper/ });
     await act(async () => {
       fireEvent.click(source);
       await Promise.resolve();
     });
-    expect(useTrManyStore.getState().move).toMatchObject({ markId: "mk_1", from: source });
+    expect(useTrManyStore.getState().move).toMatchObject({ markId: "mk_1" });
+    expect(useTrManyStore.getState().move!.from).toBe(source);
   });
 
   it("lights up while its words are chosen, flashes once done, and its source link takes the focus", () => {
