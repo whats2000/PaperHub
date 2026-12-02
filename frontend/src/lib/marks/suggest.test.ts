@@ -41,3 +41,21 @@ describe("where a mark whose words are gone might go", () => {
     expect(closestSpan("x", "")).toEqual({ start: 0, end: 0 });
   });
 });
+
+describe("the paper's own words (ref-lost on the original)", () => {
+  it("splits clauses at , . ; : ? ! before a space or the end, not inside 0.001 or e.g.", () => {
+    const text = "We set alpha to 0.001, then train. It works, e.g.it holds.";
+    expect(spans(text).filter((r) => text.slice(r.start, r.end).split(/[,.] /).length === 1).map((r) => text.slice(r.start, r.end))).toEqual([
+      "We set alpha to 0.001",
+      "then train.",
+      "It works",
+      "e.g.it holds.",
+    ]);
+  });
+
+  it("finds the run closest to re-worded English", () => {
+    const text = "Most models use short context. In contrast, context length scales language models. This raises a question.";
+    const got = closestSpan("in contrast, context length has become a scaling axis for language models", text);
+    expect(text.slice(got.start, got.end)).toBe("In contrast, context length scales language models.");
+  });
+});

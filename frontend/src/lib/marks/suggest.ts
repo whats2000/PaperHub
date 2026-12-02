@@ -6,11 +6,13 @@
  * Dice, punctuation and spaces left out. So a mark on a whole paragraph
  * gets the whole new paragraph, and a short mark a short run. */
 
-const CLAUSE = /[^，。；？！：、]+[，。；？！：、]?/g;
-const DROP = /[，。；？！：、\s]/g;
+/** A clause ends at ，。；？！：、, or (the paper's own words) at , . ; : ? !
+ * before a space or the end ("0.001" and "e.g" do not end one). */
+const CLAUSE = /[^，。；？！：、]+?(?:[，。；？！：、]|[,.;:?!](?=\s|$)|$)/g;
+const DROP = /[，。；？！：、,.;:?!\s]/g;
 /** Only a pause is trimmed from a run's end; a full stop or a question mark
  * belongs to its sentence. */
-const PAUSE = /[，、；：\s]/;
+const PAUSE = /[，、；：,;:\s]/;
 
 export interface Span {
   start: number;
@@ -50,7 +52,7 @@ export function dice(a: string, b: string): number {
 export function spans(text: string): Span[] {
   const clauses: Span[] = [];
   CLAUSE.lastIndex = 0;
-  for (let m = CLAUSE.exec(text); m; m = CLAUSE.exec(text)) clauses.push({ start: m.index, end: m.index + m[0].length });
+  for (let m = CLAUSE.exec(text); m && m[0]; m = CLAUSE.exec(text)) clauses.push({ start: m.index, end: m.index + m[0].length });
   const out: Span[] = [];
   clauses.forEach((c, i) => {
     for (let j = i; j < clauses.length; j++) {
