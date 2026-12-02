@@ -1,6 +1,7 @@
-/** Several marks whose translated words are gone on one paragraph (board
- * item tr-many): one 文 N, its list, and the mark brought forward. */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+/** Marks whose translated words are gone, in the HTML reader (board item
+ * tr-many v6): nothing on the paper; put on words of the new translation
+ * with the confirm strip and two handles. */
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import { useHtmlMarks } from "@/components/canvas/useHtmlMarks";
@@ -8,7 +9,8 @@ import { chunkMap } from "@/lib/marks/anchor";
 import { useTrWordsStore } from "@/lib/marks/trWords";
 import { useCanvasStore } from "@/store/canvas";
 import { useMarkNavStore } from "@/store/markNav";
-import { useMarksStore } from "@/store/marks";
+import { resetMarkHistory, useMarksStore } from "@/store/marks";
+import { useTranslationStore } from "@/store/translation";
 import { useTrManyStore } from "@/store/trMany";
 import type { Mark } from "@/types/notes";
 
@@ -56,10 +58,12 @@ function Host({ doc }: { doc: Document }) {
 }
 
 const groupEls = (doc: Document, id: string) => Array.from(doc.querySelectorAll<HTMLElement>(`.ph-mk[data-mark="${id}"]:not([data-leaving])`));
+const wens = (doc: Document) => doc.querySelectorAll(".ph-mk-tr:not([data-leaving])");
 
 beforeEach(() => {
   useTrWordsStore.setState({ seen: {}, looked: {} });
-  useTrManyStore.setState({ list: null, hovered: null, flashed: null, move: null });
+  useTrManyStore.setState({ move: null, done: null });
+  resetMarkHistory();
   useMarkNavStore.setState({ card: null, hovered: null });
   useCanvasStore.setState({ readerView: null, readerTabRequest: null });
   useMarksStore.setState({
@@ -74,60 +78,20 @@ beforeEach(() => {
 });
 afterEach(() => document.querySelectorAll("iframe").forEach((f) => f.remove()));
 
-describe("文 N and its list in the reader", () => {
-  it("opens the list from 文; a row brings its mark forward; Enter opens its card, which keeps it forward", () => {
+describe("marks whose words are gone, on the paper", () => {
+  it("are not drawn, and have no 文 or list", () => {
     const doc = frameDoc();
     render(<Host doc={doc} />);
-    const wen = doc.querySelectorAll<HTMLElement>(".ph-mk-tr:not([data-leaving])");
-    expect(wen).toHaveLength(1);
-    expect(wen[0]!.textContent).toBe("文3");
-    act(() => void wen[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
-    expect(screen.getAllByRole("option")).toHaveLength(3);
-    fireEvent.mouseEnter(screen.getAllByRole("option")[1]!);
-    expect(groupEls(doc, "a").every((el) => el.hasAttribute("data-back"))).toBe(true);
-    expect(groupEls(doc, "b").some((el) => el.hasAttribute("data-back"))).toBe(false);
-    fireEvent.click(screen.getAllByRole("option")[1]!);
-    expect(useTrManyStore.getState().list).toBeNull();
-    expect(useMarkNavStore.getState().card?.markId).toBe("b");
-    expect(groupEls(doc, "c").every((el) => el.hasAttribute("data-back"))).toBe(true);
-    act(() => useMarkNavStore.getState().closeCard());
-    expect(doc.querySelectorAll("[data-back]")).toHaveLength(0);
+    expect(["a", "b", "c"].flatMap((id) => groupEls(doc, id))).toEqual([]);
+    expect(wens(doc).length).toBe(0);
+    expect(screen.queryByTestId("tr-many-list")).toBeNull();
   });
 
-  it("a second press on 文, or a press elsewhere in the paper, closes it", () => {
+  it("asked to be shown (a note's source link, My marks): put on new words instead", () => {
     const doc = frameDoc();
     render(<Host doc={doc} />);
-    const wen = doc.querySelector<HTMLElement>(".ph-mk-tr")!;
-    const press = () => act(() => void wen.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
-    press();
-    expect(useTrManyStore.getState().list).not.toBeNull();
-    // 文 takes no pointer events: a press there (on what is under it) is
-    // not "outside", so the click after it closes the list.
-    wen.getBoundingClientRect = () => new DOMRect(400, 20, 30, 18);
-    act(() => void doc.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 410, clientY: 28 })));
-    expect(useTrManyStore.getState().list).not.toBeNull();
-    press();
-    expect(useTrManyStore.getState().list).toBeNull();
-    press();
-    act(() => void doc.querySelectorAll("p")[1]!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 5, clientY: 300 })));
-    expect(useTrManyStore.getState().list).toBeNull();
-    // Esc in the paper (the focus on 文) closes it, and 文 opens it again.
-    press();
-    act(() => void doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    expect(useTrManyStore.getState().list).toBeNull();
-    press();
-    expect(useTrManyStore.getState().list).not.toBeNull();
-  });
-
-  it("from a note: the mark is brought forward for a moment", () => {
-    vi.useFakeTimers();
-    const doc = frameDoc();
-    render(<Host doc={doc} />);
-    act(() => useTrManyStore.getState().flashForward("c"));
-    expect(groupEls(doc, "a").every((el) => el.hasAttribute("data-back"))).toBe(true);
-    act(() => void vi.advanceTimersByTime(1100));
-    expect(doc.querySelectorAll("[data-back]")).toHaveLength(0);
-    vi.useRealTimers();
+    act(() => useTranslationStore.getState().requestReveal(3, "b"));
+    expect(useTrManyStore.getState().move).toMatchObject({ paperId: 3, markId: "b" });
   });
 });
 
@@ -158,45 +122,67 @@ describe("重新標到新譯文 in the reader", () => {
   const settle = () => act(() => new Promise((r) => setTimeout(r, 260)));
   const barButton = (doc: Document, name: string) =>
     Array.from(doc.querySelectorAll<HTMLButtonElement>(".ph-rt-bar button")).find((b) => b.textContent === name)!;
+  /** The paper's translation overlay (not mounted here) puts the
+   * paragraph's translation under it once translation is on. */
+  const overlay = (doc: Document) => {
+    const p = doc.querySelectorAll("p")[0]!;
+    p.insertAdjacentHTML(
+      "afterend",
+      `<div class="ph-tr" data-ph-tr-key="h:1" data-ph-tr-state="ok" data-ph-tr-lang="${LANG}" data-open><div class="ph-tr-inner">${NEWTR}</div></div>`,
+    );
+    return doc.querySelector<HTMLElement>(".ph-tr")!;
+  };
+  beforeEach(() => useTranslationStore.setState({ language: "English", recent: [], enabledByPaper: {}, reveal: null }));
 
-  it("opens the paragraph's translation alone, and 取消 changes nothing and closes it again", async () => {
+  it("turns translation on as any jump does, and 取消 changes nothing, leaves it on and gives focus back", async () => {
     const doc = frameDoc();
     render(<Host doc={doc} />);
-    act(() => useTrManyStore.getState().requestMove(3, "a", null));
+    const from = document.createElement("button");
+    document.body.appendChild(from);
+    act(() => useTrManyStore.getState().requestMove(3, "a", from));
+    expect(useTranslationStore.getState()).toMatchObject({ language: LANG, enabledByPaper: { 3: true } });
+    const box = overlay(doc);
     await settle();
-    const box = doc.querySelector<HTMLElement>(".ph-tr")!;
-    expect(box.getAttribute("data-ph-tr-lang")).toBe(LANG);
-    // The cache is moved along a re-render's numbering first, as the paper's own translation does.
-    expect(calls.filter((c) => c.url.includes("/translations")).map((c) => c.url.replace(/^.*\/translations/, "/translations"))).toEqual([
-      "/translations/align",
-      "/translations",
-    ]);
-    expect(doc.querySelector(".ph-rt-bar")!.textContent).toContain("預測代理的姿態");
-    expect(doc.querySelectorAll(".ph-rt-sug").length).toBeGreaterThan(0);
+    await settle();
+    // The paper's own translation: nothing fetched or opened for this.
+    expect(calls.filter((c) => c.url.includes("/translations"))).toEqual([]);
+    const bar = doc.querySelector(".ph-rt-bar")!;
+    expect(bar.textContent).toContain("green · Highlight");
+    expect(bar.querySelector(".ph-rt-was")!.textContent).toContain("預測代理的姿態");
+    expect(bar.querySelector(".ph-rt-tip")!.textContent).toContain("Drag the dots");
+    expect(doc.querySelectorAll(".ph-rt-hd[data-on]").length).toBe(2);
+    expect(doc.activeElement).toBe(barButton(doc, "Confirm"));
     act(() => barButton(doc, "Cancel").click());
     expect(calls.filter((c) => c.method !== "GET" && !c.url.includes("/translations"))).toEqual([]);
-    expect(box.hasAttribute("data-ph-tr-leaving")).toBe(true);
+    expect(box.hasAttribute("data-ph-tr-leaving")).toBe(false);
+    expect(useTranslationStore.getState().enabledByPaper[3]).toBe(true);
     expect(useTrManyStore.getState().move).toBeNull();
     expect(useMarksStore.getState().marksByPaper[3]![0]!.status).toBe("translation_changed");
+    expect(document.activeElement).toBe(from);
+    from.remove();
   });
 
-  it("標在這裡 moves it onto the chosen words, 文 counts one less, and 復原 puts it back", async () => {
+  it("確認 puts it on the chosen words, the block flashes, and 復原 puts it back", async () => {
     const doc = frameDoc();
     render(<Host doc={doc} />);
     act(() => useTrManyStore.getState().requestMove(3, "a", null));
+    overlay(doc);
     await settle();
     await act(async () => {
-      barButton(doc, "Mark here").click();
+      barButton(doc, "Confirm").click();
       await new Promise((r) => setTimeout(r, 20));
     });
     const put = calls.find((c) => c.method === "PUT")!;
     expect(put.url).toContain("/marks/a/translation-words");
-    expect((put.body as { now: { quote: string } }).now.quote).toBe("我們事先預測代理人的姿勢");
+    expect((put.body as { now: { quote: string } }).now.quote).toBe("我們事先預測代理人的姿勢。");
     expect(useMarksStore.getState().marksByPaper[3]!.find((m) => m.id === "a")!.status).toBe("ok");
+    expect(useTrManyStore.getState().done?.markId).toBe("a");
     await settle();
-    expect(doc.querySelector(".ph-mk-tr:not([data-leaving])")!.textContent).toBe("文2");
-    // The paragraph's translation stays, with the mark on its words.
+    // Translation stays on, the mark drawn on its new words; no 文 anywhere.
     expect(doc.querySelector(".ph-tr:not([data-ph-tr-leaving])")).not.toBeNull();
+    expect(useTranslationStore.getState().enabledByPaper[3]).toBe(true);
+    expect(groupEls(doc, "a").length).toBeGreaterThan(0);
+    expect(wens(doc).length).toBe(0);
     const [message, opts] = toastFn.mock.calls.at(-1)! as [string, { action: { label: string; onClick: () => void } }];
     expect(message).toBe("Marked on the new translation");
     expect(opts.action.label).toBe("Undo");

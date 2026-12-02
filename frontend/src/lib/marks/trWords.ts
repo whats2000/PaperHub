@@ -1,6 +1,5 @@
-/** Whether the translated words a mark was made on are really gone, and
- * whether its original is marked instead: the one answer for the paper, the
- * note and the note card (Plan H5b.1).
+/** Whether the translated words a mark was made on are really gone: the one
+ * answer for the paper, the note and the note card (Plan H5b.1).
  *
  * The paragraph's loaded translation, in the mark's language, decides; a
  * reader that has one reports what it sees (`sawWords`). Until then (and
@@ -8,9 +7,10 @@
  * nothing about the words) the last one seen counts, else what the server
  * stored. A newer stored status, or other words in the mark, start over.
  *
- * With its words gone, a mark is drawn on its original paragraph. A reader
- * reports whether it has found that (`lookedForOriginal`), "not found" only
- * once that is final. Until one has looked, the mark counts as on it. */
+ * With its words gone, a mark is not drawn: its block offers to put it on
+ * words of the new translation (board item tr-many). A reader reports
+ * whether it has found its original paragraph (`lookedForOriginal`), "not
+ * found" only once that is final: then there is nothing to put it on. */
 import { create } from "zustand";
 
 import type { Mark, MarkPiece } from "@/types/notes";
@@ -72,13 +72,14 @@ export function wordsGone(m: Mark, seen = useTrWordsStore.getState().seen): bool
   return last?.of === judged(m) ? !last.found : m.status === "translation_changed";
 }
 
-/** A mark's words are in the translation (`there`); gone, and its original
- * paragraph is marked (`original`); or gone, and a reader has looked and
- * that paragraph isn't in the paper, so the quote is only kept (`kept`). */
-export type WordsState = "there" | "original" | "kept";
+/** A mark's words are in the translation (`there`); gone, and it waits to
+ * be put on words of the new translation (`gone`); or gone, and a reader has
+ * looked and its paragraph isn't in the paper, so the quote is only kept
+ * (`kept`). */
+export type WordsState = "there" | "gone" | "kept";
 
 export function wordsState(m: Mark, s: TrWordsStore = useTrWordsStore.getState()): WordsState {
   if (!wordsGone(m, s.seen)) return "there";
   const last = s.looked[m.id];
-  return last?.of === soughtIn(m) && !last.found ? "kept" : "original";
+  return last?.of === soughtIn(m) && !last.found ? "kept" : "gone";
 }

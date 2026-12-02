@@ -72,16 +72,16 @@ describe("wordsState", () => {
   const flagged = (over: Partial<Mark> = {}) => mark({ status: "translation_changed", ...over });
 
   it("is on the original before any reader has looked, and once one has found it", () => {
-    expect(wordsState(flagged())).toBe("original");
+    expect(wordsState(flagged())).toBe("gone");
     lookedForOriginal(flagged(), true);
-    expect(wordsState(flagged())).toBe("original");
+    expect(wordsState(flagged())).toBe("gone");
   });
 
   it("is kept in the note only, once a reader has looked and not found the paragraph, until one does", () => {
     lookedForOriginal(flagged(), false);
     expect(wordsState(flagged())).toBe("kept");
     lookedForOriginal(flagged(), true);
-    expect(wordsState(flagged())).toBe("original");
+    expect(wordsState(flagged())).toBe("gone");
   });
 
   it("is there while the words are, whatever was looked for", () => {
@@ -104,7 +104,7 @@ describe("wordsState", () => {
       flagged({ pieces: [{ ...piece, quote: "別的字" }] }),
       flagged({ pieces: [piece, { ...piece, quote: "多一段" }] }),
     ]) {
-      expect(wordsState(other)).toBe("original");
+      expect(wordsState(other)).toBe("gone");
     }
     // A restyle, or a new number of the same paragraph, is the same question.
     expect(wordsState(flagged({ style: "bar", color: null, source_ref: "h:9" }))).toBe("kept");

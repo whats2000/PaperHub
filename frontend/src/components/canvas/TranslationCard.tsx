@@ -6,9 +6,9 @@ import { useTranslation } from "react-i18next";
 import "katex/dist/katex.min.css";
 
 import { useLeaving } from "@/components/canvas/useLeaving";
-import { CardMoveBar, type MoveLabels } from "@/components/canvas/CardMoveBar";
-import { rangeAt, rangeSpan } from "@/lib/marks/anchor";
-import { bestSuggestion, suggestions, type Span } from "@/lib/marks/suggest";
+import { markedQuote } from "@/lib/marks/retarget";
+import { closestSpan, type Span } from "@/lib/marks/suggest";
+import { attachPicker, buildStrip, OPEN_MS, type Picker, type PickerLabels, type Strip, type StripLabels } from "@/lib/marks/wordPicker";
 import { usePresence } from "@/hooks/usePresence";
 import { contentScrollTop, type CardPlacement } from "@/lib/cardPlacement";
 import { cardIndex, findInTranslation, nowPiece } from "@/lib/marks/translationMarks";
@@ -18,27 +18,33 @@ import { cn } from "@/lib/utils";
 import { registerMarkAnchors } from "@/store/markNav";
 import type { Mark, MarkStyle, TrNow } from "@/types/notes";
 
-/** A mark whose words are gone, being moved onto words of this paragraph's
- * new translation (board item tr-many). */
+/** A mark whose words are gone, being put on words of this paragraph's new
+ * translation (board item tr-many): the confirm strip above the words and
+ * a handle at each end of the chosen ones, as in the HTML reader. */
 export interface CardMove {
-  markId: string;
-  /** The words marked. */
-  quote: string;
-  color: Mark["color"];
-  labels: MoveLabels;
-  onCommit: (now: TrNow) => Promise<boolean>;
+  mark: Mark;
+  /** The mark's colour, as drawn. */
+  color: string;
+  handle: { color: string; ring: string };
+  labels: { strip: StripLabels; picker: PickerLabels };
+  /** The translation was translated again while confirming: the words
+   * chosen then (the newest text gets the closest to them), and the
+   * strip says so. Null: not. */
+  near: string | null;
+  onCommit: (now: TrNow) => void;
   onCancel: () => void;
 }
 
-/** Words of the translation the move chose, one box per line. */
-interface MoveBox {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
 const CONTEXT = 16;
+
+/** The words a mark is on now, where they still are in `text`. */
+function nowSpan(m: Mark, text: string): Span | null {
+  const now = m.pieces.find((p) => !p.erased && !p.removed && !p.lost && p.tr_now)?.tr_now;
+  if (!now) return null;
+  if (text.slice(now.tr_start, now.tr_end) === now.quote) return { start: now.tr_start, end: now.tr_end };
+  const at = text.indexOf(now.quote);
+  return at >= 0 ? { start: at, end: at + now.quote.length } : null;
+}
 
 export type TranslationCardStatus = "loading" | "ok" | "unavailable";
 
@@ -298,52 +304,26 @@ export function TranslationCard({
     });
   }, [paperId, mounted]);
 
-  // ---- moving a mark onto these words ------------------------------------
-  const [moveFor, setMoveFor] = useState<string | null>(null);
-  const [sug, setSug] = useState<{ all: Span[]; at: number } | null>(null);
-  const [pick, setPick] = useState<Span | null>(null);
-  const moveKey = move ? `${move.markId}|${contentKey ?? ""}|${html ?? ""}` : null;
-  if (moveKey !== moveFor) {
-    setMoveFor(moveKey);
-    setSug(null);
-    setPick(null);
-  }
-  const [moveBoxes, setMoveBoxes] = useState<MoveBox[]>([]);
-  const chosen = pick ?? (sug ? (sug.all[sug.at] ?? null) : null);
+  // ---- putting a changed mark on these words -----------------------------
+  const stripHostRef = useRef<HTMLDivElement>(null);
+  const underRef = useRef<HTMLDivElement>(null);
+  const handlesRef = useRef<HTMLDivElement>(null);
+  const stripRef = useRef<Strip | null>(null);
+  const pickerRef = useRef<Picker | null>(null);
+  const moveRef = useRef(move);
   useLayoutEffect(() => {
-    const content = contentRef.current;
-    const text = textRef.current;
-    if (!move || !content || !text || status !== "ok") {
-      setMoveBoxes((b) => (b.length ? [] : b));
-      return;
-    }
-    const index = cardIndex(text);
-    if (!sug) {
-      const all = suggestions(index.text);
-      setSug({ all, at: all.length ? bestSuggestion(move.quote, index.text, all) : 0 });
-      return;
-    }
-    const range = chosen ? rangeAt(index, chosen.start, chosen.end) : null;
-    const at = content.getBoundingClientRect();
-    setMoveBoxes(
-      range
-        ? Array.from(rangeRects(range))
-            .filter((r) => r.width > 0 && r.height > 0)
-            .map((r) => ({ left: r.left - at.left, top: r.top - at.top + content.scrollTop, width: r.width, height: r.height }))
-        : [],
-    );
-  }, [move, status, html, sug, chosen, width]);
-  const stepMove = (d: number) => {
-    if (!sug?.all.length) return;
-    setPick(null);
-    setSug({ ...sug, at: Math.max(0, Math.min(sug.all.length - 1, sug.at + d)) });
-  };
+    moveRef.current = move;
+  }, [move]);
+  const moveId = move?.mark.id ?? null;
   const commitMove = () => {
     const text = textRef.current;
-    if (!move || !text || !chosen) return;
+    const chosen = pickerRef.current?.get();
+    const m = moveRef.current;
+    if (!m || !text || !chosen) return;
     const index = cardIndex(text);
     const { start, end } = chosen;
-    void move.onCommit({
+    stripRef.current?.setReady(false);
+    m.onCommit({
       quote: index.text.slice(start, end),
       tr_start: start,
       tr_end: end,
@@ -351,29 +331,79 @@ export function TranslationCard({
       tr_suffix: index.text.slice(end, end + CONTEXT),
     });
   };
-  /** A selection in the card while moving: those words (not a new mark). */
-  const pickSelection = (): boolean => {
+  // The strip: for the whole move (it closes with its height when it ends).
+  useEffect(() => {
+    const host = stripHostRef.current;
+    const m = moveRef.current;
+    if (!moveId || !mounted || !host || !m) return;
+    const strip = buildStrip(document, {
+      labels: m.labels.strip,
+      quote: markedQuote(m.mark),
+      color: m.color,
+      app: true,
+      onCancel: () => moveRef.current?.onCancel(),
+      onConfirm: commitMove,
+    });
+    host.appendChild(strip.el);
+    strip.open();
+    stripRef.current = strip;
+    // The words may already be chosen (their effect runs first): ready.
+    if (pickerRef.current) {
+      strip.setReady(true);
+      strip.setStale(m.near !== null);
+      setTimeout(() => {
+        if (stripRef.current === strip) strip.ok.focus({ preventScroll: true });
+      }, prefersReducedMotion() ? 0 : OPEN_MS + 20);
+    }
+    return () => {
+      strip.close();
+      if (stripRef.current === strip) stripRef.current = null;
+    };
+  }, [moveId, mounted]);
+  // The chosen words and their handles, on the words as they are now.
+  const ready = !!move && status === "ok" && html !== null;
+  useLayoutEffect(() => {
+    const m = moveRef.current;
     const text = textRef.current;
-    const sel = window.getSelection();
-    if (!move || !text || !sel || sel.isCollapsed || !sel.rangeCount) return !!move;
-    const range = sel.getRangeAt(0);
-    if (!text.contains(range.commonAncestorContainer)) return true;
-    const index = cardIndex(text);
-    let [s0, e0] = rangeSpan(index, range);
-    while (s0 < e0 && /\s/.test(index.text[s0]!)) s0++;
-    while (e0 > s0 && /\s/.test(index.text[e0 - 1]!)) e0--;
-    sel.removeAllRanges();
-    if (e0 > s0) setPick({ start: s0, end: e0 });
-    return true;
-  };
+    const under = underRef.current;
+    const handles = handlesRef.current;
+    if (!ready || !m || !text || !under || !handles) return;
+    const index = () => (textRef.current ? cardIndex(textRef.current) : null);
+    const picker = attachPicker({
+      doc: document,
+      text: () => textRef.current,
+      index,
+      layer: handles,
+      under,
+      style: m.mark.style ?? "highlight",
+      color: m.color,
+      handle: m.handle,
+      labels: m.labels.picker,
+      onEnter: commitMove,
+    });
+    const words = index()?.text ?? "";
+    picker.set(m.near !== null ? closestSpan(m.near, words) : (nowSpan(m.mark, words) ?? closestSpan(markedQuote(m.mark), words)));
+    pickerRef.current = picker;
+    stripRef.current?.setReady(true);
+    stripRef.current?.setStale(m.near !== null);
+    // Once the strip is open: 確認 takes the focus.
+    const focus = setTimeout(() => stripRef.current?.ok.focus({ preventScroll: true }), prefersReducedMotion() ? 0 : OPEN_MS + 20);
+    const later = [60, 160, 260].map((ms) => setTimeout(() => picker.redraw(), ms));
+    return () => {
+      clearTimeout(focus);
+      later.forEach(clearTimeout);
+      picker.destroy();
+      if (pickerRef.current === picker) pickerRef.current = null;
+    };
+  }, [ready, moveId, html, move?.near]);
+  useLayoutEffect(() => {
+    pickerRef.current?.redraw();
+  }, [width]);
 
   // A selection in the card: after the browser has settled it.
   const readSelection = (keyboard: boolean) => {
-    if (move) {
-      setTimeout(pickSelection, 0);
-      return;
-    }
-    if (!onSelectText) return;
+    // Choosing words for a changed mark: the handles and drags do it.
+    if (move || !onSelectText) return;
     setTimeout(() => {
       const content = contentRef.current;
       const sel = window.getSelection();
@@ -456,18 +486,7 @@ export function TranslationCard({
           </button>
         </div>
       </div>
-      {move && (
-        <CardMoveBar
-          open={status === "ok"}
-          labels={move.labels}
-          quote={move.quote}
-          own={pick !== null}
-          canStep={(sug?.all.length ?? 0) > 1}
-          onStep={stepMove}
-          onCancel={move.onCancel}
-          onCommit={commitMove}
-        />
-      )}
+      <div ref={stripHostRef} className="ph-rt-app shrink-0" />
       <div
         key={contentKey ?? ""}
         ref={contentRef}
@@ -507,26 +526,15 @@ export function TranslationCard({
           />
           );
         })}
-        {move &&
-          moveBoxes.map((b, i) => (
-            <div
-              key={`move:${i}`}
-              aria-hidden="true"
-              data-card-move=""
-              className="pointer-events-none absolute box-border rounded-[3px] border-[1.5px] border-dashed"
-              style={{
-                left: b.left - 3,
-                top: b.top - 1,
-                width: b.width + 6,
-                height: b.height + 2,
-                borderColor: move.color ? `var(--hl-${move.color})` : "var(--muted-foreground)",
-                background: move.color ? `color-mix(in srgb, var(--hl-${move.color}) 18%, transparent)` : undefined,
-              }}
-            />
-          ))}
+        <div ref={underRef} aria-hidden="true" data-ph-overlay="" className="pointer-events-none absolute top-0 left-0 size-0" />
         {status === "ok" && html !== null ? (
-          // Positioned, so the words paint over the marks behind them.
-          <div ref={textRef} className="relative" dangerouslySetInnerHTML={{ __html: html }} />
+          // Positioned, so the words paint over the marks behind them. While
+          // words are chosen, room above and below for the handles' knobs.
+          <div
+            ref={textRef}
+            className={cn("relative transition-[padding] duration-200 ease-out motion-reduce:transition-none", move && "py-3.5")}
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
         ) : status === "unavailable" ? (
           <div className="flex items-center justify-between gap-2 text-foreground/65">
             <span>{t("translation.unavailable", "Translation unavailable")}</span>
@@ -545,6 +553,7 @@ export function TranslationCard({
             {t("translation.pending", "Translating…")}
           </div>
         )}
+        <div ref={handlesRef} data-ph-overlay="" className="pointer-events-none absolute top-0 left-0 z-10 size-0" />
       </div>
       {/* Collapses/expands its height when moving between paragraphs with
           and without formulas, so the hint below glides instead of jumping. */}

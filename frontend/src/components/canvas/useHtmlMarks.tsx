@@ -9,8 +9,10 @@
  * a click on a mark opens its block in the visible notes pane, else its note
  * card (a 文 marker: translation turns on to show it, or its card), and a
  * request to show a mark (`reveal`) scrolls to it and flashes it — in the
- * PDF view instead when it isn't drawn here. Returns the popover and the
- * corner buttons to render over the iframe. */
+ * PDF view instead when it isn't drawn here. A mark whose translated words
+ * are gone is put on words of the new translation here (`startRetarget`,
+ * board item tr-many); a request to show one starts that. Returns the
+ * popover and the corner buttons to render over the iframe. */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -27,7 +29,14 @@ import {
   type HtmlPiece,
 } from "@/lib/marks/anchor";
 import { MAX_MARK_PARAGRAPHS } from "@/lib/marks/limits";
-import { attachHtmlMarks, figureImage, markableObjects, type HtmlMarksHandle, type HtmlObject } from "@/lib/marks/htmlMarks";
+import {
+  attachHtmlMarks,
+  darkPreimage,
+  figureImage,
+  markableObjects,
+  type HtmlMarksHandle,
+  type HtmlObject,
+} from "@/lib/marks/htmlMarks";
 import { clearIfStill, htmlPlace, translationPlace } from "@/lib/marks/pieces";
 import {
   inTranslation,
@@ -37,16 +46,15 @@ import {
   type PlacedTranslationPiece,
 } from "@/lib/marks/translationMarks";
 import { startRetarget } from "@/lib/marks/retarget";
-import { colorLabel } from "@/components/notes/blocks/markProps";
-import { STYLE_NAME } from "@/lib/marks/palette";
-import { collapseTranslation, extractBlocks, renderTranslation, TR_LANG_ATTR } from "@/lib/htmlTranslation";
+import { pickLabels, stripLabels } from "@/components/canvas/trManyLabels";
+import { extractBlocks, renderTranslation, TR_LANG_ATTR } from "@/lib/htmlTranslation";
+import { prefersReducedMotion } from "@/lib/motion";
 import { translateBlocks } from "@/lib/api";
 import { alignFirst, alignTranslations } from "@/lib/translationAlign";
 import { sameLanguage } from "@/lib/language";
-import { useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
-import { trManyLabel, trMarkerLabel } from "@/components/canvas/trMarkerLabel";
-import { TrChangedList, type ListAnchor } from "@/components/canvas/TrChangedList";
-import { forwardMark, useTrManyStore } from "@/store/trMany";
+import { useTrWordsStore, wordsGone, wordsState } from "@/lib/marks/trWords";
+import { trMarkerLabel } from "@/components/canvas/trMarkerLabel";
+import { useTrManyStore } from "@/store/trMany";
 import {
   explainUnshown,
   REVEAL_EVERY_MS,
@@ -58,13 +66,13 @@ import { hasOpenLayer } from "@/lib/openLayer";
 import { rangeBox, rangeRects } from "@/lib/rangeRects";
 import { useCanvasStore } from "@/store/canvas";
 import { activateMark, activateMarker, hoverMark, registerMarkAnchors, useMarkNavStore } from "@/store/markNav";
-import { marksChanged, undoKey, useMarkFocusIds, useMarksStore } from "@/store/marks";
-import type { Mark, MarkColor, MarkStyle, TrNow } from "@/types/notes";
+import { dismissMovedNotice, marksChanged, undoKey, useMarkFocusIds, useMarksStore } from "@/store/marks";
+import type { Mark, MarkColor, MarkStyle } from "@/types/notes";
 
 const NO_MARKS: Mark[] = [];
-/** The one "moved onto the new translation · Undo" toast. */
-const MOVED_TOAST = "tr-many-moved";
-let movedToastShown = false;
+/** The handles that choose new words: blue, as drawn on the paper (the
+ * dark theme inverts the page, so its colour is the preimage). */
+const HANDLE = { light: "#2f6be0", dark: "#6fa3f2" };
 
 interface Selected {
   /** The document it was made in (a new document drops it). */
@@ -268,11 +276,6 @@ export function useHtmlMarks({
   const translation = useTranslationStore((s) => (paperId !== null && s.enabledByPaper[paperId] ? s.language : null));
   // Whether translated words are gone (it can be judged elsewhere).
   const trWords = useTrWordsStore((s) => s.seen);
-  // The mark brought forward on its paragraph: a list row, one opened from
-  // a note a moment ago, the one being moved, else the open card's.
-  const cardMark = useMarkNavStore((s) => (s.card && s.card.paperId === paperId ? s.card.markId : null));
-  const forward = useTrManyStore((s) => (paperId === null ? null : forwardMark(s, paperId, cardMark)));
-  const list = useTrManyStore((s) => (s.list && s.list.paperId === paperId ? s.list : null));
 
   useEffect(() => {
     if (paperId === null) return;
@@ -284,10 +287,10 @@ export function useHtmlMarks({
   useEffect(() => {
     tRef.current = t;
   }, [t]);
-  const latest = useRef({ marks, chunks, paperId, pen });
+  const latest = useRef({ marks, chunks, paperId, pen, isDark });
   useEffect(() => {
-    latest.current = { marks, chunks, paperId, pen };
-  }, [marks, chunks, paperId, pen]);
+    latest.current = { marks, chunks, paperId, pen, isDark };
+  }, [marks, chunks, paperId, pen, isDark]);
 
   // The overlay, one per loaded document.
   const handleRef = useRef<HtmlMarksHandle | null>(null);
@@ -314,28 +317,12 @@ export function useHtmlMarks({
       // A mark on a translation not on screen: translation turns on to show
       // it. On the original it is there: as a click on it.
       onMarker: (markId) => {
-        const { paperId: pid, marks: list } = latest.current;
-        const mark = list.find((m) => m.id === markId);
-        if (mark && wordsGone(mark)) handleRef.current?.flash(markId, false);
+        const { paperId: pid } = latest.current;
         if (pid !== null) activateMarker(pid, markId);
       },
       onHover: (markId) => hoverMark(markId),
-      // The 文 of several marks on a paragraph (or those marks): their list;
-      // pressed again, it closes.
-      onMarkers: (ids, { keyboard }) => {
-        const { paperId: pid } = latest.current;
-        if (pid === null) return;
-        const tm = useTrManyStore.getState();
-        if (tm.list?.paperId === pid && tm.list.ids.join() === ids.join()) {
-          tm.closeList();
-          return;
-        }
-        useMarkNavStore.getState().closeCard();
-        tm.openList(pid, ids, keyboard);
-      },
-      markersLabel: (n) => trManyLabel(tRef.current, n),
-      markerLabel: (m, changed) => trMarkerLabel(tRef.current, m.lang, changed).name,
-      markerTitle: (m, changed) => trMarkerLabel(tRef.current, m.lang, changed).title,
+      markerLabel: (m) => trMarkerLabel(tRef.current, m.lang),
+      markerTitle: (m) => trMarkerLabel(tRef.current, m.lang),
     });
     handleRef.current = handle;
     return () => {
@@ -344,8 +331,8 @@ export function useHtmlMarks({
     };
   }, [doc, paperId]);
   useEffect(() => {
-    handleRef.current?.update({ marks, colors, chunks, visible, focusIds, dark: isDark, pen, translation, forward });
-  }, [doc, marks, colors, chunks, visible, focusIds, isDark, pen, translation, trWords, forward]);
+    handleRef.current?.update({ marks, colors, chunks, visible, focusIds, dark: isDark, pen, translation });
+  }, [doc, marks, colors, chunks, visible, focusIds, isDark, pen, translation, trWords]);
 
   // Where each mark is on screen (the note card points at it), in the
   // window's coordinates; and the card closes on a click elsewhere in the
@@ -385,29 +372,10 @@ export function useHtmlMarks({
       },
     });
     const ours = () => useMarkNavStore.getState().card?.paperId === paperId;
-    const onPress = (e: PointerEvent) => {
-      const open = useTrManyStore.getState().list;
-      if (open?.paperId !== paperId) return;
-      // 文 takes no pointer events (it is hit-tested): by where it is.
-      const inside = (r: DOMRect | null | undefined) =>
-        !!r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-      const handle = handleRef.current;
-      if (inside(handle?.markerRect(open.ids[0]!)) || inside(handle?.paragraphRect(open.ids[0]!))) return;
-      useTrManyStore.getState().closeList();
-    };
-    doc.addEventListener("pointerdown", onPress, true);
     const onClick = (e: MouseEvent) => {
       if (!e.defaultPrevented && ours()) useMarkNavStore.getState().closeCard();
     };
     const onKey = (e: KeyboardEvent) => {
-      // The list of a paragraph's marks: Esc in the paper goes back to its 文.
-      const list = useTrManyStore.getState().list;
-      if (e.key === "Escape" && !e.defaultPrevented && list?.paperId === paperId) {
-        e.preventDefault();
-        useTrManyStore.getState().closeList();
-        handleRef.current?.focusMarker(list.ids[0]!);
-        return;
-      }
       if (e.key === "Escape" && !e.defaultPrevented && ours()) {
         e.preventDefault();
         useMarkNavStore.getState().closeCard();
@@ -421,7 +389,6 @@ export function useHtmlMarks({
     doc.addEventListener("keydown", undoKey);
     return () => {
       off();
-      doc.removeEventListener("pointerdown", onPress, true);
       doc.removeEventListener("click", onClick);
       doc.removeEventListener("keydown", undoKey);
       doc.removeEventListener("keydown", onKey, true);
@@ -451,17 +418,29 @@ export function useHtmlMarks({
       const as = handle?.shownAs(reveal.markId) ?? null;
       if (as === "text" && handle!.flash(reveal.markId)) return done();
       const reason = handle?.markerReason(reveal.markId) ?? null;
-      // Its words are gone: the original, once no translation on its way
-      // can still bring them back.
-      if (as === "original") {
-        if (reason === "loading" && Date.now() - started < REVEAL_SETTLE_MS) {
-          if (!scrolled) handle!.scrollTo(reveal.markId);
+      // Its words are gone: nothing on the paper to show, so it is put on
+      // words of the new translation (once a translation on its way can't
+      // still bring them back).
+      const gone = latest.current.marks.find((m) => m.id === reveal.markId);
+      // (Not drawn, it has no 文 to say whether its translation is on the way.)
+      const onTheWay = () => {
+        const next = gone ? handle?.paragraphOf(gone.id)?.nextElementSibling : null;
+        const state = next?.matches(TR_BOX) && !next.hasAttribute("data-ph-tr-leaving") ? next.getAttribute("data-ph-tr-state") : null;
+        const tr = useTranslationStore.getState();
+        return state !== "ok" && state !== "unavailable" && !!tr.enabledByPaper[reveal.paperId] && sameLanguage(tr.language, gone?.lang ?? null);
+      };
+      // Its paragraph first: its translation loads once in view.
+      if (as === null && gone && wordsGone(gone) && !scrolled) {
+        const para = handle?.paragraphOf(gone.id);
+        if (para && typeof para.scrollIntoView === "function") {
+          para.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
           scrolled = true;
-          return false;
         }
-        handle!.flash(reveal.markId);
-        useTrManyStore.getState().flashForward(reveal.markId);
-        explainUnshown(reveal.markId, "original");
+      }
+      if (as === null && gone && wordsGone(gone) && (!onTheWay() || Date.now() - started >= REVEAL_SETTLE_MS)) {
+        // Its paragraph isn't in the paper: nothing to put it on.
+        if (wordsState(gone) === "kept") explainUnshown("changed");
+        else useTrManyStore.getState().requestMove(reveal.paperId, reveal.markId, null);
         return done();
       }
       // The marker's paragraph first: its translation loads once in view.
@@ -480,12 +459,12 @@ export function useHtmlMarks({
       }
       // It can't be shown in the translation: say why.
       if (mark && reason === "unavailable") {
-        explainUnshown(mark.id, reason);
+        explainUnshown(reason);
         return done();
       }
       // Still on the way: wait for it, within reason.
       if (Date.now() - started >= REVEAL_WAIT_MS) {
-        if (mark && as === "marker") explainUnshown(mark.id, "timeout");
+        if (mark && as === "marker") explainUnshown("timeout");
         return done();
       }
       return false;
@@ -827,117 +806,103 @@ export function useHtmlMarks({
     return () => doc.removeEventListener("click", onClick, true);
   }, [doc, paperId, pen]);
 
-  // ---- moving a mark onto the new translation ------------------------
+  // ---- putting a changed mark on the new translation ----------------
   const move = useTrManyStore((s) => (s.move && s.move.paperId === paperId ? s.move : null));
   useEffect(() => {
     if (!move || !doc?.body || !onScreen || paperId === null) return;
-    const { markId, n } = move;
+    const { markId, n, from } = move;
     const t = tRef.current;
     const finish = () => useTrManyStore.getState().endMove(n);
     const mark = latest.current.marks.find((m) => m.id === markId);
     const source = handleRef.current?.paragraphOf(markId) ?? null;
     const lang = mark?.lang;
     const unavailable = () =>
-      toast.message(t("trMany.noTranslation", "This paragraph's translation isn't available, so the mark can't be moved onto it."));
+      toast.message(t("trMany.noTranslation", "This paragraph's translation isn't available, so the mark can't be put on it."));
     if (!mark || !lang || !source) {
       unavailable();
       finish();
       return;
     }
-    const style: MarkStyle = mark.style ?? "highlight";
-    const colors = useMarksStore.getState().colors;
-    const label = mark.color ? colorLabel(mark.color, colors.find((c) => c.color === mark.color)?.name, t) : "";
     const trLabels = {
       pending: t("canvas:translation.pending", "Translating…"),
       unavailable: t("canvas:translation.unavailable", "Translation unavailable"),
       retry: t("canvas:translation.retry", "Retry"),
     };
-    /** The paragraph's translation in the mark's language: the one on
-     * screen (once it has loaded), else one opened for this paragraph. */
-    const open = async (): Promise<{ box: HTMLElement; opened: boolean } | null> => {
-      for (let waited = 0; ; waited += REVEAL_EVERY_MS) {
+    // As the paper's own translation does: a re-render may have renumbered
+    // the paragraphs the cache is kept under, so the server moves the cache
+    // (and the marks on it) along first.
+    const send = alignFirst(translateBlocks, {
+      paperId,
+      blocks: extractBlocks(doc).map(({ key, text }) => ({ key, text })),
+      align: alignTranslations,
+      onMarks: (ids) => marksChanged(paperId, ids),
+    });
+    /** The paragraph's translation in the mark's language, rendered under
+     * it (the cached one, or translated now). */
+    const fetchInto = async (block: ReturnType<typeof extractBlocks>[number]): Promise<boolean> => {
+      const res = await send({ paper_content_id: paperId, language: lang, blocks: [{ key: block.key, text: block.text }] });
+      if (res.marks_changed?.length) marksChanged(paperId, res.marks_changed);
+      const r = res.results.find((x) => x.key === block.key);
+      if (r?.status !== "ok" || !r.text) return false;
+      renderTranslation(block, r, trLabels).setAttribute(TR_LANG_ATTR, lang);
+      return true;
+    };
+    // The jump turned translation on in the mark's language (as any jump to
+    // a translation mark does); one that came another way does so now.
+    const tr = useTranslationStore.getState();
+    if (!tr.enabledByPaper[paperId] || !sameLanguage(tr.language, lang)) tr.showMark(markId, { reveal: false });
+    /** The paper's own translation of the paragraph, once it has loaded (in
+     * view, so the overlay translates it). */
+    const open = async (): Promise<HTMLElement | null> => {
+      if (typeof source.scrollIntoView === "function") {
+        source.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      }
+      for (let waited = 0; waited <= REVEAL_WAIT_MS; waited += REVEAL_EVERY_MS) {
         const live = translationUnder(source, lang);
-        if (live) return { box: live, opened: false };
+        if (live) return live;
         const next = source.nextElementSibling;
         const there = next?.matches(TR_BOX) && !next.hasAttribute("data-ph-tr-leaving") ? next : null;
-        if (!there) break;
-        // Another language's, or one that failed: not one to move it onto.
-        if (!sameLanguage(there.getAttribute(TR_LANG_ATTR), lang) || there.getAttribute("data-ph-tr-state") === "unavailable") {
+        if (there?.getAttribute("data-ph-tr-state") === "unavailable") {
           unavailable();
           return null;
         }
-        if (waited >= REVEAL_WAIT_MS) return null;
         await new Promise((r) => setTimeout(r, REVEAL_EVERY_MS));
       }
+      unavailable();
+      return null;
+    };
+    /** The newest translation of the paragraph (it was translated again
+     * while the words were being chosen). */
+    const refresh = async (): Promise<boolean> => {
       const block = extractBlocks(doc).find((b) => b.el === source);
-      if (!block) {
-        unavailable();
-        return null;
-      }
-      const box = renderTranslation(block, "pending", trLabels);
-      box.setAttribute(TR_LANG_ATTR, lang);
       try {
-        // As the paper's own translation does: a re-render may have
-        // renumbered the paragraphs the cache is kept under, so the server
-        // moves the cache (and the marks on it) along first.
-        const send = alignFirst(translateBlocks, {
-          paperId,
-          blocks: extractBlocks(doc).map(({ key, text }) => ({ key, text })),
-          align: alignTranslations,
-          onMarks: (ids) => marksChanged(paperId, ids),
-        });
-        const res = await send({ paper_content_id: paperId, language: lang, blocks: [{ key: block.key, text: block.text }] });
-        if (res.marks_changed?.length) marksChanged(paperId, res.marks_changed);
-        const r = res.results.find((x) => x.key === block.key);
-        if (r?.status !== "ok" || !r.text) throw new Error("unavailable");
-        renderTranslation(block, r, trLabels).setAttribute(TR_LANG_ATTR, lang);
-        return { box, opened: true };
+        return !!block && (await fetchInto(block));
       } catch {
-        collapseTranslation(box);
-        unavailable();
-        return null;
+        return false;
       }
     };
-    const before: TrNow | null = mark.pieces.find((p) => !p.erased && !p.removed && !p.lost && p.tr_now)?.tr_now ?? null;
+    const dark = latest.current.isDark;
+    const colorHexNow = (() => {
+      const layer = doc.querySelector<HTMLElement>(".ph-mk-layer");
+      const v = mark.color ? layer?.style.getPropertyValue(`--mk-${mark.color}`) : "";
+      return v || layer?.style.getPropertyValue("--mk-neutral") || "#7b7b7b";
+    })();
     const ctl = startRetarget(doc, {
       source,
       mark,
-      labels: {
-        was: t("trMany.barWas", {
-          defaultValue: "What you marked ({{label}} · {{style}}):",
-          label,
-          style: t(`marks.style.${style}`, STYLE_NAME[style]),
-        }),
-        hintSuggest: t(
-          "trMany.hintSuggest",
-          "The dashed box is the closest sentence, only a suggestion. Pick another one, or select words in the new translation with the mouse.",
-        ),
-        hintOwn: t("trMany.hintOwn", "Using the words you selected. You can select again."),
-        prev: t("trMany.prev", "Previous sentence"),
-        next: t("trMany.next", "Next sentence"),
-        cancel: t("trMany.cancel", "Cancel"),
-        here: t("trMany.here", "Mark here"),
-        group: t("trMany.barLabel", "Mark it on the new translation"),
-        loading: t("trMany.loading", "Loading the new translation…"),
-        unavailable: t("trMany.noTranslation", "This paragraph's translation isn't available, so the mark can't be moved onto it."),
-      },
+      color: colorHexNow,
+      handle: dark ? { color: darkPreimage(HANDLE.dark), ring: "#ffffff" } : { color: HANDLE.light, ring: "#ffffff" },
+      labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
       open,
-      close: (box) => collapseTranslation(box),
-      onCommit: async (now) => {
-        const out = await useMarksStore.getState().moveWords(markId, now);
-        if (!out) return false;
-        movedToastShown = true;
-        toast(t("trMany.moved", "Marked on the new translation"), {
-          id: MOVED_TOAST,
-          action: { label: t("trMany.undo", "Undo"), onClick: () => void useMarksStore.getState().moveWords(markId, before, { undo: true }) },
-        });
-        return true;
-      },
+      refresh,
+      onCommit: (now) => useMarksStore.getState().moveMark(markId, now),
       onEnd: (how) => {
         finish();
-        // Cancelled: back to the paragraph's 文; moved: to what is left of it.
-        if (!handleRef.current?.focusMarker(markId)) doc.defaultView?.focus();
-        if (how === "commit") useMarkNavStore.getState().closeCard();
+        if (how === "commit") {
+          useMarkNavStore.getState().closeCard();
+          useTrManyStore.getState().markDone(markId);
+        } else if (from?.isConnected) from.focus({ preventScroll: true });
+        else doc.defaultView?.focus();
       },
     });
     return () => {
@@ -946,45 +911,7 @@ export function useHtmlMarks({
     };
   }, [move, doc, onScreen, paperId]);
   // The 復原 of a move belongs to the marks it changed: another paper drops it.
-  useEffect(
-    () => () => {
-      if (!movedToastShown) return;
-      movedToastShown = false;
-      toast.dismiss(MOVED_TOAST);
-    },
-    [paperId],
-  );
-
-  // ---- the list of a paragraph's changed marks ----------------------
-  const listFirst = list?.ids[0] ?? null;
-  const listAnchor = useCallback((): ListAnchor | null => {
-    const frame = doc?.defaultView?.frameElement;
-    const handle = handleRef.current;
-    if (!frame || !handle || listFirst === null) return null;
-    const at = frame.getBoundingClientRect();
-    const m = handle.markerRect(listFirst);
-    const p = handle.paragraphRect(listFirst);
-    if (!m || !p) return null;
-    const shift = (r: DOMRect) => ({ left: r.left + at.left, right: r.right + at.left, top: r.top + at.top, bottom: r.bottom + at.top });
-    return { marker: shift(m), paragraph: shift(p), viewport: { left: at.left, right: at.right, top: at.top, bottom: at.bottom } };
-  }, [doc, listFirst]);
-  const listSubscribe = useCallback(
-    (onMove: () => void) => {
-      const win = doc?.defaultView;
-      const frame = win?.frameElement ?? null;
-      win?.addEventListener("scroll", onMove, { passive: true });
-      window.addEventListener("resize", onMove);
-      const ro = frame && typeof ResizeObserver !== "undefined" ? new ResizeObserver(onMove) : null;
-      if (frame) ro?.observe(frame);
-      return () => {
-        win?.removeEventListener("scroll", onMove);
-        window.removeEventListener("resize", onMove);
-        ro?.disconnect();
-      };
-    },
-    [doc],
-  );
-  const listMarks = list ? list.ids.flatMap((id) => marks.filter((m) => m.id === id)) : NO_MARKS;
+  useEffect(() => () => dismissMovedNotice(), [paperId]);
 
   const objects = useHtmlObjects(doc, paperId !== null);
   const [overButton, setOverButton] = useState<string | null>(null);
@@ -1025,22 +952,6 @@ export function useHtmlMarks({
           onActivate={() => openObject(obj)}
         />
       ))}
-      <TrChangedList
-        open={list !== null && onScreen && listMarks.length > 0}
-        marks={listMarks}
-        keyboard={list?.keyboard ?? false}
-        anchor={listAnchor}
-        subscribe={listSubscribe}
-        onOpen={(id) => {
-          useTrManyStore.getState().closeList();
-          activateMark(paperId, id);
-        }}
-        onHover={(id) => useTrManyStore.getState().setHovered(id)}
-        onClose={({ back }) => {
-          useTrManyStore.getState().closeList();
-          if (back && listFirst !== null) handleRef.current?.focusMarker(listFirst);
-        }}
-      />
       <MarkPopover
         open={selected !== null}
         anchor={selected?.box ?? null}

@@ -1,0 +1,68 @@
+/** Putting a changed translation mark on new words starts with the same jump
+ * as showing any translation mark (board item tr-many): translation turned
+ * on in the mark's language, said with a way back, and left on. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { openMarkInReader } from "@/store/markNav";
+import { useMarksStore } from "@/store/marks";
+import { useTrManyStore } from "@/store/trMany";
+import { useTranslationStore } from "@/store/translation";
+import type { Mark } from "@/types/notes";
+
+const { toastFn } = vi.hoisted(() => ({ toastFn: vi.fn() }));
+vi.mock("sonner", () => ({ toast: Object.assign(toastFn, { error: vi.fn(), message: vi.fn(), success: vi.fn(), dismiss: vi.fn() }) }));
+
+const mark = (id: string, status: Mark["status"]): Mark => ({
+  id,
+  paper_content_id: 3,
+  block_id: `b_${id}`,
+  kind: "text",
+  style: "bar",
+  color: "green",
+  view: "html",
+  pieces: [{ quote: "舊的字", lang: "繁體中文", source_ref: "h:5" }],
+  lang: "繁體中文",
+  source_ref: "h:5",
+  section_key: null,
+  status,
+  created_at: "",
+  deleted_at: null,
+});
+
+const translation = () => {
+  const { language, enabledByPaper, recent } = useTranslationStore.getState();
+  return { language, enabledByPaper, recent };
+};
+
+beforeEach(() => {
+  toastFn.mockReset();
+  useMarksStore.setState({ marksByPaper: { 3: [mark("ok1", "ok"), mark("gone1", "translation_changed")] } });
+  useTrManyStore.setState({ move: null, done: null });
+});
+afterEach(() => useTranslationStore.setState({ reveal: null }));
+
+describe("the jump to put a changed mark on new words", () => {
+  it("leaves translation as a jump to any translation mark does, with the same notice and way back", async () => {
+    const results = [];
+    for (const [id, move] of [
+      ["ok1", undefined],
+      ["gone1", null],
+    ] as const) {
+      useTranslationStore.setState({ language: "English", recent: [], enabledByPaper: {}, reveal: null });
+      toastFn.mockReset();
+      await openMarkInReader(id, { paperId: 3, ...(move !== undefined ? { move } : {}) });
+      const [message, opts] = toastFn.mock.calls[0] as [string, { action: { label: string } }];
+      results.push({ ...translation(), message, way: opts.action.label });
+    }
+    expect(results[1]).toEqual(results[0]);
+    expect(results[0]).toMatchObject({ language: "繁體中文", enabledByPaper: { 3: true }, way: "Turn off" });
+    // The confirm view opens on top of it.
+    expect(useTrManyStore.getState().move).toMatchObject({ paperId: 3, markId: "gone1" });
+  });
+
+  it("asks no reader to show it (nothing is drawn): the confirm view is the jump's end", async () => {
+    useTranslationStore.setState({ language: "English", enabledByPaper: {}, reveal: null });
+    await openMarkInReader("gone1", { paperId: 3, move: null });
+    expect(useTranslationStore.getState().reveal).toBeNull();
+  });
+});

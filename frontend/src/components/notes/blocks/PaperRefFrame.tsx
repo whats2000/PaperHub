@@ -4,20 +4,27 @@
  * the reader at the mark). Its look keeps it apart from
  * the user's own words. In the note card only the clicked reference is
  * tinted and every other one is a Show ↗ jumper; in the notes pane the
- * reference of the mark under the pointer on the paper is tinted. */
-import { useId, useState, type ReactNode } from "react";
+ * reference of the mark under the pointer on the paper is tinted.
+ *
+ * A mark made on a translation whose words are gone (board item tr-many)
+ * says so in one yellow box with 重新標到新譯文; that, or its source link,
+ * puts it on words of the new translation in the reader, the block lit up
+ * meanwhile. Once it is there, the box folds away, the block flashes, its
+ * source link takes the focus, and a grey line under what was marked says
+ * which words of the new translation it is on. */
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, FileText, Languages, Quote, Unlink } from "lucide-react";
 
 import { MarkStylePill } from "@/components/canvas/MarkStylePill";
-import { TrMoveNotice } from "@/components/canvas/TrMoveNotice";
-import { TranslationChanged, TranslationKept } from "@/components/notes/TranslationChanged";
-import { useMarkGone, useMarkLook, useWordsState } from "@/hooks/useMarkLook";
+import { TrChangedNotice, TrNowLine } from "@/components/canvas/TrMoveNotice";
+import { TranslationKept } from "@/components/notes/TranslationChanged";
+import { useMarkById, useMarkGone, useMarkLook, useWordsState } from "@/hooks/useMarkLook";
 import { cn } from "@/lib/utils";
 import { truncatedTitle } from "@/lib/truncatedTitle";
 import { useCanvasStore } from "@/store/canvas";
+import { movedWords } from "@/lib/marks/translationMarks";
 import { openMarkInReader, useMarkNavStore } from "@/store/markNav";
-import { useMarksStore } from "@/store/marks";
 import { useTrManyStore } from "@/store/trMany";
 
 import {
@@ -65,6 +72,16 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
   // The note card says it itself for the mark it is for.
   const words = useWordsState(props.markId, props.translationChanged);
   const notice = card && target ? "there" : words;
+  // Being put on words of the new translation (lit), or just put (a flash).
+  const moving = useTrManyStore((s) => !!props.markId && s.move?.markId === props.markId);
+  const done = useTrManyStore((s) => (props.markId && s.done?.markId === props.markId ? s.done.n : null));
+  const mark = useMarkById(props.markId);
+  const nowWords = props.lang && words === "there" && mark ? movedWords(mark) : null;
+  /** 重新標到新譯文 (or the source link): in the reader, at the mark. */
+  const startMove = (from: HTMLElement) => {
+    if (paperId === null || !props.markId) return;
+    void openMarkInReader(props.markId, { paperId, move: from });
+  };
   const several = pieces.length > 1;
   // Before the number of pieces, in what comes before it (it never starts
   // a line). The margins are the row's gap, on this side of the dot.
@@ -77,9 +94,13 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
       data-style={look.style || undefined}
       data-target={target ? "true" : undefined}
       contentEditable={false}
+      data-moving={moving ? "true" : undefined}
+      data-done={done !== null ? "true" : undefined}
       className={cn(
-        "group/ref w-full rounded-r-md border-l-[3px] border-(--mc) py-0.5 pr-2 pl-2.5 transition-colors duration-200 ease-out motion-reduce:transition-none",
+        "group/ref w-full rounded-r-md border-l-[3px] border-(--mc) py-0.5 pr-2 pl-2.5 transition-[background-color,box-shadow] duration-200 ease-out motion-reduce:transition-none",
         target && "bg-[color-mix(in_srgb,var(--mc)_16%,transparent)]",
+        moving && "bg-[color-mix(in_srgb,var(--ring)_8%,transparent)]",
+        (moving || done !== null) && "shadow-[0_0_0_2px_color-mix(in_srgb,var(--ring)_45%,transparent)]",
       )}
       style={{ ["--mc" as string]: bar }}
     >
@@ -178,23 +199,19 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
       )}
       {!props.anchorLost && props.lang && (
         <>
-          <TranslationChanged open={notice === "original"} testId={`translation-changed-${blockId}`} className="mt-1">
-            {t(
-              "notes:ref.translationChanged",
-              "The translation has changed, so the original is marked in the paper. Below is the translation you marked.",
-            )}
-          </TranslationChanged>
+          {/* The note card says it itself for the mark it is for. */}
+          <TrChangedNotice
+            open={notice === "gone" && paperId !== null}
+            testId={`translation-changed-${blockId}`}
+            className="mt-1"
+            onMove={startMove}
+          />
           <TranslationKept
             open={notice === "kept"}
             testId={`translation-kept-${blockId}`}
             className="mt-1"
             lang={props.lang}
           />
-          {/* The note card has its own; the pane's starts the move in the
-              reader, opened at the mark. */}
-          {!card && paperId !== null && (
-            <PaneMove markId={props.markId} paperId={paperId} words={words} />
-          )}
         </>
       )}
       {!props.anchorLost && props.piecesLost > 0 && (
@@ -207,12 +224,37 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
         </div>
       )}
       {children}
-      <RefFooter blockId={blockId} props={props} where={where} />
+      {props.lang && <TrNowLine words={nowWords} testId={`translation-now-${blockId}`} />}
+      <RefFooter
+        blockId={blockId}
+        props={props}
+        where={where}
+        gone={notice === "gone"}
+        onMove={startMove}
+        focusNow={!card ? done : null}
+      />
     </div>
   );
 }
 
-function RefFooter({ blockId, props, where }: { blockId: string; props: MarkProps; where: string }) {
+function RefFooter({
+  blockId,
+  props,
+  where,
+  gone,
+  onMove,
+  focusNow,
+}: {
+  blockId: string;
+  props: MarkProps;
+  where: string;
+  /** Its translated words are gone: the source link puts it on new ones. */
+  gone: boolean;
+  onMove: (from: HTMLElement) => void;
+  /** Changes when the mark was just put on new words: the source link
+   * takes the focus. */
+  focusNow: number | null;
+}) {
   const { t } = useTranslation();
   const { card } = useNoteEditorContext();
   // A mark filed here from another paper names that paper.
@@ -223,7 +265,15 @@ function RefFooter({ blockId, props, where }: { blockId: string; props: MarkProp
   const openLabel = t("notes:ref.openInPaper", "Open in the paper");
   // The reader at the mark (scrolled to it, flashed) (the tabs go back);
   // a reference whose mark is gone opens the paper.
-  const openSource = (pid: number) => {
+  const sourceRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focusNow !== null) sourceRef.current?.focus({ preventScroll: true });
+  }, [focusNow]);
+  const openSource = (pid: number, from: HTMLElement) => {
+    if (gone && props.markId) {
+      onMove(from);
+      return;
+    }
     const opened = props.markId
       ? openMarkInReader(props.markId, { paperId: pid })
       : Promise.resolve(false);
@@ -238,12 +288,13 @@ function RefFooter({ blockId, props, where }: { blockId: string; props: MarkProp
         {/* The card is beside the paper already: its references jump instead. */}
         {paperContentId !== null && !card && (
           <button
+            ref={sourceRef}
             type="button"
             className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-background px-2 font-sans text-[11px] text-muted-foreground transition-colors hover:text-foreground"
             aria-label={t("notes:ref.openInPaperNamed", "Open in the paper: {{where}}", { where: label })}
             title={openLabel}
             {...truncatedTitle(label, openLabel)}
-            onClick={() => openSource(paperContentId)}
+            onClick={(e) => openSource(paperContentId, e.currentTarget)}
           >
             <FileText className="size-3 shrink-0" aria-hidden />
             <span data-truncate className="min-w-0 truncate">
@@ -279,24 +330,5 @@ function RefFooter({ blockId, props, where }: { blockId: string; props: MarkProp
         </div>
       )}
     </>
-  );
-}
-
-/** A reference in the notes pane: moving its mark onto words of the new
- * translation (board item tr-many) starts in the reader, at the mark. */
-function PaneMove({ markId, paperId, words }: { markId: string; paperId: number; words: ReturnType<typeof useWordsState> }) {
-  const mark = useMarksStore((s) => s.marksByPaper[paperId]?.find((m) => m.id === markId));
-  return (
-    <TrMoveNotice
-      mark={mark}
-      words={words}
-      quote={false}
-      className="mt-1.5"
-      onMove={(id) => {
-        void openMarkInReader(id, { paperId }).then((ok) => {
-          if (ok) useTrManyStore.getState().requestMove(paperId, id, null);
-        });
-      }}
-    />
   );
 }

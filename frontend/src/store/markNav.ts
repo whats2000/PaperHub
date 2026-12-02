@@ -11,13 +11,13 @@ import { create } from "zustand";
 
 import i18n from "@/lib/i18n";
 import { markInNote, noteBlockOfMark } from "@/lib/marks/cites";
-import { wordsGone } from "@/lib/marks/trWords";
 
 import { useCanvasStore } from "@/store/canvas";
 import { onMarkRestyled, useMarksStore } from "@/store/marks";
 import { useNotesStore } from "@/store/notes";
 import { rightPanelLayout, useNotesPaneStore } from "@/store/notesPane";
 import { useSlidesStore } from "@/store/slides";
+import { useTrManyStore } from "@/store/trMany";
 import { REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
 import type { Mark } from "@/types/notes";
 
@@ -362,14 +362,9 @@ export function activateMark(paperId: number, markId: string): void {
 /** A click on a 文 marker (a mark on a translation not on screen):
  * translation turns on to show it. With the notes pane visible its block
  * opens there too; otherwise its note card opens once the reader has shown
- * the mark (or has said why it can't: the card then opens unplaced). With
- * its words gone, the mark is there on the original: as a click on it. */
+ * the mark (or has said why it can't: the card then opens unplaced). A
+ * mark whose words are gone has no 文 (board item tr-many). */
 export function activateMarker(paperId: number, markId: string): void {
-  const mark = findMark(markId);
-  if (mark && wordsGone(mark)) {
-    activateMark(paperId, markId);
-    return;
-  }
   const tr = useTranslationStore;
   tr.getState().showMark(markId);
   if (notesPaneVisible()) {
@@ -438,6 +433,10 @@ export function hoverMark(markId: string | null): void {
 export interface OpenInReaderOptions {
   /** The mark's paper, when its marks may not be loaded yet. */
   paperId?: number;
+  /** Put it on words of the new translation instead of showing it (its
+   * translated words are gone); focus goes back here when that is
+   * cancelled. */
+  move?: HTMLElement | null;
 }
 
 /** Opens the reader at a mark: its paper, in the view it was made in (the
@@ -463,7 +462,13 @@ export async function openMarkInReader(markId: string, opts: OpenInReaderOptions
   const pane = useNotesPaneStore.getState();
   if (pane.activeTab !== "reader") pane.setActiveTab("reader");
   showHiddenFor(mark);
-  if (mark.lang) useTranslationStore.getState().showMark(markId);
+  // Its translated words gone: nothing on the paper to show. Translation
+  // turns on as for any mark on a translation (with the way back), and the
+  // reader puts it on words of the new translation (board item tr-many).
+  if (opts.move !== undefined) {
+    useTranslationStore.getState().showMark(markId, { reveal: false });
+    useTrManyStore.getState().requestMove(paperId, markId, opts.move);
+  } else if (mark.lang) useTranslationStore.getState().showMark(markId);
   else useTranslationStore.getState().requestReveal(paperId, markId, { fallback: true });
   return true;
 }

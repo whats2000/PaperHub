@@ -18,7 +18,7 @@
  * highlighter); such marks show in the card while it shows their
  * paragraph in their language, and as a 文 marker on the paragraph's
  * Marker block otherwise. Once a mark's words are gone (`trWords`) it is
- * drawn on the original paragraph instead (`originals`).
+ * not drawn at all (`gone`): its note block says so (board item tr-many).
  */
 import { scrollWithin, verticalScroller } from "@/lib/scrollWithin";
 import { glidingTo, scrollIntoViewStable, stopGlide } from "@/lib/findAndHighlight";
@@ -65,7 +65,6 @@ import {
   type PdfPiece,
 } from "@/lib/marks/pdfGeometry";
 import { clearIfStill, translationPlace } from "@/lib/marks/pieces";
-import { markParagraph } from "@/lib/marks/pdfOriginal";
 import type { TranslationPiece } from "@/lib/marks/translationMarks";
 import { useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
 import { prefersReducedMotion } from "@/lib/motion";
@@ -74,7 +73,6 @@ import { activateMark, hoverMark, registerMarkAnchors } from "@/store/markNav";
 import { useMarkFocusIds, useMarksStore } from "@/store/marks";
 import { REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
 import type { Mark, MarkColor, MarkColorInfo, MarkStyle, PaperPageBlock } from "@/types/notes";
-import type { PdfParagraph } from "@/types/translation";
 import { isTextMark } from "@/lib/marks/palette";
 
 const NO_MARKS: Mark[] = [];
@@ -121,7 +119,6 @@ export interface CardSelection {
 }
 
 const NO_IDS: ReadonlySet<string> = new Set();
-const NO_PARAGRAPHS: PdfParagraph[] = [];
 
 export interface PdfMarksApi {
   paperId: number;
@@ -152,9 +149,8 @@ export interface PdfMarksApi {
   /** Marks made on the translation card's text (shown in the card, or as
    * a 文 marker on their paragraph). */
   trMarks: Mark[];
-  /** Of those, the ones whose words are gone and whose paragraph is in the
-   * paper: the paragraph each is drawn on. */
-  originals: ReadonlyMap<string, PdfParagraph>;
+  /** Of those, the ones whose words are gone: not drawn, no 文. */
+  gone: ReadonlySet<string>;
   /** Rings a mark for a moment. */
   flash: (markId: string) => void;
   /** The marks the open card shows in their words (no 文 marker then). */
@@ -208,11 +204,8 @@ function fracToClient(f: Frac, page: DOMRect) {
 export function usePdfMarks({
   paperId,
   readerRef,
-  paragraphs = NO_PARAGRAPHS,
   onReadingHeading,
 }: {
-  /** The paper's paragraphs (a PDF paper's, once loaded). */
-  paragraphs?: readonly PdfParagraph[];
   /** Null turns marks off (the standalone reader). */
   paperId: number | null;
   /** The reader's scroll container; the popover is placed in its box. */
@@ -259,14 +252,7 @@ export function usePdfMarks({
     );
   }, [allMarks, colors]);
   const trWords = useTrWordsStore((s) => s.seen);
-  const originals = useMemo(() => {
-    const out = new Map<string, PdfParagraph>();
-    for (const m of trMarks) {
-      const p = wordsGone(m, trWords) ? markParagraph(m, paragraphs) : null;
-      if (p?.fragments.length) out.set(m.id, p);
-    }
-    return out;
-  }, [trMarks, trWords, paragraphs]);
+  const gone = useMemo(() => new Set(trMarks.filter((m) => wordsGone(m, trWords)).map((m) => m.id)), [trMarks, trWords]);
   const [cardShownIn, setCardShownIn] = useState<ReadonlySet<string>>(NO_IDS);
   const setCardShown = useCallback(
     (ids: ReadonlySet<string>) =>
@@ -994,7 +980,7 @@ export function usePdfMarks({
             openBox,
             pendingBox: target?.type === "box" ? { page: target.page, frac: target.frac } : null,
             trMarks,
-            originals,
+            gone,
             flash,
             cardShown,
             setCardShown,
@@ -1021,7 +1007,7 @@ export function usePdfMarks({
       openBox,
       target,
       trMarks,
-      originals,
+      gone,
       flash,
       cardShown,
       setCardShown,

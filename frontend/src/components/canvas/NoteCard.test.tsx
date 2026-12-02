@@ -458,7 +458,7 @@ describe("a mark whose translated words are gone", () => {
     ] as const) {
       act(() => void useTranslationStore.setState({ enabledByPaper: { 3: on }, language }));
       expect(within(card).getByTestId("note-card-changed")).toHaveTextContent(
-        "The translation has changed: shown on the whole original paragraph for now, not on the sentence you marked",
+        "The translation has changed; this mark isn't on the paper for now",
       );
       const offer = within(card).getByTestId("note-card-translation").closest<HTMLElement>("[data-state]")!;
       expect(offer.dataset.state).toBe("closed");
@@ -466,13 +466,11 @@ describe("a mark whose translated words are gone", () => {
     }
   });
 
-  it("shows the words marked in full and offers to mark them on the new translation (tr-many)", async () => {
-    const long = "我們該如何建構能夠學習並利用任意長上下文的視動態策略？".repeat(4);
-    seed([mark("mk_1", "q1", { lang: "繁體中文", view: "html", status: "translation_changed", pieces: [{ quote: long }] }), mark("mk_3", "q3")]);
+  it("offers to mark it on the new translation, in the same box (tr-many)", async () => {
+    seed([changed(), mark("mk_3", "q3")]);
     const card = await openCard();
-    const notice = within(card).getByTestId("tr-move-notice");
-    expect(notice).toHaveTextContent(long);
-    expect(notice.dataset.kind).toBe("changed");
+    const notice = within(card).getByTestId("note-card-changed");
+    expect(within(card).queryByTestId("tr-move-notice")).toBeNull();
     fireEvent.click(within(notice).getByRole("button", { name: "Mark it on the new translation" }));
     expect(useTrManyStore.getState().move).toMatchObject({ paperId: 3, markId: "mk_1" });
     expect(useMarkNavStore.getState().card).toBeNull();

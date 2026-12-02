@@ -1,8 +1,9 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { lookedForOriginal, sawWords, useTrWordsStore } from "@/lib/marks/trWords";
 import { useMarksStore } from "@/store/marks";
+import { useTrManyStore } from "@/store/trMany";
 import type { Mark } from "@/types/notes";
 
 import { NoteEditorContext, type MarkProps } from "./markProps";
@@ -178,11 +179,11 @@ describe("a quote marked on a translation", () => {
     vi.useRealTimers();
     useMarksStore.setState({ marksByPaper: {} });
   });
-  const NOTICE = "The translation has changed, so the original is marked in the paper. Below is the translation you marked.";
+  const NOTICE = "The translation has changed; this mark isn't on the paper for now";
   const marked = (status: Mark["status"]) =>
     ({ id: "mk_1", lang: "繁體中文", status, pieces: [{ quote: "預測代理的姿態" }] }) as unknown as Mark;
 
-  it("keeps its quote and Show original, and says the original is marked, when the translation changed", () => {
+  it("keeps its quote and Show original, and says the mark is not on the paper, when the translation changed", () => {
     inNote(<PaperQuoteView id="b1" props={props({ ...tr, translationChanged: true })} />);
     expect(screen.getByTestId("translation-changed-b1")).toHaveTextContent(NOTICE);
     expect(screen.getByText("預測代理的姿態")).toBeTruthy();
@@ -200,7 +201,7 @@ describe("a quote marked on a translation", () => {
     expect(screen.queryByTestId("translation-changed-b1")).toBeNull();
   });
 
-  it("doesn't say the original is marked once a reader has looked and it isn't in the paper", () => {
+  it("says only that the quote is kept once a reader has looked and its paragraph isn't in the paper", () => {
     vi.useFakeTimers();
     const KEPT = "Translation changed: these words are no longer in the 繁中 translation. Your quote is kept.";
     const mark = marked("translation_changed");
@@ -339,5 +340,64 @@ describe("the quote caption", () => {
       />,
     );
     expect(screen.getByTestId("paper-ref-b1").firstElementChild!.textContent).toBe("From the paper · No colour · §2 · p. 1");
+  });
+});
+
+describe("putting a changed mark on the new translation, from its block (tr-many)", () => {
+  const tr = {
+    kind: "highlight",
+    color: "purple",
+    quote: "預測代理的姿態",
+    lang: "繁體中文",
+    orig: "We predict the agent pose ahead of time.",
+    sourceRef: "h:3",
+    pieces: JSON.stringify([{ quote: "預測代理的姿態", lang: "繁體中文", source_ref: "h:3" }]),
+  };
+  const base = { id: "mk_1", paper_content_id: 3, lang: "繁體中文", view: "html", deleted_at: null, note_id: 1 } as unknown as Mark;
+  beforeEach(() => {
+    useTrWordsStore.setState({ seen: {}, looked: {} });
+    useTrManyStore.setState({ move: null, done: null });
+  });
+  afterEach(() => useMarksStore.setState({ marksByPaper: {} }));
+
+  it("one box: what happened and 重新標到新譯文, which (or the source link) starts it in the reader", async () => {
+    useMarksStore.setState({ marksByPaper: { 3: [{ ...base, status: "translation_changed", pieces: [{ quote: "預測代理的姿態" }] }] } });
+    inNote(<PaperQuoteView id="b1" props={props(tr)} />);
+    const box = screen.getByTestId("translation-changed-b1");
+    expect(box).toHaveTextContent("The translation has changed; this mark isn't on the paper for now");
+    const button = within(box).getByRole("button", { name: "Mark it on the new translation" });
+    await act(async () => {
+      fireEvent.click(button);
+      await Promise.resolve();
+    });
+    expect(useTrManyStore.getState().move).toMatchObject({ paperId: 3, markId: "mk_1", from: button });
+    act(() => useTrManyStore.setState({ move: null }));
+    const source = screen.getByRole("button", { name: /Open in the paper/ });
+    await act(async () => {
+      fireEvent.click(source);
+      await Promise.resolve();
+    });
+    expect(useTrManyStore.getState().move).toMatchObject({ markId: "mk_1", from: source });
+  });
+
+  it("lights up while its words are chosen, flashes once done, and its source link takes the focus", () => {
+    useMarksStore.setState({ marksByPaper: { 3: [{ ...base, status: "translation_changed", pieces: [{ quote: "預測代理的姿態" }] }] } });
+    inNote(<PaperQuoteView id="b1" props={props(tr)} />);
+    const block = screen.getByTestId("paper-ref-b1");
+    act(() => useTrManyStore.getState().requestMove(3, "mk_1", null));
+    expect(block.dataset.moving).toBe("true");
+    act(() => useTrManyStore.setState({ move: null }));
+    act(() => useTrManyStore.getState().markDone("mk_1"));
+    expect(block.dataset.done).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Open in the paper/ }));
+  });
+
+  it("once on new words: the box goes, the note keeps what was marked, and a line says the new words", () => {
+    const now = { quote: "預先估計代理的姿勢", tr_start: 0, tr_end: 9, tr_prefix: "", tr_suffix: "" };
+    useMarksStore.setState({ marksByPaper: { 3: [{ ...base, status: "ok", pieces: [{ quote: "預測代理的姿態", tr_now: now }] }] } });
+    inNote(<PaperQuoteView id="b1" props={props(tr)} />);
+    expect(screen.queryByTestId("translation-changed-b1")).toBeNull();
+    expect(screen.getByText("預測代理的姿態")).toBeTruthy();
+    expect(screen.getByTestId("translation-now-b1")).toHaveTextContent("New translation: “預先估計代理的姿勢”");
   });
 });

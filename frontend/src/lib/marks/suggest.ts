@@ -1,12 +1,16 @@
 /** Where a mark whose translated words are gone might go in the new
- * translation (board item tr-many): a suggestion only — nothing is marked
- * until the user says so. The candidates are the translation's clauses
- * (ending at ，。；？！：、) and each two clauses next to each other, in
- * text order; the closest to the marked words by character-pair (bigram)
- * Dice, punctuation and spaces left out. */
+ * translation (board item tr-many): a guess the user confirms or adjusts —
+ * nothing is marked until they do. The candidates are every run of
+ * clauses (a clause ends at ，。；？！：、), from one clause up to the whole
+ * paragraph; the closest to the marked words by character-pair (bigram)
+ * Dice, punctuation and spaces left out. So a mark on a whole paragraph
+ * gets the whole new paragraph, and a short mark a short run. */
 
-const PUNCT = /[，。；？！：、]/;
+const CLAUSE = /[^，。；？！：、]+[，。；？！：、]?/g;
 const DROP = /[，。；？！：、\s]/g;
+/** Only a pause is trimmed from a run's end; a full stop or a question mark
+ * belongs to its sentence. */
+const PAUSE = /[，、；：\s]/;
 
 export interface Span {
   start: number;
@@ -41,37 +45,36 @@ export function dice(a: string, b: string): number {
   return (2 * k) / (A.length + B.length);
 }
 
-/** The spans a mark could be put on: each clause and each two adjacent
- * clauses, in text order, without their end punctuation. */
-export function suggestions(text: string): Span[] {
+/** Every run of clauses in `text`, in text order (by start, then length),
+ * a trailing pause trimmed and leading space skipped. */
+export function spans(text: string): Span[] {
   const clauses: Span[] = [];
-  const re = /[^，。；？！：、]+[，。；？！：、]?/g;
-  for (let m = re.exec(text); m; m = re.exec(text)) clauses.push({ start: m.index, end: m.index + m[0].length });
-  const trim = ({ start, end }: Span): Span => {
-    while (end > start && (PUNCT.test(text[end - 1]!) || /\s/.test(text[end - 1]!))) end--;
-    while (start < end && /\s/.test(text[start]!)) start++;
-    return { start, end };
-  };
+  CLAUSE.lastIndex = 0;
+  for (let m = CLAUSE.exec(text); m; m = CLAUSE.exec(text)) clauses.push({ start: m.index, end: m.index + m[0].length });
   const out: Span[] = [];
   clauses.forEach((c, i) => {
-    out.push(trim(c));
-    const next = clauses[i + 1];
-    if (next) out.push(trim({ start: c.start, end: next.end }));
+    for (let j = i; j < clauses.length; j++) {
+      let start = c.start;
+      let end = clauses[j]!.end;
+      while (end > start && PAUSE.test(text[end - 1]!)) end--;
+      while (start < end && /\s/.test(text[start]!)) start++;
+      if (end > start) out.push({ start, end });
+    }
   });
-  return out.filter((s) => s.end > s.start);
+  return out;
 }
 
-/** The index in `all` of the span closest to the marked words (the first
- * of equals). */
-export function bestSuggestion(quote: string, text: string, all: readonly Span[]): number {
-  let best = 0;
+/** The run of clauses closest to the marked words (the first of equals);
+ * the whole text when it has none. */
+export function closestSpan(quote: string, text: string): Span {
+  let best: Span = { start: 0, end: text.length };
   let score = -1;
-  all.forEach((s, i) => {
+  for (const s of spans(text)) {
     const v = dice(quote, text.slice(s.start, s.end));
     if (v > score + 1e-9) {
       score = v;
-      best = i;
+      best = s;
     }
-  });
+  }
   return best;
 }

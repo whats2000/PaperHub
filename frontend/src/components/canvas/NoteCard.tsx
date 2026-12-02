@@ -15,9 +15,9 @@ import { ArrowUpRight, ChevronRight, Languages, NotebookPen, PanelRightOpen, Tra
 import { useTranslation } from "react-i18next";
 
 import { MarkStylePill } from "@/components/canvas/MarkStylePill";
-import { TrMoveNotice } from "@/components/canvas/TrMoveNotice";
+import { TrChangedNotice, TrMovedNotice } from "@/components/canvas/TrMoveNotice";
 import { NoteEditor } from "@/components/notes/NoteEditor";
-import { TranslationChanged, TranslationKept } from "@/components/notes/TranslationChanged";
+import { TranslationKept } from "@/components/notes/TranslationChanged";
 import { langShort, sameName, sectionLabel } from "@/components/notes/blocks/markProps";
 import { partsOfNote, type Part } from "@/components/notes/parts";
 import { readLook, useWordsState } from "@/hooks/useMarkLook";
@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 import { useCanvasStore } from "@/store/canvas";
 import {
   jumpToMark,
+  openMarkInReader,
   markAnchor,
   onMarksMoved,
   readerViewport,
@@ -44,7 +45,6 @@ import { useMarksStore } from "@/store/marks";
 import { useNotesPaneStore } from "@/store/notesPane";
 import { useNotesStore } from "@/store/notes";
 import { useTranslationStore } from "@/store/translation";
-import { useTrManyStore } from "@/store/trMany";
 import type { NoteBlock } from "@/types/notes";
 
 /** The card's exit (it shrinks back toward the mark). */
@@ -548,15 +548,25 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
         </div>
         {mark?.lang && (
           <>
-            <TranslationChanged open={words === "original"} testId="note-card-changed" className="mx-2.5 mb-1.5">
-              {t("trMany.cardNotice", "The translation has changed: shown on the whole original paragraph for now, not on the sentence you marked")}
-            </TranslationChanged>
-            <TrMoveNotice
+            {/* Its words gone: one box, and the way to put it on new ones;
+                put there: what was marked, what it is on, 改標別的字. */}
+            <TrChangedNotice
+              open={words === "gone"}
+              testId="note-card-changed"
+              className="mx-2.5 mb-1.5"
+              onMove={() => {
+                // As the block's source link does: translation on, then the words chosen.
+                void openMarkInReader(mark.id, { paperId, move: null });
+                closeCard();
+              }}
+            />
+            <TrMovedNotice
               mark={mark}
-              words={words}
+              open={words === "there"}
               className="mx-2.5 mb-2"
-              onMove={(id) => {
-                useTrManyStore.getState().requestMove(paperId, id, null);
+              onMove={() => {
+                // As the block's source link does: translation on, then the words chosen.
+                void openMarkInReader(mark.id, { paperId, move: null });
                 closeCard();
               }}
             />

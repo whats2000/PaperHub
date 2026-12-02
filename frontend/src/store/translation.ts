@@ -4,7 +4,6 @@ import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import i18n, { LANGUAGE_ENDONYMS, type SupportedLanguage } from "@/lib/i18n";
 import { langShort } from "@/components/notes/blocks/markProps";
-import { wordsGone } from "@/lib/marks/trWords";
 import { useMarksStore } from "@/store/marks";
 
 const MAX_RECENT = 5;
@@ -82,10 +81,11 @@ interface TranslationState {
    * (or to the mark's language), asks the reader to scroll to the mark and
    * flash it, and — if that changed anything — toasts so with Turn off /
    * Back to <language>, which restores the previous state. Returns that
-   * previous state. With its words known to be gone it is on the original:
-   * translation is left as it is (null; also for a mark that is unknown or
-   * not on a translation). */
-  showMark: (markId: string) => TranslationShown | null;
+   * previous state (null: a mark that is unknown or not on a translation).
+   * A mark whose words are gone is shown the same way: its reader puts it on
+   * words of the new translation (board item tr-many). `reveal: false`: no
+   * reader is asked to show it (the caller has asked for that itself). */
+  showMark: (markId: string, opts?: { reveal?: boolean }) => TranslationShown | null;
   /** Asks the reader showing `paperId` to scroll to a mark and flash it,
    * leaving translation as it is (a mark on the paper's own text). */
   requestReveal: (paperId: number, markId: string, opts?: { fallback?: boolean }) => void;
@@ -104,36 +104,23 @@ interface TranslationState {
  * long it waits for the mark's translation to arrive. */
 export const REVEAL_EVERY_MS = 150;
 export const REVEAL_WAIT_MS = 30_000;
-/** A mark on the original whose translation is on its way waits this long
- * for it before it is flashed there: its words may be back. */
+/** A mark whose words were gone, with its translation on its way, waits
+ * this long for it before it is put on new words: they may be back. */
 export const REVEAL_SETTLE_MS = 1500;
 
-/** Why a mark asked to be shown is not shown in its translated words:
- * `original`, they are gone and the original is marked instead; `changed`,
- * they are gone and its paragraph can't be marked. */
-export type UnshownReason = "original" | "unavailable" | "changed" | "timeout";
+/** Why a mark asked to be shown is not shown in its translated words
+ * (`changed`: they are gone and its paragraph isn't in the paper). */
+export type UnshownReason = "unavailable" | "changed" | "timeout";
 
-/** The notice for a mark whose words are gone, wherever it is said. */
-export const shownOnOriginal = (t: TFunction) =>
-  t("notes:marks.trOnOriginal", "The translation has changed. Shown on the whole original paragraph for now.");
-
-/** Says why a mark asked to be shown isn't shown in its translated words.
- * When showing this mark turned translation on, its one message says both
- * and keeps the way back. */
-export function explainUnshown(markId: string, reason: UnshownReason): void {
+/** Says why a mark asked to be shown isn't shown in its translated words. */
+export function explainUnshown(reason: UnshownReason): void {
   const t = i18n.t.bind(i18n) as TFunction;
   const message =
-    reason === "original"
-      ? shownOnOriginal(t)
-      : reason === "unavailable"
-        ? t("notes:marks.trUnavailable", "This paragraph's translation isn't available, so the mark can't be shown in it")
-        : reason === "changed"
-          ? t("notes:marks.trChanged", "The translation changed since you marked it")
-          : t("notes:marks.trTimeout", "The translation didn't arrive in time to show this mark");
-  if (reason === "original" && pending?.markId === markId && isShown(useTranslationStore.getState(), pending.set)) {
-    toast(message, { ...pending.toast, description: pending.message });
-    return;
-  }
+    reason === "unavailable"
+      ? t("notes:marks.trUnavailable", "This paragraph's translation isn't available, so the mark can't be shown in it")
+      : reason === "changed"
+        ? t("notes:marks.trChanged", "The translation changed since you marked it")
+        : t("notes:marks.trTimeout", "The translation didn't arrive in time to show this mark");
   unshown = true;
   toast(message, { id: UNSHOWN_TOAST });
 }
@@ -212,15 +199,12 @@ export const useTranslationStore = create<TranslationState>()(
       },
       markHintSeen: () => set({ hintSeen: true }),
       reveal: null,
-      showMark: (markId) => {
+      showMark: (markId, opts) => {
         const found = findMark(markId);
         const lang = found?.mark.lang;
         if (!found || !lang) return null;
         const { paperId } = found;
-        if (wordsGone(found.mark)) {
-          get().requestReveal(paperId, markId);
-          return null;
-        }
+        const reveal = opts?.reveal !== false;
         dropUnshown();
         const s = get();
         const now: TranslationShown = { paperId, enabled: !!s.enabledByPaper[paperId], language: s.language };
@@ -233,11 +217,13 @@ export const useTranslationStore = create<TranslationState>()(
           language: lang,
           recent: withRecent(s.recent, lang),
           enabledByPaper: { ...s.enabledByPaper, [paperId]: true },
-          reveal: { paperId, markId, n },
+          ...(reveal ? { reveal: { paperId, markId, n } } : {}),
         });
-        setTimeout(() => {
-          if (!claimed.has(n) && get().reveal?.n === n) set({ reveal: null });
-        }, REVEAL_TTL_MS);
+        if (reveal) {
+          setTimeout(() => {
+            if (!claimed.has(n) && get().reveal?.n === n) set({ reveal: null });
+          }, REVEAL_TTL_MS);
+        }
         if (prev.enabled && prev.language === lang) {
           dropPending();
           return now;

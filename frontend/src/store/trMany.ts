@@ -1,76 +1,47 @@
-/** Several marks on one original paragraph whose translated words are gone
- * (board item tr-many): the list of them its 文 opens, the mark brought
- * forward among them, and a request to move one onto words of the new
- * translation ("重新標到新譯文") that the reader showing its paper takes up. */
+/** Putting a mark whose translated words are gone onto words of the new
+ * translation (board item tr-many): the request the reader showing its
+ * paper takes up (重新標到新譯文, or the note block's source link), and the
+ * note block's short flash once it is done. The block of the mark being
+ * put lights up while its words are chosen. */
 import { create } from "zustand";
 
-/** How long a mark opened from a note (or 顯示 ↗, My marks) stays forward. */
-export const FORWARD_MS = 1000;
-
-export interface TrList {
-  paperId: number;
-  /** The marks on the paragraph, in order. */
-  ids: string[];
-  /** Opened from the keyboard: its first row takes focus. */
-  keyboard: boolean;
-  /** Tells one opening from the next. */
-  n: number;
-}
+/** How long a block lights up once its mark is on the new words. */
+export const DONE_MS = 1200;
 
 export interface TrMove {
   paperId: number;
   markId: string;
-  /** Where focus goes back when it ends without a change (Cancel / Esc). */
+  /** Where focus goes back when it ends without a change (取消 / Esc). */
   from: HTMLElement | null;
   n: number;
 }
 
 interface TrManyState {
-  list: TrList | null;
-  /** The list row under the pointer or keyboard focus. */
-  hovered: string | null;
-  /** A mark brought forward for a moment (opened from a note). */
-  flashed: string | null;
   move: TrMove | null;
-  openList: (paperId: number, ids: string[], keyboard: boolean) => void;
-  closeList: () => void;
-  setHovered: (markId: string | null) => void;
-  flashForward: (markId: string) => void;
+  /** The mark just put on new words: its block flashes, its source link
+   * takes the focus. */
+  done: { markId: string; n: number } | null;
   requestMove: (paperId: number, markId: string, from: HTMLElement | null) => void;
   endMove: (n: number) => void;
+  markDone: (markId: string) => void;
 }
 
 let count = 0;
-let flashTimer: ReturnType<typeof setTimeout> | undefined;
+let doneTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const useTrManyStore = create<TrManyState>()((set, get) => ({
-  list: null,
-  hovered: null,
-  flashed: null,
   move: null,
-  openList: (paperId, ids, keyboard) => set({ list: { paperId, ids, keyboard, n: ++count }, hovered: null }),
-  closeList: () => {
-    if (get().list || get().hovered) set({ list: null, hovered: null });
-  },
-  setHovered: (hovered) => {
-    if (get().hovered !== hovered) set({ hovered });
-  },
-  flashForward: (markId) => {
-    clearTimeout(flashTimer);
-    set({ flashed: markId });
-    flashTimer = setTimeout(() => {
-      if (get().flashed === markId) set({ flashed: null });
-    }, FORWARD_MS);
-  },
-  requestMove: (paperId, markId, from) => set({ move: { paperId, markId, from, n: ++count }, list: null, hovered: null }),
+  done: null,
+  requestMove: (paperId, markId, from) => set({ move: { paperId, markId, from, n: ++count } }),
   endMove: (n) => {
     if (get().move?.n === n) set({ move: null });
   },
+  markDone: (markId) => {
+    clearTimeout(doneTimer);
+    const n = ++count;
+    set({ done: { markId, n } });
+    doneTimer = setTimeout(() => {
+      if (get().done?.n === n) set({ done: null });
+    }, DONE_MS);
+  },
 }));
-
-/** The mark brought forward on a paper's paragraphs: a list row, else one
- * opened from a note a moment ago, else the one being moved, else the open
- * card's (`card`). */
-export function forwardMark(s: Pick<TrManyState, "hovered" | "flashed" | "move">, paperId: number, card: string | null): string | null {
-  return s.hovered ?? s.flashed ?? (s.move?.paperId === paperId ? s.move.markId : null) ?? card;
-}

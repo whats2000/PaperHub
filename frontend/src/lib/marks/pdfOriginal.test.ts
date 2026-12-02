@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { linesIn, markParagraph, toPageFrac, translationHolds } from "@/lib/marks/pdfOriginal";
-import type { LayerSpan } from "@/lib/marks/pdfGeometry";
+import { markParagraph, translationHolds } from "@/lib/marks/pdfOriginal";
 import type { Mark } from "@/types/notes";
 import type { PdfParagraph } from "@/types/translation";
 
@@ -41,31 +40,5 @@ describe("translationHolds", () => {
     expect(translationHolds(m, "損失下降。", [])).toBe(false);
     m.pieces[1] = { quote: "不見了", erased: true };
     expect(translationHolds(m, "損失下降。", [])).toBe(true);
-  });
-});
-
-describe("linesIn", () => {
-  const span = (box: LayerSpan["box"]) => ({ text: "x", box }) as LayerSpan;
-
-  it("is the block's own lines, one box each", () => {
-    const block = toPageFrac([50, 100, 300, 140], { width: 600, height: 800 });
-    const lines = linesIn(
-      [
-        span([0.084, 0.126, 0.3, 0.145]),
-        span([0.301, 0.126, 0.5, 0.145]),
-        span([0.084, 0.15, 0.4, 0.17]),
-        span([0.6, 0.126, 0.9, 0.145]), // the other column
-        span([0.084, 0.3, 0.4, 0.32]), // below
-      ],
-      block,
-    );
-    expect(lines).toEqual([
-      [0.084, 0.126, 0.5, 0.145],
-      [0.084, 0.15, 0.4, 0.17],
-    ]);
-  });
-
-  it("is the whole block where the page has no text", () => {
-    expect(linesIn([], [0.1, 0.2, 0.5, 0.3])).toEqual([[0.1, 0.2, 0.5, 0.3]]);
   });
 });

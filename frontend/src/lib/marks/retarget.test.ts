@@ -1,22 +1,30 @@
-/** Moving a mark whose translated words are gone onto words of the new
- * translation, in the paper (board item tr-many). */
+/** Putting a mark whose translated words are gone onto words of the new
+ * translation, in the paper (board item tr-many, v6). */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { startRetarget, type RetargetHandle, type RetargetOptions } from "@/lib/marks/retarget";
 import type { Mark } from "@/types/notes";
 
 const NEWTR = "目前最先進的機器人基礎模型，大多只使用短期歷史。雖然機器人較長期的推理可以交給外部記憶體處理，但長的上下文仍然重要。";
-const LABELS = {
-  was: "What you marked (Method · Underline):",
-  hintSuggest: "suggest",
-  hintOwn: "own",
-  prev: "Previous sentence",
-  next: "Next sentence",
-  cancel: "Cancel",
-  here: "Mark here",
-  group: "Mark it on the new translation",
-  loading: "Loading",
-  unavailable: "Unavailable",
+const NEWER = "當前最先進的機器人基礎模型，多半只用短歷史。機器人較長期的推理雖可交由外部記憶庫處理，但長上下文依然重要。";
+const LABELS: RetargetOptions["labels"] = {
+  strip: {
+    group: "重新標到新譯文",
+    label: "方法 · 底線",
+    cancel: "取消",
+    confirm: "確認",
+    was: "當時標的：",
+    more: "展開",
+    less: "收起",
+    tip: "拖曳兩端的圓點調整範圍（鍵盤：Tab 到圓點，用方向鍵）",
+    stale: "譯文剛又更新，已改到新版裡最接近的位置",
+  },
+  picker: {
+    start: "標記起點",
+    end: "標記終點",
+    startText: (w) => `從「${w}…」開始`,
+    endText: (w, n) => `到「…${w}」結束，共 ${n} 字`,
+  },
 };
 
 const mark: Mark = {
@@ -36,30 +44,30 @@ const mark: Mark = {
   deleted_at: null,
 };
 
-function makeDoc(withBox: boolean): Document {
+function makeDoc(): Document {
   const frame = document.createElement("iframe");
   document.body.appendChild(frame);
   const doc = frame.contentDocument!;
   const FrameRange = (frame.contentWindow as unknown as { Range: typeof Range }).Range;
   FrameRange.prototype.getClientRects = () => [new DOMRect(10, 100, 200, 20)] as unknown as DOMRectList;
   FrameRange.prototype.getBoundingClientRect = () => new DOMRect(10, 100, 200, 20);
-  doc.body.innerHTML = `<p id="src">Most state-of-the-art robot models.</p>${
-    withBox ? `<div class="ph-tr" data-ph-tr-key="h:4" data-ph-tr-state="ok" data-ph-tr-lang="繁體中文" data-open><div class="ph-tr-inner">${NEWTR}</div></div>` : ""
-  }<p>Next.</p>`;
+  doc.body.innerHTML = `<p id="src">Most state-of-the-art robot models.</p><div class="ph-tr" data-ph-tr-key="h:4" data-ph-tr-state="ok" data-ph-tr-lang="繁體中文" data-open><div class="ph-tr-inner">${NEWTR}</div></div><p>Next.</p>`;
   return doc;
 }
 
 let handle: RetargetHandle | null = null;
-const settle = () => new Promise((r) => setTimeout(r, 0));
+const settle = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 async function start(doc: Document, over: Partial<RetargetOptions> = {}) {
   const box = doc.querySelector<HTMLElement>(".ph-tr")!;
   const opts: RetargetOptions = {
     source: doc.getElementById("src")!,
     mark,
+    color: "#2f6fe0",
+    handle: { color: "#2563eb", ring: "#fff" },
     labels: LABELS,
-    open: vi.fn(() => Promise.resolve({ box, opened: false })),
-    close: vi.fn(),
-    onCommit: vi.fn(() => Promise.resolve(true)),
+    open: vi.fn(() => Promise.resolve(box)),
+    refresh: vi.fn(() => Promise.resolve(false)),
+    onCommit: vi.fn(() => Promise.resolve("moved" as const)),
     onEnd: vi.fn(),
     ...over,
   };
@@ -67,7 +75,7 @@ async function start(doc: Document, over: Partial<RetargetOptions> = {}) {
   await settle();
   return opts;
 }
-const bar = (doc: Document) => doc.querySelector<HTMLElement>(".ph-rt-bar");
+const strip = (doc: Document) => doc.querySelector<HTMLElement>(".ph-rt-bar");
 const button = (doc: Document, name: string) =>
   Array.from(doc.querySelectorAll<HTMLButtonElement>(".ph-rt-bar button")).find((b) => b.textContent === name)!;
 
@@ -78,92 +86,118 @@ afterEach(() => {
   document.querySelectorAll("iframe").forEach((f) => f.remove());
 });
 
-describe("moving a mark onto the new translation", () => {
-  it("shows what was marked above the translation and pre-selects the closest sentence, marking nothing yet", async () => {
-    const doc = makeDoc(true);
-    const o = await start(doc);
-    const b = bar(doc)!;
-    expect(b.closest(".ph-tr")).not.toBeNull();
-    expect(b.closest("[data-ph-overlay]")).not.toBeNull();
-    expect(b.textContent).toContain(LABELS.was);
-    expect(b.textContent).toContain(mark.pieces[0]!.quote);
-    expect(b.textContent).toContain("suggest");
+describe("putting a changed mark on the new translation", () => {
+  it("shows the strip over the translation: label, 取消 確認, what was marked, the handle tip", async () => {
+    const doc = makeDoc();
+    await start(doc);
+    const s = strip(doc)!;
+    expect(doc.querySelector(".ph-tr-inner")!.firstElementChild!.classList.contains("ph-rt")).toBe(true);
+    expect(s.textContent).toContain("方法 · 底線");
+    expect(s.querySelector(".ph-rt-was")!.textContent).toContain("當時標的：機器人學中的較長遠推理可以委託給外部記憶庫");
+    expect(s.querySelector(".ph-rt-tip")!.textContent).toBe(LABELS.strip.tip);
+    expect(button(doc, "確認").disabled).toBe(false);
+  });
+
+  it("chooses the closest clauses, with a handle at each end", async () => {
+    const doc = makeDoc();
+    await start(doc);
     expect(handle!.words()).toBe("雖然機器人較長期的推理可以交給外部記憶體處理");
-    expect(doc.querySelectorAll(".ph-rt-sug").length).toBeGreaterThan(0);
-    expect(o.onCommit).not.toHaveBeenCalled();
+    const hs = doc.querySelectorAll(".ph-rt-hd[data-on]");
+    expect(hs.length).toBe(2);
+    expect(hs[0]!.getAttribute("aria-label")).toBe("標記起點");
   });
 
-  it("steps to the next and previous sentence", async () => {
-    const doc = makeDoc(true);
-    await start(doc);
-    const first = handle!.words();
-    button(doc, "Next sentence").click();
-    expect(handle!.words()).not.toBe(first);
-    button(doc, "Previous sentence").click();
-    expect(handle!.words()).toBe(first);
+  it("starts from the words it is on now (改標別的字)", async () => {
+    const doc = makeDoc();
+    const on: Mark = {
+      ...mark,
+      status: "ok",
+      pieces: [{ quote: mark.pieces[0]!.quote, tr_now: { quote: "外部記憶體", tr_start: 33, tr_end: 38, tr_prefix: "", tr_suffix: "" } }],
+    };
+    await start(doc, { mark: on });
+    expect(handle!.words()).toBe("外部記憶體");
   });
 
-  it("takes words selected in the translation instead", async () => {
-    const doc = makeDoc(true);
-    await start(doc);
-    const text = Array.from(doc.querySelector(".ph-tr-inner")!.childNodes).find((n) => n.nodeType === 3) as Text;
-    const at = NEWTR.indexOf("交給外部記憶體");
-    const r = doc.createRange();
-    r.setStart(text, at);
-    r.setEnd(text, at + 7);
-    doc.getSelection()!.removeAllRanges();
-    doc.getSelection()!.addRange(r);
-    doc.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-    expect(handle!.words()).toBe("交給外部記憶體");
-    expect(bar(doc)!.textContent).toContain("own");
-  });
-
-  it("標在這裡 moves it onto those words: their place and context", async () => {
-    const doc = makeDoc(true);
+  it("確認 saves the chosen words with their place and context, then ends", async () => {
+    const doc = makeDoc();
     const o = await start(doc);
-    button(doc, "Mark here").click();
+    button(doc, "確認").click();
     await settle();
-    const at = NEWTR.indexOf("雖然");
+    const q = "雖然機器人較長期的推理可以交給外部記憶體處理";
+    const at = NEWTR.indexOf(q);
     expect(o.onCommit).toHaveBeenCalledWith({
-      quote: "雖然機器人較長期的推理可以交給外部記憶體處理",
+      quote: q,
       tr_start: at,
-      tr_end: at + 22,
+      tr_end: at + q.length,
       tr_prefix: NEWTR.slice(at - 16, at),
-      tr_suffix: NEWTR.slice(at + 22, at + 38),
+      tr_suffix: NEWTR.slice(at + q.length, at + q.length + 16),
     });
     expect(o.onEnd).toHaveBeenCalledWith("commit");
-    expect(o.close).not.toHaveBeenCalled();
-    expect(bar(doc)?.closest("[data-state]")?.getAttribute("data-state")).toBe("closed");
   });
 
-  it("Cancel or Esc changes nothing and closes a translation it opened", async () => {
-    for (const how of ["button", "escape"] as const) {
-      const doc = makeDoc(true);
-      const box = doc.querySelector<HTMLElement>(".ph-tr")!;
-      const o = await start(doc, { open: vi.fn(() => Promise.resolve({ box, opened: true })) });
-      if (how === "button") button(doc, "Cancel").click();
-      else doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-      expect(o.onCommit).not.toHaveBeenCalled();
-      expect(o.onEnd).toHaveBeenCalledWith("cancel");
-      expect(o.close).toHaveBeenCalledWith(box);
-      expect(doc.querySelectorAll(".ph-rt-sug")).toHaveLength(0);
-      handle = null;
-    }
-  });
-
-  it("a refused move stays open to try again", async () => {
-    const doc = makeDoc(true);
-    const o = await start(doc, { onCommit: vi.fn(() => Promise.resolve(false)) });
-    button(doc, "Mark here").click();
-    await settle();
-    expect(o.onEnd).not.toHaveBeenCalled();
-    expect(bar(doc)).not.toBeNull();
-  });
-
-  it("no translation to move it onto: ends at once", async () => {
-    const doc = makeDoc(false);
-    const o = await start(doc, { open: vi.fn(() => Promise.resolve(null)) });
+  it("取消 and Esc change nothing, and leave the translation on", async () => {
+    const doc = makeDoc();
+    const o = await start(doc);
+    button(doc, "取消").click();
+    expect(o.onCommit).not.toHaveBeenCalled();
     expect(o.onEnd).toHaveBeenCalledWith("cancel");
-    expect(bar(doc)).toBeNull();
+    expect(doc.querySelector(".ph-tr")!.isConnected).toBe(true);
+
+    const doc2 = makeDoc();
+    const o2 = await start(doc2);
+    doc2.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(o2.onCommit).not.toHaveBeenCalled();
+    expect(o2.onEnd).toHaveBeenCalledWith("cancel");
+    expect(doc2.querySelector(".ph-tr")!.hasAttribute("data-ph-tr-leaving")).toBe(false);
+  });
+
+  it("the translation just changed: nothing saved, the yellow line, the newest text, the closest place to the words chosen", async () => {
+    const doc = makeDoc();
+    const refresh = vi.fn((box: HTMLElement) => {
+      box.querySelector(".ph-tr-inner")!.replaceChildren(doc.createTextNode(NEWER));
+      return Promise.resolve(true);
+    });
+    const onCommit = vi.fn().mockResolvedValueOnce("stale").mockResolvedValueOnce("moved");
+    const o = await start(doc, { refresh, onCommit });
+    button(doc, "確認").click();
+    await settle(40);
+    expect(refresh).toHaveBeenCalled();
+    expect(o.onEnd).not.toHaveBeenCalled();
+    expect(doc.querySelector(".ph-rt-stw")!.getAttribute("data-state")).not.toBe("closed");
+    expect(doc.querySelector(".ph-tr-inner")!.firstElementChild!.classList.contains("ph-rt")).toBe(true);
+    expect(handle!.words()).toBe("機器人較長期的推理雖可交由外部記憶庫處理");
+    button(doc, "確認").click();
+    await settle();
+    expect(onCommit).toHaveBeenLastCalledWith(expect.objectContaining({ quote: "機器人較長期的推理雖可交由外部記憶庫處理" }));
+    expect(o.onEnd).toHaveBeenCalledWith("commit");
+  });
+
+  it("ends quietly when there is no translation to put it on", async () => {
+    const doc = makeDoc();
+    const o = await start(doc, { open: vi.fn(() => Promise.resolve(null)) });
+    expect(strip(doc)).toBeNull();
+    expect(o.onEnd).toHaveBeenCalledWith("cancel");
+  });
+
+  it("draws the guess and the handles in layers the reader's lazy layout doesn't clip", async () => {
+    const doc = makeDoc();
+    await start(doc);
+    const layers = Array.from(doc.querySelectorAll<HTMLElement>(".ph-rt-layer"));
+    expect(layers).toHaveLength(2);
+    expect(doc.querySelector(".ph-rt-layer .ph-rt-pre")).not.toBeNull();
+    expect(doc.querySelectorAll(".ph-rt-layer .ph-rt-hd[data-on]")).toHaveLength(2);
+    // The paper puts `content-visibility: auto` on every top-level block:
+    // a 0x0 layer under it paints nothing unless it opts out.
+    expect(doc.getElementById("ph-rt-style")!.textContent).toMatch(/\.ph-rt-layer \{[^}]*content-visibility: visible; contain-intrinsic-size: none;/);
+  });
+
+  it("確認 leaves the translation on", async () => {
+    const doc = makeDoc();
+    const o = await start(doc);
+    button(doc, "確認").click();
+    await settle();
+    expect(o.onEnd).toHaveBeenCalledWith("commit");
+    expect(doc.querySelector(".ph-tr")!.hasAttribute("data-ph-tr-leaving")).toBe(false);
   });
 });
+
