@@ -161,14 +161,27 @@ npm run build     # Vite production build
 
 ## Dev-environment caveats
 
+- **Hot reload is `paperhub.devserver`, not `uvicorn --reload`.** uvicorn
+  0.47's reload never finishes on Windows: it sends `CTRL_C_EVENT` to the old
+  worker and waits for it with no timeout, the worker doesn't end, and the
+  OLD code keeps serving after "Reloading..." with no error (a stale route
+  404s, a backend fix silently isn't live). `scripts/start.ps1` therefore runs
+  `python -m paperhub.devserver --watch src`: `watchfiles.run_process`
+  restarts the server on `.py` changes under `src/`, and its stop is
+  `TerminateProcess` on Windows, so the restart always happens (an in-flight
+  SSE stream is cut). The server is a spawn child calling `uvicorn.run` with
+  no `--reload`, so it runs the Proactor loop `app.py` asks for. `-NoReload`
+  runs plain uvicorn. After a backend change, confirm the restart in the log
+  (a new `Started server process`) before testing against `:8000`.
 - **External MCP daemons are spawned with `subprocess.Popen`, not asyncio**
-  (and via the boot script, not the worker, on the supported path). uvicorn's
-  `use_subprocess` (`reload or workers > 1`) makes its loop factory directly
-  instantiate a `SelectorEventLoop` on Windows — bypassing the
-  `WindowsProactorEventLoopPolicy` set in `app.py` — and `SelectorEventLoop`
-  raises `NotImplementedError` on `asyncio.create_subprocess_exec`. So under
-  the documented `--reload` dev flow, an in-worker asyncio spawn of
-  `open-websearch` always failed silently on Windows. The fix: every
+  (and via the boot script, not the worker, on the supported path). Under the
+  old `uvicorn --reload` flow, uvicorn's `use_subprocess` made its loop
+  factory directly instantiate a `SelectorEventLoop` on Windows — bypassing
+  the `WindowsProactorEventLoopPolicy` set in `app.py` — and
+  `SelectorEventLoop` raises `NotImplementedError` on
+  `asyncio.create_subprocess_exec`, so an in-worker asyncio spawn of
+  `open-websearch` failed silently on Windows. The fix (kept: it is
+  loop-independent and survives restarts): every
   `launch`-declaring MCP server is launched via `paperhub.mcp.launcher.launch_detached`
   (a detached `subprocess.Popen`, loop-independent). `scripts/start.ps1` runs
   `paperhub-mcp-up` (reads `mcp_servers.toml`, launches all `has_launch`
@@ -176,13 +189,11 @@ npm run build     # Vite production build
   bare-`uvicorn` fallback. Spawned daemons are **detach-and-leak** (NOT
   terminated on worker shutdown) so reloads don't re-pay the ~25s npx cold
   start. Skip with `start.ps1 -NoWebSearch`.
-- **uvicorn `--reload` + concurrent `uv sync`**: if you run pytest in one shell
-  while `uvicorn --reload` is active in another, the reload watcher will see
-  uv's atomic-install temp dirs in `.venv/Lib/site-packages/` and trigger a
-  mid-install reload → `ImportError: cannot import name 'Tokenizer' from
-  'tokenizers'`. Mitigation: launch uvicorn with `--reload-dir src` so it
-  only watches the source tree (NOT the venv), or stop the dev server
-  before running tests.
+- **Dev server + concurrent `uv sync`**: a watcher that sees uv's
+  atomic-install temp dirs in `.venv/Lib/site-packages/` restarts mid-install
+  → `ImportError: cannot import name 'Tokenizer' from 'tokenizers'`. The dev
+  server watches `src/` only (NOT the venv), so this needs a custom launch
+  that watches more; otherwise stop the dev server before a `uv sync`.
 
 ## Where things live
 
