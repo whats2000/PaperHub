@@ -1,0 +1,75 @@
+/** Finding the words a quote block stored when its reference is lost (its
+ * mark deleted, its translation changed, its anchor gone): RoboTTT shapes. */
+import { describe, expect, it } from "vitest";
+
+import { findLostQuote, guessSpan } from "./findLostQuote";
+
+// mk_8jugblboyt (deleted) was made on h:30; the paragraph is h:32 now, and
+// was translated again in other words.
+const Q32 =
+  "將快速權重的更新與慢速權重的更新解耦：透過遮蔽所選時間步上的流匹配損失，這些時間步充當純粹的上下文，在不提供模仿目標的情況下更新快速權重。這種靈活性使得模型能夠從異質上下文中學習，例如人類影片示範或機器人自身次優的執行結果。";
+const H30 = "推論 如圖 ⟦0⟧ 所示，從學到的初始化 ⟦1⟧ 開始每次展開，在目前觀測上更新快速權重，並將它們傳播到下一個時間步。";
+const H32 =
+  "將快速權重的更新與慢速權重的更新解耦：透過在選定的時間步上遮罩流匹配損失，這些時間步充當純粹的上下文，在不提供模仿目標的情況下更新快速權重。這種靈活性使模型能夠從異質上下文中學習，例如人類影片示範或機器人自身次優的展開。";
+
+// mk_iftxn65a5m (deleted): its words are still in the old h:19 text, and the
+// paragraph's current translation (h:21) words them differently.
+const QIFT = "為了保留預訓練能力的閘控機制 為了保留預訓練 VLA 模型的知識，由基礎模型權重初始化，並採用學習式的 閘控機制，在訓練開始時使 TTT 的貢獻保持在較小水準。";
+const H21 =
+  "用以保留預訓練能力的閘控 機制為了保留預訓練 VLA 模型學到的知識，由基礎模型的權重初始化，並採用學得的 ⟦0⟧ 閘控機制，在訓練初期使 TTT 的貢獻保持在較小水準。具體而言，對於每個 DiT 層，我們學習 ⟦1⟧（初始化為接近零的 0.001）。";
+
+describe("findLostQuote", () => {
+  it("finds the exact words, in the paragraph named first", () => {
+    const got = findLostQuote({ quote: "流匹配損失" }, [
+      { key: "h:30", text: H30 },
+      { key: "h:32", text: H32 },
+    ]);
+    expect(got).toMatchObject({ key: "h:32", exact: true });
+    expect(H32.slice(got!.span.start, got!.span.end)).toBe("流匹配損失");
+  });
+
+  it("is blind to spacing in the exact words", () => {
+    const got = findLostQuote({ quote: "遮罩 流匹配\n損失" }, [{ key: "h:32", text: H32 }]);
+    expect(got).toMatchObject({ key: "h:32", exact: true });
+    expect(H32.slice(got!.span.start, got!.span.end)).toBe("遮罩流匹配損失");
+  });
+
+  it("re-worded words: the closest run of clauses, in the paragraph that holds it now (h:30 -> h:32)", () => {
+    const got = findLostQuote({ quote: Q32, near: "h:30" }, [
+      { key: "h:30", text: H30 },
+      { key: "h:32", text: H32 },
+    ]);
+    expect(got).toMatchObject({ key: "h:32", exact: false });
+    expect(got!.span).toEqual({ start: 0, end: H32.length });
+  });
+
+  it("a partly re-worded quote gets the matching run, not the whole paragraph (mk_iftxn65a5m at h:21)", () => {
+    const got = findLostQuote({ quote: QIFT, near: "h:19" }, [{ key: "h:21", text: H21 }]);
+    expect(got?.key).toBe("h:21");
+    const words = H21.slice(got!.span.start, got!.span.end);
+    expect(words.startsWith("用以保留預訓練能力")).toBe(true);
+    expect(words.endsWith("保持在較小水準。")).toBe(true);
+    expect(words).not.toContain("具體而言");
+  });
+
+  it("nothing close enough: null", () => {
+    expect(findLostQuote({ quote: "完全不相干的一句話" }, [{ key: "h:30", text: H30 }])).toBeNull();
+    expect(findLostQuote({ quote: "" }, [{ key: "h:30", text: H30 }])).toBeNull();
+  });
+
+  it("of equal matches, the paragraph nearest the old number wins", () => {
+    const got = findLostQuote({ quote: "同一句話", near: "h:10" }, [
+      { key: "h:2", text: "同一句話" },
+      { key: "h:11", text: "同一句話" },
+    ]);
+    expect(got?.key).toBe("h:11");
+  });
+});
+
+describe("guessSpan", () => {
+  it("exact words, a close run, or nothing", () => {
+    expect(guessSpan("流匹配損失", H32)).toEqual({ start: H32.indexOf("流匹配損失"), end: H32.indexOf("流匹配損失") + 5 });
+    expect(guessSpan(Q32, H32)).toEqual({ start: 0, end: H32.length });
+    expect(guessSpan("完全不相干的一句話", H30)).toBeNull();
+  });
+});
