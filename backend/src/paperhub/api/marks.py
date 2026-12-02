@@ -76,6 +76,11 @@ class TranslationWords(BaseModel):
     # 復原 of a move: words no longer in the translation put the mark back
     # on its own words instead of being refused.
     undo: bool = False
+    # A quote block whose mark was deleted: the mark comes back on that live
+    # block (which shows it) and goes on ``now`` in one step ...
+    revive_on: str | None = None
+    # ... and the undo of that deletes it again on its old block id.
+    delete_onto: str | None = None
 
 
 class ColorPatch(BaseModel):
@@ -181,7 +186,14 @@ async def move_translation_words(mark_id: str, body: TranslationWords) -> dict[s
     translation (``now``), or back (null). The quote it keeps is the one
     the user marked."""
     async with _db() as conn:
-        return _out(await retarget_mark(conn, mark_id, body.now, undo=body.undo))
+        before = await marks_store._get(conn, mark_id) if body.revive_on else None
+        out = _out(await retarget_mark(conn, mark_id, body.now, undo=body.undo,
+                                       revive_on=body.revive_on,
+                                       delete_onto=body.delete_onto))
+        if before is not None:
+            # The block id it had while deleted: its undo deletes it there again.
+            out["revived_from"] = before["block_id"]
+        return out
 
 
 @router.delete("/{mark_id}", response_model=ApplyResult)

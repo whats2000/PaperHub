@@ -237,3 +237,11 @@ async def test_moving_a_translation_mark_via_api(client: AsyncClient, tmp_path: 
     back = await client.put(f"/marks/{mark['id']}/translation-words", json={"now": None})
     assert back.status_code == 200 and back.json()["status"] == "translation_changed"
     assert (await client.put("/marks/mk_nope/translation-words", json={"now": None})).status_code == 404
+    # Deleted, its block still shown elsewhere: revive_on a block that does
+    # not show it is refused; the undo field is accepted.
+    await client.delete(f"/marks/{mark['id']}")
+    refused = await client.put(f"/marks/{mark['id']}/translation-words",
+                               json={"now": now, "revive_on": "b_nope"})
+    assert refused.status_code == 422
+    gone = await client.put(f"/marks/{mark['id']}/translation-words", json={"now": now})
+    assert gone.status_code == 409

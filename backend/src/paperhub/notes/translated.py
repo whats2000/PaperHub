@@ -39,9 +39,11 @@ A changed mark can be moved onto words of the new translation
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -259,6 +261,10 @@ def judged_words(p: dict[str, Any]) -> str | None:
 
 
 _NOW_KEYS = ("quote", "tr_start", "tr_end", "tr_prefix", "tr_suffix")
+# Optional ``via`` of the new words: put back from a lost reference (its
+# mark deleted or its anchor gone) rather than moved off a changed
+# translation; the note then says "now on" instead of "new translation".
+_VIA_LOST = "lost"
 
 
 def _moved(pieces: list[dict[str, Any]], now: dict[str, Any] | None,
@@ -276,6 +282,8 @@ def _moved(pieces: list[dict[str, Any]], now: dict[str, Any] | None,
             continue
         if first:
             p["tr_now"] = {**{k: now[k] for k in _NOW_KEYS}, "hash": made_from}
+            if now.get("via") == _VIA_LOST:
+                p["tr_now"]["via"] = _VIA_LOST
             first = False
         else:
             p["tr_folded"] = True
@@ -284,7 +292,8 @@ def _moved(pieces: list[dict[str, Any]], now: dict[str, Any] | None,
 
 async def retarget_mark(conn: aiosqlite.Connection, mark_id: str,
                         now: dict[str, Any] | None, *,
-                        undo: bool = False) -> dict[str, Any]:
+                        undo: bool = False, revive_on: str | None = None,
+                        delete_onto: str | None = None) -> dict[str, Any]:
     """Moves a mark made on a translation onto words of the paragraph's
     current translation (``now``: quote, tr_start, tr_end, tr_prefix,
     tr_suffix), or back to its own words (None: drawn on the original again
@@ -298,15 +307,38 @@ async def retarget_mark(conn: aiosqlite.Connection, mark_id: str,
     ``undo`` (復原 of a move): words that are no longer in the translation
     (it was translated again since), or no translation cached, are not an
     error: the mark goes back to its own words, as gone as they are. Words
-    still there are pinned to the current translation."""
+    still there are pinned to the current translation.
+
+    ``revive_on`` (a quote block whose mark was deleted): the mark comes
+    back on that live block, which must show it, and goes on ``now`` in the
+    same step. ``delete_onto`` (the undo of that): after the move the mark
+    is deleted again on its old block id; no block is touched either way."""
     if now is not None:
         missing = [k for k in _NOW_KEYS if k not in now]
         if missing or not isinstance(now.get("quote"), str) or not now["quote"].strip():
             raise MarkInputError(f"the new words need {', '.join(_NOW_KEYS)}")
+        if now.get("via", _VIA_LOST) != _VIA_LOST:
+            raise MarkInputError(f"via can only be {_VIA_LOST!r}")
     async with tx(conn):
         m = await _get(conn, mark_id)
         if not m["lang"] or not m["source_ref"]:
             raise MarkInputError(f"mark {mark_id} was not made on a translation")
+        if revive_on is not None:
+            if m["deleted_at"] is None:
+                # Back already (the editor's undo, another tab): its undo
+                # must not delete it, so the caller looks again.
+                raise MarkConflict(f"mark {mark_id} is not deleted")
+            async with conn.execute(
+                "SELECT payload_json FROM note_blocks WHERE id = ? AND deleted_at IS NULL",
+                (revive_on,),
+            ) as cur:
+                row = await cur.fetchone()
+            shows = row is not None and (json.loads(row[0]).get("props") or {}).get("markId") == mark_id
+            if not shows:
+                raise MarkInputError(f"block {revive_on} does not show mark {mark_id}")
+            await write_row(conn, "UPDATE note_marks SET deleted_at = NULL, block_id = ? WHERE id = ?",
+                            (revive_on, mark_id))
+            m["deleted_at"], m["block_id"] = None, revive_on
         if m["deleted_at"] is not None:
             raise MarkConflict(f"mark {mark_id} is deleted")
         check = TranslationCheck(conn, m["paper_content_id"])
@@ -332,6 +364,9 @@ async def retarget_mark(conn: aiosqlite.Connection, mark_id: str,
         await save_pieces(conn, m)
         await save_status(conn, m, status,
                           "Mark moved onto the translation" if now else "Mark back on the original")
+        if delete_onto is not None:
+            await write_row(conn, "UPDATE note_marks SET deleted_at = ?, block_id = ? WHERE id = ?",
+                            (datetime.now(UTC).isoformat(), delete_onto, mark_id))
         return await _get(conn, mark_id)
 
 

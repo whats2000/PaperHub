@@ -185,3 +185,61 @@ async def test_undo_with_no_translation_cached_ends_on_the_original(conn, tmp_pa
     out = await retarget_mark(conn, m["id"], NOW, undo=True)
     assert "tr_now" not in out["pieces"][0]
     assert out["status"] == "translation_changed"
+
+
+# A quote block whose mark is deleted (live: RoboTTT 4bc5af91 -> mk_8jugblboyt):
+# 確認 brings the mark back on that block and on the new words, in one step;
+# its undo deletes it again exactly as it was, leaving every block alone.
+
+async def _deleted_with_a_live_block(conn, tmp_path):
+    from paperhub.notes.ops import BlockIn, Op, apply_ops
+    from paperhub.notes.store import get_note
+
+    m = await _changed_mark(conn, tmp_path)
+    lm, b = await _block(conn, m)
+    await delete_mark(conn, m["id"])
+    note = await get_note(conn, lm["note_id"])
+    res = await apply_ops(conn, note.id, base_revision=note.revision, actor="user",
+                          ops=[Op(op="insert", after=None,
+                                  block=BlockIn(type="paperQuote", props=b.props))])
+    return m, lm, res.applied[0]
+
+
+async def test_a_deleted_mark_comes_back_on_its_live_block_and_new_words(conn, tmp_path):
+    m, before, live = await _deleted_with_a_live_block(conn, tmp_path)
+    out = await retarget_mark(conn, m["id"], NOW, revive_on=live)
+    assert (out["deleted_at"], out["block_id"], out["status"]) == (None, live, "ok")
+    assert out["pieces"][0]["quote"] == "貓坐著"
+    assert out["pieces"][0]["tr_now"]["quote"] == "那隻貓"
+    [b] = [b for b in await list_blocks(conn, before["note_id"]) if b.id == live]
+    assert b.props["markId"] == m["id"]
+    blocks = [x.id for x in await list_blocks(conn, before["note_id"])]
+
+    back = await retarget_mark(conn, m["id"], None, undo=True, delete_onto=m["block_id"])
+    assert back["deleted_at"] is not None and back["block_id"] == m["block_id"]
+    assert back["status"] == "translation_changed"
+    assert all("tr_now" not in p for p in back["pieces"])
+    assert [x.id for x in await list_blocks(conn, before["note_id"])] == blocks
+
+
+async def test_reviving_on_a_block_that_does_not_show_it_is_refused(conn, tmp_path):
+    m, _, _ = await _deleted_with_a_live_block(conn, tmp_path)
+    with pytest.raises(MarkInputError):
+        await retarget_mark(conn, m["id"], NOW, revive_on="b_nope")
+    with pytest.raises(MarkConflict):
+        await retarget_mark(conn, m["id"], NOW)
+
+
+async def test_words_put_back_from_a_lost_reference_say_so(conn, tmp_path):
+    m, _, live = await _deleted_with_a_live_block(conn, tmp_path)
+    out = await retarget_mark(conn, m["id"], {**NOW, "via": "lost"}, revive_on=live)
+    assert out["pieces"][0]["tr_now"]["via"] == "lost"
+    with pytest.raises(MarkInputError):
+        await retarget_mark(conn, m["id"], {**NOW, "via": "other"})
+
+
+async def test_reviving_a_mark_that_is_back_already_is_a_conflict(conn, tmp_path):
+    m, _, live = await _deleted_with_a_live_block(conn, tmp_path)
+    await retarget_mark(conn, m["id"], NOW, revive_on=live)
+    with pytest.raises(MarkConflict):
+        await retarget_mark(conn, m["id"], NOW, revive_on=live)
