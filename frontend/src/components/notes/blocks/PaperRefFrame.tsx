@@ -98,6 +98,16 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
   const moved = props.lang && words === "there" && mark ? movedWords(mark) : null;
   const nowWords = moved !== null && mark && same(moved, markedQuote(mark)) ? null : moved;
   const nowKind = mark?.pieces.some((p) => p.tr_now?.via === "lost") ? "paper" : "tr";
+  // A mark on the paper's own words put back from a lost reference: where
+  // it is now, when that is not what its block keeps.
+  const ownNow = useMemo(() => {
+    if (props.lang || !mark) return null;
+    const live = mark.pieces.filter((p) => !p.erased && !p.removed);
+    const kept = live.find((p) => typeof p.marked === "string")?.marked;
+    if (kept === undefined) return null;
+    const now = live.map((p) => p.quote).join("");
+    return same(now, kept) ? null : now;
+  }, [props.lang, mark]);
   // Its mark is not on the paper any more (deleted): this block keeps its words.
   const deleted = gone && paperId !== null && props.markId !== "";
   // The mark as stored (its paragraph key moves with the paper; this
@@ -234,7 +244,11 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
         </div>
       )}
       {children}
-      {props.lang && <TrNowLine words={nowWords} kind={nowKind} testId={`translation-now-${blockId}`} />}
+      <TrNowLine
+        words={props.lang ? nowWords : ownNow}
+        kind={props.lang ? nowKind : "paper"}
+        testId={`translation-now-${blockId}`}
+      />
       <RefFooter
         blockId={blockId}
         props={props}

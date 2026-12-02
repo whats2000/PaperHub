@@ -484,3 +484,20 @@ describe("a quote block whose original reference is lost (board item ref-lost)",
     expect(screen.getByTestId("translation-now-b1")).toHaveTextContent("Now on: “代理的姿勢”");
   });
 });
+
+describe("a mark on the paper's own words put back from a lost reference", () => {
+  const own = { kind: "text", color: "blue", quote: "agent pose", pieces: JSON.stringify([{ quote: "agent pose" }]) };
+  const base = { id: "mk_1", paper_content_id: 3, lang: null, view: "html", deleted_at: null, note_id: 1, status: "ok" } as unknown as Mark;
+  afterEach(() => useMarksStore.setState({ marksByPaper: {} }));
+
+  it("says where it is now only when that is not what the block keeps", () => {
+    useMarksStore.setState({ marksByPaper: { 3: [{ ...base, pieces: [{ quote: "agent pose", marked: "agent pose", via: "lost" }] }] } });
+    const { unmount } = inNote(<PaperQuoteView id="b1" props={props(own)} />);
+    expect(screen.queryByTestId("translation-now-b1")).toBeNull();
+    unmount();
+    useMarksStore.setState({ marksByPaper: { 3: [{ ...base, pieces: [{ quote: "the agent's pose", marked: "agent pose", via: "lost" }] }] } });
+    inNote(<PaperQuoteView id="b1" props={props(own)} />);
+    expect(screen.getByTestId("translation-now-b1")).toHaveTextContent("Now on: “the agent's pose”");
+    expect(screen.getByText("agent pose")).toBeTruthy();
+  });
+});
