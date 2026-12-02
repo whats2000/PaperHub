@@ -11,14 +11,15 @@
  * outside or the close button closes it: it shrinks back toward the mark. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, ChevronRight, Languages, NotebookPen, PanelRightOpen, Trash2, X } from "lucide-react";
+import { ChevronRight, Languages, NotebookPen, PanelRightOpen, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { MarkStylePill } from "@/components/canvas/MarkStylePill";
 import { TrChangedNotice, TrMovedNotice } from "@/components/canvas/TrMoveNotice";
 import { NoteEditor } from "@/components/notes/NoteEditor";
 import { TranslationKept } from "@/components/notes/TranslationChanged";
-import { langShort, sameName, sectionLabel } from "@/components/notes/blocks/markProps";
+import { langShort, sameName, sectionLabel, whereLabel } from "@/components/notes/blocks/markProps";
+import { SourceChip } from "@/components/notes/blocks/PaperRefFrame";
 import { partsOfNote, type Part } from "@/components/notes/parts";
 import { readLook, useWordsState } from "@/hooks/useMarkLook";
 import { usePresence } from "@/hooks/usePresence";
@@ -419,6 +420,23 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
   const noteName = t("markDest.noteName", { defaultValue: "{{title}} note", title: shortTitle(paperTitle) });
   const heading = elsewhere ? t("noteCard.filedIn", { defaultValue: "Filed in {{note}}", note: noteName }) : paperTitle;
   const fullTitle = [heading, where].filter(Boolean).join(" ");
+  // Its source chip's words, as its reference block's chip says them.
+  const ownSource =
+    [
+      paperTitle,
+      mark
+        ? whereLabel(
+            {
+              section: mark.section_key ?? undefined,
+              page: mark.pieces.find((p) => typeof p.page === "number")?.page,
+            },
+            t,
+            paperTitle,
+          )
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" · ") || t("notes:ref.thePaper", "The paper");
 
   const folded = (part: Part<NoteBlock>, i: number) => {
     const n = part.blocks.filter((b) => b.type !== "section").length;
@@ -530,19 +548,16 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
           <div className="min-h-0 overflow-hidden">
             <p
               data-testid="note-card-offscreen"
-              className="mx-2.5 mb-1.5 flex items-center gap-2 rounded-md border border-dashed border-border px-2 py-1 text-xs text-muted-foreground"
+              className="mx-2.5 mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-dashed border-border px-2 py-1 text-xs text-muted-foreground"
             >
               <span>{t("noteCard.offScreen", "The mark is off screen")}</span>
-              <span aria-hidden>·</span>
-              <button
-                type="button"
+              {/* The same source chip as its references (board item card-align). */}
+              <SourceChip
+                label={ownSource}
                 tabIndex={unplaced ? 0 : -1}
-                onClick={() => jumpToMark(paperId, markId)}
-                className="inline-flex items-center gap-0.5 rounded px-1 text-foreground transition-colors hover:bg-accent"
-              >
-                {t("noteCard.show", "Show")}
-                <ArrowUpRight className="size-3" aria-hidden />
-              </button>
+                className="min-w-0"
+                onOpen={() => jumpToMark(paperId, markId)}
+              />
             </p>
           </div>
         </div>

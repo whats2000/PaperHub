@@ -270,19 +270,32 @@ describe("Turn into inline citation, shown on hover", () => {
     return { button: screen.getByRole("button", { name: "Turn into inline citation" }), turnIntoCite };
   };
 
-  it("takes no room in the header: it hangs from the row's zero-width spacer, at its end", () => {
-    for (const card of [null, { markId: "mk_1", onJump: vi.fn() }, { markId: "other", onJump: vi.fn() }]) {
+  it("in the notes pane, takes no room in the header: it hangs from the row's zero-width spacer, at its end", () => {
+    const { button } = view(null);
+    const row = screen.getByTestId("paper-ref-b1").firstElementChild!;
+    const layer = button.parentElement!;
+    expect(layer.className).toContain("absolute");
+    const spacer = layer.parentElement!;
+    expect(spacer.parentElement).toBe(row);
+    expect([...spacer.classList]).toEqual(expect.arrayContaining(["relative", "ml-auto", "-mr-1", "h-4"]));
+    expect(spacer.children).toHaveLength(1);
+  });
+
+  it("in the note card, keeps its own room at the end of the first line, over no words (board item card-align)", () => {
+    for (const card of [{ markId: "mk_1", onJump: vi.fn() }, { markId: "other", onJump: vi.fn() }]) {
       const { button } = view(card);
       const row = screen.getByTestId("paper-ref-b1").firstElementChild!;
-      const layer = button.parentElement!;
-      expect(layer.className).toContain("absolute");
-      const spacer = layer.parentElement!;
-      expect(spacer.parentElement).toBe(row);
-      expect([...spacer.classList]).toEqual(expect.arrayContaining(["relative", "ml-auto", "-mr-1", "h-4"]));
-      expect(spacer.children).toHaveLength(1);
-      // Show stays in the row, after it.
-      const show = screen.queryByRole("button", { name: /Show this passage/ });
-      expect(show?.previousElementSibling ?? spacer).toBe(spacer);
+      const act = button.parentElement!;
+      expect(act.parentElement).toBe(row);
+      expect(act).toHaveAttribute("data-head-act");
+      expect(act.className).not.toContain("absolute");
+      expect([...act.classList]).toEqual(expect.arrayContaining(["ml-auto", "opacity-0", "group-hover/ref:opacity-100"]));
+      // Crowded, two lines: the action on the first, where it is on the second.
+      expect(row.className).toContain("data-[two]:[&>[data-head-act]]:order-2");
+      expect(row.className).toContain("data-[two]:[&>[data-head-where]]:basis-full");
+      // No Show jumper any more: the source chip, as in the pane.
+      expect(screen.queryByRole("button", { name: /Show this passage/ })).toBeNull();
+      expect(screen.getByRole("button", { name: /Open in the paper/ })).toBeTruthy();
       cleanup();
     }
   });
@@ -315,10 +328,11 @@ describe("the quote caption", () => {
     const row = screen.getByTestId("paper-ref-b1").firstElementChild!;
     expect(row.textContent.replace(/\u2060/g, "")).toBe(text);
     const count = screen.getByText("2 pieces");
-    expect(count.parentElement).toBe(row);
+    expect(count.parentElement!.closest("[data-ref-head]")).toBe(row);
     expect(count.textContent).toBe("2 pieces");
     // Never alone at the start of a line inside the section's own lines.
-    const before = count.previousElementSibling!;
+    // (Its group is `display: contents` in the pane: the one before it then.)
+    const before = count.previousElementSibling ?? count.parentElement!.previousElementSibling!;
     expect(before.textContent.endsWith("· ")).toBe(true);
   });
 

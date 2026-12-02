@@ -12,9 +12,9 @@
  * meanwhile. Once it is there, the box folds away, the block flashes, its
  * source link takes the focus, and a grey line under what was marked says
  * which words of the new translation it is on. */
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, FileText, Languages, Quote, Unlink } from "lucide-react";
+import { FileText, Languages, Quote, Unlink } from "lucide-react";
 
 import { MarkStylePill } from "@/components/canvas/MarkStylePill";
 import { TrChangedNotice, TrNowLine } from "@/components/canvas/TrMoveNotice";
@@ -71,7 +71,23 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
   const hovered = useMarkNavStore((s) => !card && !!props.markId && s.hovered === props.markId);
   // The card's clicked reference, or (the pane) the mark under the pointer.
   const target = card ? !!props.markId && card.markId === props.markId : hovered;
-  const jumper = card && props.markId && !target ? card : null;
+  // Crowded in the note card: the tag line on two lines.
+  const headRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const head = headRef.current;
+    if (!card || !head) return;
+    const fit = () => {
+      delete head.dataset.two;
+      const what = head.querySelector("[data-head-what]")?.getBoundingClientRect().top ?? 0;
+      const rest = [...head.querySelectorAll("[data-head-where], [data-head-act]")];
+      if (rest.some((el) => el.getBoundingClientRect().top > what + 4)) head.dataset.two = "";
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(fit);
+    ro.observe(head);
+    return () => ro.disconnect();
+  }, [card]);
   // The note card says it itself for the mark it is for.
   const words = useWordsState(props.markId, props.translationChanged);
   const notice = card && target ? "there" : words;
@@ -128,88 +144,96 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
       )}
       style={{ ["--mc" as string]: bar }}
     >
-      <div className="flex flex-wrap items-center gap-1 font-sans text-[10.5px] leading-4 text-muted-foreground">
-        {icon}
-        {restylable ? (
-          <>
-            <span className="shrink-0">{`${label} · `}</span>
-            {/* The dot stays with the pill: where the section wraps to a line
-                of its own, that line starts with its name. The margin takes
-                back the row's gap (the dot's own space is the gap). */}
-            <span className="inline-flex shrink-0 items-center gap-1">
-              <MarkStylePill markId={props.markId} look={look} at={card ? "card-note" : "pane"} blockId={blockId} />
-              {(where || several) && (
-                <>
-                  {" "}
-                  <span className="-mr-1 whitespace-pre">{"· "}</span>
-                </>
-              )}
-            </span>
-            {where && (
-              <span className="min-w-0">
-                {where}
-                {piecesDot}
+      <div
+        ref={headRef}
+        data-ref-head=""
+        className={cn(
+          "flex flex-wrap items-center gap-1 font-sans text-[10.5px] leading-4 text-muted-foreground",
+          // The note card: "From the paper · pill" and where it is; crowded,
+          // on two lines with the hover action on the first, in its own room.
+          card && "data-[two]:[&>[data-head-act]]:order-2 data-[two]:[&>[data-head-where]]:order-3 data-[two]:[&>[data-head-where]]:basis-full",
+        )}
+      >
+        <span data-head-what="" className={card ? "order-1 inline-flex min-w-0 flex-wrap items-center gap-1" : "contents"}>
+          {icon}
+          {restylable ? (
+            <>
+              <span className="shrink-0">{`${label} · `}</span>
+              {/* The dot stays with the pill: where the section wraps to a line
+                  of its own, that line starts with its name. The margin takes
+                  back the row's gap (the dot's own space is the gap). */}
+              <span className="inline-flex shrink-0 items-center gap-1">
+                <MarkStylePill markId={props.markId} look={look} at={card ? "card-note" : "pane"} blockId={blockId} />
+                {!card && (where || several) && (
+                  <>
+                    {" "}
+                    <span className="-mr-1 whitespace-pre">{"· "}</span>
+                  </>
+                )}
               </span>
-            )}
-          </>
-        ) : (
-          <span>
-            {tag}
-            {piecesDot}
-          </span>
-        )}
-        {several && <span>{t("notes:ref.pieces", "{{count}} pieces", { count: pieces.length })}</span>}
-        {props.lang && (
-          <span
-            className="ml-1 inline-flex items-center gap-0.5 rounded border border-border px-1"
-            title={t("notes:ref.translatedTitle", "Marked on the {{lang}} translation", {
-              lang: langShort(props.lang),
-            })}
-          >
-            <b className="font-semibold">文</b>{" "}
-            {t("notes:ref.translated", "Translated · {{lang}}", { lang: langShort(props.lang) })}
-          </span>
-        )}
-        {tagExtra}
-        {/* [user, 2026-11-21] Hover: the other form of the same mark. Unseen
-            until then, so it takes no room: it hangs from the zero-width
-            spacer at the row's end (the margin takes back its gap, so the
-            spacer never wraps). With no room there it covers what is under
-            it and moves nothing, on the block's own background. */}
-        <span className="relative -mr-1 ml-auto h-4">
-          {turnIntoCite && props.kind === "text" && props.markId && (
-            <span
-              className="absolute top-0 right-1 flex rounded opacity-0 transition-[opacity,background-color] duration-150 group-hover/ref:opacity-100 has-[:focus-visible]:opacity-100 motion-reduce:transition-none"
-              style={{
-                backgroundColor: target
-                  ? "color-mix(in srgb, var(--mc) 16%, var(--note-table-surface, var(--background)))"
-                  : "var(--note-table-surface, var(--background))",
-              }}
-            >
-              <button
-                type="button"
-                className="inline-flex items-center gap-0.5 rounded px-1 whitespace-nowrap text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground motion-reduce:transition-none"
-                title={t("notes:ref.toCiteHint", "Cite it at the end of the line above instead")}
-                aria-label={t("notes:ref.toCite", "Turn into inline citation")}
-                onClick={() => turnIntoCite(blockId, props.markId)}
-              >
-                <Quote className="size-3" aria-hidden />
-                {t("notes:ref.toCiteShort", "Inline citation")}
-              </button>
+            </>
+          ) : (
+            <span>
+              {card ? [label, colorName].filter(Boolean).join(" · ") : tag}
+              {!card && piecesDot}
             </span>
           )}
         </span>
-        {jumper && (
-          <button
-            type="button"
-            className="inline-flex items-center gap-0.5 rounded px-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            title={t("notes:noteCard.showHint", "Show this passage in the paper")}
-            aria-label={t("notes:noteCard.showNamed", "Show this passage in the paper: {{where}}", { where: tag })}
-            onClick={() => jumper.onJump(props.markId)}
-          >
-            {t("notes:noteCard.show", "Show")}
-            <ArrowUpRight className="size-3" aria-hidden />
-          </button>
+        <span data-head-where="" className={card ? "order-2 inline-flex min-w-0 flex-wrap items-center gap-1" : "contents"}>
+          {card && (where || several) && <span className="whitespace-pre">{"· "}</span>}
+          {where && (restylable || card) && (
+            <span className="min-w-0">
+              {where}
+              {piecesDot}
+            </span>
+          )}
+          {several && <span>{t("notes:ref.pieces", "{{count}} pieces", { count: pieces.length })}</span>}
+          {props.lang && (
+            <span
+              className="ml-1 inline-flex items-center gap-0.5 rounded border border-border px-1"
+              title={t("notes:ref.translatedTitle", "Marked on the {{lang}} translation", {
+                lang: langShort(props.lang),
+              })}
+            >
+              <b className="font-semibold">文</b>{" "}
+              {t("notes:ref.translated", "Translated · {{lang}}", { lang: langShort(props.lang) })}
+            </span>
+          )}
+          {tagExtra}
+        </span>
+        {card ? (
+          // The note card: the hover action keeps its own room at the end of
+          // the first line and never covers words (board item card-align).
+          turnIntoCite &&
+          props.kind === "text" &&
+          props.markId && (
+            <span
+              data-head-act=""
+              className="order-3 ml-auto flex rounded opacity-0 transition-opacity duration-150 group-hover/ref:opacity-100 has-[:focus-visible]:opacity-100 motion-reduce:transition-none"
+            >
+              <CiteButton onClick={() => turnIntoCite(blockId, props.markId)} />
+            </span>
+          )
+        ) : (
+          /* [user, 2026-11-21] Hover: the other form of the same mark. Unseen
+             until then, so it takes no room: it hangs from the zero-width
+             spacer at the row's end (the margin takes back its gap, so the
+             spacer never wraps). With no room there it covers what is under
+             it and moves nothing, on the block's own background. */
+          <span className="relative -mr-1 ml-auto h-4">
+            {turnIntoCite && props.kind === "text" && props.markId && (
+              <span
+                className="absolute top-0 right-1 flex rounded opacity-0 transition-[opacity,background-color] duration-150 group-hover/ref:opacity-100 has-[:focus-visible]:opacity-100 motion-reduce:transition-none"
+                style={{
+                  backgroundColor: target
+                    ? "color-mix(in srgb, var(--mc) 16%, var(--note-table-surface, var(--background)))"
+                    : "var(--note-table-surface, var(--background))",
+                }}
+              >
+                <CiteButton onClick={() => turnIntoCite(blockId, props.markId)} />
+              </span>
+            )}
+          </span>
         )}
       </div>
       {/* Lost however it was (deleted, its translation changed, its anchor
@@ -281,7 +305,6 @@ function RefFooter({
   const [open, setOpen] = useState(false);
   const origId = useId();
   const label = [paperTitle, where].filter(Boolean).join(" · ") || t("notes:ref.thePaper", "The paper");
-  const openLabel = t("notes:ref.openInPaper", "Open in the paper");
   // The reader at the mark (scrolled to it, flashed) (the tabs go back);
   // a reference whose mark is gone opens the paper.
   const sourceRef = useRef<HTMLButtonElement>(null);
@@ -291,6 +314,11 @@ function RefFooter({
   const openSource = (pid: number, from: HTMLElement) => {
     if (gone && props.markId) {
       onMove(from);
+      return;
+    }
+    // The note card is beside the paper: there, the card's own jump.
+    if (card && props.markId) {
+      card.onJump(props.markId);
       return;
     }
     const opened = props.markId
@@ -304,23 +332,10 @@ function RefFooter({
   return (
     <>
       <div className="mt-0.5 flex flex-wrap items-center gap-1">
-        {/* The card is beside the paper already: its references jump instead. */}
-        {paperContentId !== null && !card && (
-          <button
-            ref={sourceRef}
-            data-ref-action="source"
-            type="button"
-            className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-background px-2 font-sans text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-            aria-label={t("notes:ref.openInPaperNamed", "Open in the paper: {{where}}", { where: label })}
-            title={openLabel}
-            {...truncatedTitle(label, openLabel)}
-            onClick={(e) => openSource(paperContentId, e.currentTarget)}
-          >
-            <FileText className="size-3 shrink-0" aria-hidden />
-            <span data-truncate className="min-w-0 truncate">
-              {label}
-            </span>
-          </button>
+        {/* The same source chip in the note card and the pane (the card's
+            jump keeps the card open: board item card-align). */}
+        {paperContentId !== null && (
+          <SourceChip ref={sourceRef} label={label} onOpen={(from) => openSource(paperContentId, from)} />
         )}
         {props.lang && props.orig && (
           <button
@@ -405,4 +420,53 @@ function markFromBlock(props: MarkProps, blockId: string, paperId: number, noteI
     deleted_at: "lost",
     note_id: noteId,
   };
+}
+
+/** The source chip: "📄 paper · § section", 11 px, full radius, its label
+ * cut short with the whole of it on hover. The pane's and the note card's
+ * references, and the card's "the mark is off screen" line, use this one. */
+export const SourceChip = forwardRef<
+  HTMLButtonElement,
+  { label: string; onOpen: (from: HTMLElement) => void; tabIndex?: number; className?: string }
+>(function SourceChip({ label, onOpen, tabIndex, className }, ref) {
+  const { t } = useTranslation();
+  const openLabel = t("notes:ref.openInPaper", "Open in the paper");
+  return (
+    <button
+      ref={ref}
+      data-ref-action="source"
+      type="button"
+      tabIndex={tabIndex}
+      className={cn(
+        "inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-background px-2 font-sans text-[11px] text-muted-foreground transition-colors hover:text-foreground",
+        className,
+      )}
+      aria-label={t("notes:ref.openInPaperNamed", "Open in the paper: {{where}}", { where: label })}
+      title={openLabel}
+      {...truncatedTitle(label, openLabel)}
+      onClick={(e) => onOpen(e.currentTarget)}
+    >
+      <FileText className="size-3 shrink-0" aria-hidden />
+      <span data-truncate className="min-w-0 truncate">
+        {label}
+      </span>
+    </button>
+  );
+});
+
+/** Turn into inline citation (the other form of the same mark). */
+function CiteButton({ onClick }: { onClick: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center gap-0.5 rounded px-1 whitespace-nowrap text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground motion-reduce:transition-none"
+      title={t("notes:ref.toCiteHint", "Cite it at the end of the line above instead")}
+      aria-label={t("notes:ref.toCite", "Turn into inline citation")}
+      onClick={onClick}
+    >
+      <Quote className="size-3" aria-hidden />
+      {t("notes:ref.toCiteShort", "Inline citation")}
+    </button>
+  );
 }

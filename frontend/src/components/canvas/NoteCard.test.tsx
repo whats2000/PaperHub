@@ -340,18 +340,19 @@ describe("the note card", () => {
     expect(screen.getByTestId("note-card-part-d1")).toHaveTextContent("Note 2 · 3 blocks");
   });
 
-  it("tints only the clicked reference; another reference is a Show jumper that re-points the card", async () => {
+  it("tints only the clicked reference; every reference has the pane's source chip, which jumps and re-points the card", async () => {
     seed();
     await openCard();
     const clicked = await screen.findByTestId("paper-ref-q1");
     const other = screen.getByTestId("paper-ref-q3");
     expect(clicked).toHaveAttribute("data-target", "true");
     expect(other).not.toHaveAttribute("data-target");
-    expect(within(clicked).queryByRole("button", { name: /Show this passage/ })).toBeNull();
-    // A reference in the card has no source chip: it is beside the paper.
-    expect(within(clicked).queryByRole("button", { name: /Open in the paper/ })).toBeNull();
+    // No Show ↗ jumper: the notes pane's source chip, its own mark's too
+    // (board item card-align).
+    expect(screen.queryByRole("button", { name: /Show this passage/ })).toBeNull();
+    expect(within(clicked).getByRole("button", { name: /Open in the paper/ })).toBeTruthy();
     const reveal = vi.spyOn(useTranslationStore.getState(), "requestReveal");
-    fireEvent.click(within(other).getByRole("button", { name: /Show this passage in the paper/ }));
+    fireEvent.click(within(other).getByRole("button", { name: /Open in the paper/ }));
     // The reader shows the passage, then the card re-points.
     await waitFor(() => expect(useTranslationStore.getState().reveal?.markId).toBe("mk_3"));
     act(() => useTranslationStore.getState().revealed(useTranslationStore.getState().reveal!.n));
@@ -591,7 +592,10 @@ describe("the note card, fix round 1", () => {
     await new Promise((r) => setTimeout(r, 1400));
     expect(useMarkNavStore.getState().card?.markId).toBe("mk_3");
     const reveal = vi.spyOn(useTranslationStore.getState(), "requestReveal");
-    fireEvent.click(within(screen.getByTestId("note-card-offscreen")).getByRole("button", { name: /Show/ }));
+    // Its action is the same source chip as its references.
+    const chip = within(screen.getByTestId("note-card-offscreen")).getByRole("button", { name: /Open in the paper/ });
+    expect(chip.className).toContain("rounded-full");
+    fireEvent.click(chip);
     await waitFor(() => expect(reveal).toHaveBeenCalledWith(3, "mk_3", { fallback: true }));
     // Drawn now: it points at it.
     anchorTop.mk_3 = 230;
