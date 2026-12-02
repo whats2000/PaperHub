@@ -292,3 +292,24 @@ async def test_a_mark_whose_paragraph_is_nowhere_stays(conn, tmp_path):
     got = await align_translations(conn, 1, _blocks(h_0="The cat sat down.", h_1="A dog."))
     assert got.marks_moved == []
     assert (await list_marks(conn, 1))[0]["source_ref"] == "h:0"
+
+
+# RoboTTT, 2026-12-02 (deleted mark mk_iftxn65a5m): its paragraph is now
+# h:21, but its old number h:19 still holds a cached translation with its
+# words (h:19 is no paragraph of the paper any more). h:21's translation is
+# worded differently. Moving it there turned an ok mark into
+# translation_changed: a mark is never moved onto a paragraph where it would
+# lose words it still has.
+
+async def test_a_mark_that_would_lose_its_words_by_moving_stays(conn, tmp_path):
+    c = await _paper(conn, tmp_path)
+    await _cache(conn, "h:19", "Gating keeps the pretrained knowledge.", "閘控保留了預訓練的知識。")
+    await _cache(conn, "h:21", "Gating keeps the pretrained knowledge .", "閘控機制保存預訓練模型的知識。")
+    m = await _mark(conn, c, "h:19", "閘控保留了預訓練的知識",
+                    orig="Gating keeps the pretrained knowledge.")
+    got = await align_translations(conn, 1, _blocks(
+        h_20="Computation flow.", h_21="Gating keeps the pretrained knowledge ."))
+    assert got.marks_moved == [] and got.marks_changed == []
+    [now] = await list_marks(conn, 1)
+    assert (now["source_ref"], now["status"]) == ("h:19", "ok")
+    assert m["status"] == "ok"

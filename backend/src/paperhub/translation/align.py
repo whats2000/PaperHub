@@ -15,10 +15,12 @@ judges its marks as before).
 A mark also keeps its paragraph's own text (``orig``). One whose number names
 another paragraph (renumbered before its rows could follow it: they were
 translated again under the new numbers) goes back to the paragraph with its
-text, and is judged there.
+text, and is judged there; but a mark whose words are still found where it
+is (its old number's cached translation) is never moved to lose them.
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import re
@@ -228,17 +230,25 @@ async def _rehome_marks(
         home = home_of(orig, key, paper)
         if home is None:
             continue
+        before = m["status"]
+        there = copy.deepcopy(m)
+        _follow(there, key, home)
+        status = before
+        if before in ("ok", "partly_lost", CHANGED):
+            base = "partly_lost" if any(p.get("lost") for p in m["pieces"]) else "ok"
+            status = await check.status(there, base)
+            # Its words still found where it is (its number's cached
+            # translation): moving it would lose them.
+            if status == CHANGED and await check.status(m, base) != CHANGED:
+                continue
         moved.append(m["id"])
         if not write:
             continue
-        _follow(m, key, home)
+        m = there
         await write_row(
             conn, "UPDATE note_marks SET source_ref = ?, pieces_json = ? WHERE id = ?",
             (m["source_ref"], json.dumps(m["pieces"], ensure_ascii=False), m["id"]))
-        before = m["status"]
-        if before in ("ok", "partly_lost", CHANGED):
-            base = "partly_lost" if any(p.get("lost") for p in m["pieces"]) else "ok"
-            m["status"] = await check.status(m, base)
+        m["status"] = status
         if m["status"] != before:
             await save_status(conn, m, m["status"], "Translation found"
                               if m["status"] != CHANGED else "Translation changed")
