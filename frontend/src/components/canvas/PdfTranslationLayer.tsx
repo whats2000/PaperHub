@@ -931,7 +931,7 @@ ${next.side}`;
               id: "tr-many-moved",
               action: {
                 label: t("notes:trMany.undo", "Undo"),
-                onClick: () => void useMarksStore.getState().moveWords(movingMark.id, before),
+                onClick: () => void useMarksStore.getState().moveWords(movingMark.id, before, { undo: true }),
               },
             });
             endMoving(true);

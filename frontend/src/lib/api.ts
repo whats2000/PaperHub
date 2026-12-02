@@ -1497,11 +1497,18 @@ export async function restyleMark(markId: string, patch: MarkLookPatch, signal?:
 }
 
 /** Moves a mark whose translated words are gone onto words of the new
- * translation (`now`), or back to its own words (null). */
-export async function moveTranslationWords(markId: string, now: TrNow | null, signal?: AbortSignal): Promise<Mark> {
+ * translation (`now`), or back to its own words (null). `undo` (復原): words
+ * no longer in the translation put it back on its own words instead of
+ * being refused. */
+export async function moveTranslationWords(
+  markId: string,
+  now: TrNow | null,
+  signal?: AbortSignal,
+  undo = false,
+): Promise<Mark> {
   return apiFetch<Mark>(`/marks/${encodeURIComponent(markId)}/translation-words`, {
     method: "PUT",
-    body: JSON.stringify({ now }),
+    body: JSON.stringify(undo ? { now, undo } : { now }),
     signal,
   });
 }

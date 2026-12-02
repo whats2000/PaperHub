@@ -283,7 +283,8 @@ def _moved(pieces: list[dict[str, Any]], now: dict[str, Any] | None,
 
 
 async def retarget_mark(conn: aiosqlite.Connection, mark_id: str,
-                        now: dict[str, Any] | None) -> dict[str, Any]:
+                        now: dict[str, Any] | None, *,
+                        undo: bool = False) -> dict[str, Any]:
     """Moves a mark made on a translation onto words of the paragraph's
     current translation (``now``: quote, tr_start, tr_end, tr_prefix,
     tr_suffix), or back to its own words (None: drawn on the original again
@@ -292,7 +293,12 @@ async def retarget_mark(conn: aiosqlite.Connection, mark_id: str,
 
     ``MarkInputError``: not a mark on a translation, or words that are not
     in the translation. ``MarkConflict``: deleted, or no translation cached
-    to judge by (a stale view)."""
+    to judge by (a stale view).
+
+    ``undo`` (復原 of a move): words that are no longer in the translation
+    (it was translated again since), or no translation cached, are not an
+    error: the mark goes back to its own words, as gone as they are. Words
+    still there are pinned to the current translation."""
     if now is not None:
         missing = [k for k in _NOW_KEYS if k not in now]
         if missing or not isinstance(now.get("quote"), str) or not now["quote"].strip():
@@ -307,11 +313,18 @@ async def retarget_mark(conn: aiosqlite.Connection, mark_id: str,
         made_from = ""
         if now is not None:
             held = await check.holds(m, now["quote"])
-            if held is None:
+            if undo and (held is None or not held[0]):
+                now = None
+            elif held is None:
                 raise MarkConflict("this paragraph's translation is not cached")
-            if not held[0]:
+            elif not held[0]:
                 raise MarkInputError("those words are not in the paragraph's translation")
-            made_from = held[1]
+            else:
+                made_from = held[1]
+        if now is None:
+            # Back on its own words, which were gone when it was moved: with
+            # no translation cached to judge them by, they still are.
+            m["status"] = CHANGED
         m["pieces"] = _moved(m["pieces"], now, made_from)
         base = ("partly_lost" if any(p.get("lost") for p in live_pieces(m["pieces"]))
                 else "ok") if m["status"] != "lost" else "lost"

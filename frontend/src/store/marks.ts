@@ -280,7 +280,7 @@ interface MarksState {
   /** Moves a mark whose translated words are gone onto words of the new
    * translation (`now`), or back to its own words (null): the mark as the
    * server then has it, or null when it couldn't (said in a toast). */
-  moveWords: (markId: string, now: TrNow | null) => Promise<Mark | null>;
+  moveWords: (markId: string, now: TrNow | null, opts?: { undo?: boolean }) => Promise<Mark | null>;
   /** Draws a mark another way: shown at once on the paper and in the notes,
    * saved in the order picked, undone with Ctrl+Z (no toast). A picked
    * colour is remembered. A highlight always has a colour: made one with
@@ -962,7 +962,7 @@ export const useMarksStore = create<MarksState>()(
 
       /** The mark on new translated words, or back on its own, after the
        * operations queued before it. */
-      const moveWords = async (markId: string, now: TrNow | null): Promise<Mark | null> => {
+      const moveWords = async (markId: string, now: TrNow | null, opts: { undo?: boolean } = {}): Promise<Mark | null> => {
         const failed = () => toast.error(t("notes:marks.moveFailed", "Couldn't move the mark."));
         let out: Mark | null = null;
         await queueMarkOp(
@@ -971,7 +971,9 @@ export const useMarksStore = create<MarksState>()(
             if (!entry) return;
             const [paperId, mark] = entry;
             try {
-              out = await moveTranslationWords(markId, now, signal);
+              // 復原: the paragraph may have been translated again since; the
+              // server then puts it back on its own words (no error).
+              out = await moveTranslationWords(markId, now, signal, opts.undo === true);
             } catch (err) {
               if (signal.aborted) return;
               if (isStale(err)) resync(paperId);

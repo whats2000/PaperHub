@@ -130,3 +130,58 @@ async def test_a_later_translation_judges_the_new_words(conn, tmp_path):
     # Gone again.
     await _cache(conn, "一隻狗。", made_from="h4")
     assert await recheck_translation_marks(conn, 1, ["h:0"], LANG) == [m["id"]]
+
+
+# ---- 復原 after the paragraph was translated again ----------------------
+
+NOW2 = {"quote": "墊子上", "tr_start": 5, "tr_end": 8, "tr_prefix": "那隻貓待在", "tr_suffix": "。"}
+
+
+async def test_undoing_the_first_move_always_works(conn, tmp_path):
+    # (a) Its previous words were none: back to the original, whatever the
+    # translation says now.
+    m = await _changed_mark(conn, tmp_path)
+    await retarget_mark(conn, m["id"], NOW)
+    await _cache(conn, "一隻狗在睡覺。", made_from="h3")
+    out = await retarget_mark(conn, m["id"], None, undo=True)
+    assert out["status"] == "translation_changed"
+    assert "tr_now" not in out["pieces"][0]
+
+
+async def test_undo_to_words_no_longer_there_ends_on_the_original(conn, tmp_path):
+    # (b) A later move undone after the paragraph changed: the earlier words
+    # are gone, so the mark is honestly changed again, not an error.
+    m = await _changed_mark(conn, tmp_path)
+    await retarget_mark(conn, m["id"], NOW)
+    await retarget_mark(conn, m["id"], NOW2)
+    await _cache(conn, "一隻狗在墊子上。", made_from="h3")
+    out = await retarget_mark(conn, m["id"], NOW, undo=True)
+    assert out["status"] == "translation_changed"
+    assert all("tr_now" not in p and "tr_folded" not in p for p in out["pieces"])
+    lm, b = await _block(conn, m)
+    assert b.props["translationChanged"] is True and b.props["quote"] == "貓坐著"
+    # Not an undo: the same words are still refused.
+    await retarget_mark(conn, m["id"], NOW2)
+    with pytest.raises(MarkInputError):
+        await retarget_mark(conn, m["id"], NOW)
+
+
+async def test_undo_to_words_still_there_pins_them_to_the_current_text(conn, tmp_path):
+    # (c) Still in the new translation: back on them, with its hash.
+    m = await _changed_mark(conn, tmp_path)
+    await retarget_mark(conn, m["id"], NOW)
+    await retarget_mark(conn, m["id"], NOW2)
+    await _cache(conn, "那隻貓待在墊子上了。", made_from="h3")
+    out = await retarget_mark(conn, m["id"], NOW, undo=True)
+    assert out["status"] == "ok"
+    assert out["pieces"][0]["tr_now"] == {**NOW, "hash": "h3"}
+
+
+async def test_undo_with_no_translation_cached_ends_on_the_original(conn, tmp_path):
+    m = await _changed_mark(conn, tmp_path)
+    await retarget_mark(conn, m["id"], NOW)
+    await conn.execute("DELETE FROM translations")
+    await conn.commit()
+    out = await retarget_mark(conn, m["id"], NOW, undo=True)
+    assert "tr_now" not in out["pieces"][0]
+    assert out["status"] == "translation_changed"

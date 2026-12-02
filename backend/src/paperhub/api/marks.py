@@ -73,6 +73,9 @@ class TranslationWords(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     now: dict[str, Any] | None
+    # 復原 of a move: words no longer in the translation put the mark back
+    # on its own words instead of being refused.
+    undo: bool = False
 
 
 class ColorPatch(BaseModel):
@@ -178,7 +181,7 @@ async def move_translation_words(mark_id: str, body: TranslationWords) -> dict[s
     translation (``now``), or back (null). The quote it keeps is the one
     the user marked."""
     async with _db() as conn:
-        return _out(await retarget_mark(conn, mark_id, body.now))
+        return _out(await retarget_mark(conn, mark_id, body.now, undo=body.undo))
 
 
 @router.delete("/{mark_id}", response_model=ApplyResult)

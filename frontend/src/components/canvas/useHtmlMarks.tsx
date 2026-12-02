@@ -929,7 +929,7 @@ export function useHtmlMarks({
         movedToastShown = true;
         toast(t("trMany.moved", "Marked on the new translation"), {
           id: MOVED_TOAST,
-          action: { label: t("trMany.undo", "Undo"), onClick: () => void useMarksStore.getState().moveWords(markId, before) },
+          action: { label: t("trMany.undo", "Undo"), onClick: () => void useMarksStore.getState().moveWords(markId, before, { undo: true }) },
         });
         return true;
       },

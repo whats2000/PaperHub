@@ -75,6 +75,20 @@ describe("moveWords", () => {
     expect(useMarksStore.getState().marksByPaper[3]![0]!.status).toBe("translation_changed");
   });
 
+  it("復原 says it is an undo: the server then never refuses words gone since", async () => {
+    server.use(
+      http.put(`${API_BASE_URL}/marks/mk_t/translation-words`, async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json({ ...MARK, status: "translation_changed" });
+      }),
+      http.get(`${API_BASE_URL}/notes/:id`, () => HttpResponse.json({}, { status: 404 })),
+    );
+    const out = await useMarksStore.getState().moveWords("mk_t", NOW, { undo: true });
+    expect(sent).toEqual([{ now: NOW, undo: true }]);
+    expect(out?.status).toBe("translation_changed");
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
   it("says so when it can't, and changes nothing", async () => {
     server.use(http.put(`${API_BASE_URL}/marks/mk_t/translation-words`, () => HttpResponse.json({ detail: "x" }, { status: 422 })));
     expect(await useMarksStore.getState().moveWords("mk_t", NOW)).toBeNull();

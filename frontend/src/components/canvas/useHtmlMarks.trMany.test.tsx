@@ -204,7 +204,7 @@ describe("重新標到新譯文 in the reader", () => {
       opts.action.onClick();
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(calls.filter((c) => c.method === "PUT").at(-1)!.body).toEqual({ now: null });
+    expect(calls.filter((c) => c.method === "PUT").at(-1)!.body).toEqual({ now: null, undo: true });
     expect(useMarksStore.getState().marksByPaper[3]!.find((m) => m.id === "a")!.status).toBe("translation_changed");
   });
 });

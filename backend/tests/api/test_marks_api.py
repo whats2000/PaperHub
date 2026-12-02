@@ -230,6 +230,10 @@ async def test_moving_a_translation_mark_via_api(client: AsyncClient, tmp_path: 
     bad = await client.put(f"/marks/{mark['id']}/translation-words",
                            json={"now": {**now, "quote": "狗"}})
     assert bad.status_code == 422
+    # 復原 to words no longer there: back on its own words, not a 422.
+    undone = await client.put(f"/marks/{mark['id']}/translation-words",
+                              json={"now": {**now, "quote": "狗"}, "undo": True})
+    assert undone.status_code == 200 and "tr_now" not in undone.json()["pieces"][0]
     back = await client.put(f"/marks/{mark['id']}/translation-words", json={"now": None})
     assert back.status_code == 200 and back.json()["status"] == "translation_changed"
     assert (await client.put("/marks/mk_nope/translation-words", json={"now": None})).status_code == 404
