@@ -31,7 +31,6 @@
     "translatedTitle": "Marked on the {{lang}} translation",
     "showOriginal": "Show original",
     "hideOriginal": "Hide original",
-    "anchorLost": "Anchor lost: not found after the paper was re-ingested. Your quote is kept.",
     "piecesLost": "{{lost}} of {{total}} pieces lost",
     "thePaper": "The paper",
     "latexByModel": "LaTeX transcribed by the model · check it against the page",
@@ -71,6 +70,13 @@
     "tocHint": "Lists the headings of this note; click to jump"
   },
   "toc": { "title": "Table of contents", "empty": "Headings you add appear here." },
+  "refLost": {
+    "notice": "This mark isn't on the paper for now",
+    "move": "Mark it on the paper again",
+    "nowLine": "Now on: “{{words}}”",
+    "done": "Marked on the paper again",
+    "none": "No similar sentence found in the paper; drag across the paper to choose the words"
+  },
   "trMany": {
     "youMarked": "What you marked",
     "nowOn": "Now on the new translation",

@@ -31,7 +31,6 @@
     "translatedTitle": "标记在 {{lang}} 译文上",
     "showOriginal": "显示原文",
     "hideOriginal": "隐藏原文",
-    "anchorLost": "锚点丢失：论文重新导入后找不到这段文字。你的引文仍保留。",
     "piecesLost": "{{total}} 段中有 {{lost}} 段丢失",
     "thePaper": "论文",
     "latexByModel": "LaTeX 由模型转写 · 请对照页面确认",
@@ -71,6 +70,13 @@
     "tocHint": "列出这条笔记的标题，点一下即可跳转"
   },
   "toc": { "title": "目录", "empty": "添加标题后会显示在这里。" },
+  "refLost": {
+    "notice": "论文上暂时没有这个标记",
+    "move": "重新标回论文",
+    "nowLine": "现在标在：「{{words}}」",
+    "done": "已重新标回论文",
+    "none": "论文里找不到相近的句子，请在论文上拖曳选字"
+  },
   "trMany": {
     "youMarked": "你当时标的",
     "nowOn": "现在标在新译文",

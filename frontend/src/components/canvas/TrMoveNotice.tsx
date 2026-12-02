@@ -39,9 +39,13 @@ export function TrChangedNotice({
   testId,
   onMove,
   className,
+  kind = "tr",
 }: {
   open: boolean;
   testId: string;
+  /** Its translation changed ("tr"), or it lost its place on the paper any
+   * other way ("paper": deleted, its anchor gone); the cause is not said. */
+  kind?: "tr" | "paper";
   /** 重新標到新譯文 (the button it was pressed on). */
   onMove: (from: HTMLElement) => void;
   className?: string;
@@ -51,6 +55,7 @@ export function TrChangedNotice({
     <Fold open={open}>
       <div
         data-testid={testId}
+        data-kind={kind}
         className={cn(
           "flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-dashed border-amber-500/60 bg-amber-500/10 py-1 pr-1.5 pl-2 font-sans text-xs leading-[1.4] text-amber-700 dark:text-amber-300",
           className,
@@ -58,27 +63,46 @@ export function TrChangedNotice({
       >
         <TriangleAlert className="size-[13px] shrink-0" aria-hidden />
         <span className="min-w-0 flex-[1_1_180px]">
-          {t("notes:trMany.notice", "The translation has changed; this mark isn't on the paper for now")}
+          {kind === "tr"
+            ? t("notes:trMany.notice", "The translation has changed; this mark isn't on the paper for now")
+            : t("notes:refLost.notice", "This mark isn't on the paper for now")}
         </span>
         <button
           type="button"
           tabIndex={open ? 0 : -1}
+          data-ref-action="move"
           onClick={(e) => onMove(e.currentTarget)}
           className="ml-auto shrink-0 rounded-[5px] border border-amber-600/55 bg-background px-2.5 text-xs leading-[22px] font-medium whitespace-nowrap text-foreground transition-colors duration-150 hover:bg-amber-500/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
         >
-          {t("notes:trMany.move", "Mark it on the new translation")}
+          {kind === "tr"
+            ? t("notes:trMany.move", "Mark it on the new translation")
+            : t("notes:refLost.move", "Mark it on the paper again")}
         </button>
       </div>
     </Fold>
   );
 }
 
-export function TrNowLine({ words, testId, className }: { words: string | null; testId: string; className?: string }) {
+export function TrNowLine({
+  words,
+  testId,
+  className,
+  kind = "tr",
+}: {
+  words: string | null;
+  testId: string;
+  className?: string;
+  /** Moved off a changed translation ("tr"), or put back from a lost
+   * reference ("paper"). */
+  kind?: "tr" | "paper";
+}) {
   const { t } = useTranslation();
   return (
     <Fold open={words !== null}>
       <p data-testid={testId} className={cn("mt-0.5 font-sans text-xs text-muted-foreground", className)}>
-        {t("notes:trMany.nowLine", { defaultValue: "New translation: “{{words}}”", words: words ?? "" })}
+        {kind === "tr"
+          ? t("notes:trMany.nowLine", { defaultValue: "New translation: “{{words}}”", words: words ?? "" })
+          : t("notes:refLost.nowLine", { defaultValue: "Now on: “{{words}}”", words: words ?? "" })}
       </p>
     </Fold>
   );

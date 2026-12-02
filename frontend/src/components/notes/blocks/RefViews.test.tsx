@@ -404,3 +404,80 @@ describe("putting a changed mark on the new translation, from its block (tr-many
     expect(screen.getByTestId("translation-now-b1")).toHaveTextContent("New translation: “預先估計代理的姿勢”");
   });
 });
+
+describe("a quote block whose original reference is lost (board item ref-lost)", () => {
+  const tr = {
+    kind: "text",
+    style: "underline",
+    color: "blue",
+    quote: "預測代理的姿態",
+    lang: "繁體中文",
+    orig: "We predict the agent pose ahead of time.",
+    sourceRef: "h:3",
+    pieces: JSON.stringify([{ quote: "預測代理的姿態", orig: "We predict the agent pose ahead of time." }]),
+  };
+  const base = { id: "mk_1", paper_content_id: 3, lang: "繁體中文", view: "html", deleted_at: null, note_id: 1 } as unknown as Mark;
+  beforeEach(() => {
+    useTrWordsStore.setState({ seen: {}, looked: {} });
+    useTrManyStore.setState({ move: null, done: null });
+  });
+  afterEach(() => useMarksStore.setState({ marksByPaper: {} }));
+
+  it("its mark deleted: one box saying only that it isn't on the paper, and 重新標回論文 looks for its words there", async () => {
+    // The paper's marks are loaded and this one is not among them.
+    useMarksStore.setState({ marksByPaper: { 3: [] } });
+    inNote(<PaperQuoteView id="b1" props={props(tr)} />);
+    const box = screen.getByTestId("translation-changed-b1");
+    expect(box).toHaveAttribute("data-kind", "paper");
+    expect(box).toHaveTextContent("This mark isn't on the paper for now");
+    expect(box).not.toHaveTextContent(/delet|translation/i);
+    const button = within(box).getByRole("button", { name: "Mark it on the paper again" });
+    await act(async () => {
+      fireEvent.click(button);
+      await Promise.resolve();
+    });
+    const move = useTrManyStore.getState().move!;
+    expect(move).toMatchObject({ paperId: 3, markId: "mk_1" });
+    expect(move.from).toBe(button);
+    // The mark as the block keeps it: what the reader looks for, and what comes back.
+    expect(move.lost).toMatchObject({
+      id: "mk_1",
+      block_id: "b1",
+      lang: "繁體中文",
+      source_ref: "h:3",
+      style: "underline",
+      color: "blue",
+      status: "ok",
+      pieces: [{ quote: "預測代理的姿態" }],
+    });
+    // The source chip does the same.
+    act(() => useTrManyStore.setState({ move: null }));
+    const source = screen.getByRole("button", { name: /Open in the paper/ });
+    await act(async () => {
+      fireEvent.click(source);
+      await Promise.resolve();
+    });
+    expect(useTrManyStore.getState().move!.from).toBe(source);
+  });
+
+  it("deleted after its translation changed: the approved tr-many words", () => {
+    useMarksStore.setState({ marksByPaper: { 3: [] } });
+    inNote(<PaperQuoteView id="b1" props={props({ ...tr, translationChanged: true })} />);
+    const box = screen.getByTestId("translation-changed-b1");
+    expect(box).toHaveAttribute("data-kind", "tr");
+    expect(box).toHaveTextContent("The translation has changed; this mark isn't on the paper for now");
+    expect(within(box).getByRole("button", { name: "Mark it on the new translation" })).toBeTruthy();
+  });
+
+  it("put back: on the same words, no line; on other words, the line says where it is now", () => {
+    const at = (quote: string) => ({ quote, tr_start: 0, tr_end: quote.length, tr_prefix: "", tr_suffix: "", via: "lost" as const });
+    useMarksStore.setState({ marksByPaper: { 3: [{ ...base, status: "ok", pieces: [{ quote: "預測代理的姿態", tr_now: at("預測代理的姿態") }] }] } });
+    const { unmount } = inNote(<PaperQuoteView id="b1" props={props(tr)} />);
+    expect(screen.queryByTestId("translation-changed-b1")).toBeNull();
+    expect(screen.queryByTestId("translation-now-b1")).toBeNull();
+    unmount();
+    useMarksStore.setState({ marksByPaper: { 3: [{ ...base, status: "ok", pieces: [{ quote: "預測代理的姿態", tr_now: at("代理的姿勢") }] }] } });
+    inNote(<PaperQuoteView id="b1" props={props(tr)} />);
+    expect(screen.getByTestId("translation-now-b1")).toHaveTextContent("Now on: “代理的姿勢”");
+  });
+});

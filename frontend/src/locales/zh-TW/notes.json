@@ -31,7 +31,6 @@
     "translatedTitle": "標記在 {{lang}} 譯文上",
     "showOriginal": "顯示原文",
     "hideOriginal": "隱藏原文",
-    "anchorLost": "錨點遺失：論文重新匯入後找不到這段文字。你的引文仍保留。",
     "piecesLost": "{{total}} 段中有 {{lost}} 段遺失",
     "thePaper": "論文",
     "latexByModel": "LaTeX 由模型轉寫 · 請對照頁面確認",
@@ -71,6 +70,13 @@
     "tocHint": "列出這則筆記的標題，點一下即可跳到"
   },
   "toc": { "title": "目錄", "empty": "新增標題後會顯示在這裡。" },
+  "refLost": {
+    "notice": "論文上暫時沒有這個標記",
+    "move": "重新標回論文",
+    "nowLine": "現在標在：「{{words}}」",
+    "done": "已重新標回論文",
+    "none": "論文裡找不到相近的句子，請在論文上拖曳選字"
+  },
   "trMany": {
     "youMarked": "你當時標的",
     "nowOn": "現在標在新譯文",

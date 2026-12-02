@@ -12,7 +12,7 @@
  * meanwhile. Once it is there, the box folds away, the block flashes, its
  * source link takes the focus, and a grey line under what was marked says
  * which words of the new translation it is on. */
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, FileText, Languages, Quote, Unlink } from "lucide-react";
 
@@ -22,8 +22,11 @@ import { TranslationKept } from "@/components/notes/TranslationChanged";
 import { useMarkById, useMarkGone, useMarkLook, useWordsState } from "@/hooks/useMarkLook";
 import { cn } from "@/lib/utils";
 import { truncatedTitle } from "@/lib/truncatedTitle";
+import { getMark } from "@/lib/api";
 import { useCanvasStore } from "@/store/canvas";
 import { movedWords } from "@/lib/marks/translationMarks";
+import { markedQuote } from "@/lib/marks/retarget";
+import type { Mark, MarkKind, MarkStyle } from "@/types/notes";
 import { openMarkInReader, useMarkNavStore } from "@/store/markNav";
 import { useTrManyStore } from "@/store/trMany";
 
@@ -57,7 +60,7 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
   const colorName = useColorName(look.color ?? "");
   const src = markSource(props);
   const pieces = markPieces(props);
-  const { card, turnIntoCite } = useNoteEditorContext();
+  const { card, turnIntoCite, noteId } = useNoteEditorContext();
   const { paperId, paperTitle } = useRefPaper(props);
   // A block whose mark is gone has no look to change.
   const gone = useMarkGone(paperId, props.markId);
@@ -76,11 +79,32 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
   const moving = useTrManyStore((s) => !!props.markId && s.move?.markId === props.markId);
   const done = useTrManyStore((s) => (props.markId && s.done?.markId === props.markId ? s.done.n : null));
   const mark = useMarkById(props.markId);
-  const nowWords = props.lang && words === "there" && mark ? movedWords(mark) : null;
-  /** 重新標到新譯文 (or the source link): in the reader, at the mark. */
+  // Put on other words than it marked: those words (the same ones: no line).
+  const moved = props.lang && words === "there" && mark ? movedWords(mark) : null;
+  const nowWords = moved !== null && mark && same(moved, markedQuote(mark)) ? null : moved;
+  const nowKind = mark?.pieces.some((p) => p.tr_now?.via === "lost") ? "paper" : "tr";
+  // Its mark is not on the paper any more (deleted): this block keeps its words.
+  const deleted = gone && paperId !== null && props.markId !== "";
+  // The mark as stored (its paragraph key moves with the paper; this
+  // block's copy does not), else this block's copy; on this live block.
+  const stored = useStoredMark(props.markId, deleted);
+  const lostMark = useMemo(
+    () =>
+      deleted && paperId !== null
+        ? stored
+          ? { ...stored, block_id: blockId, note_id: noteId }
+          : markFromBlock(props, blockId, paperId, noteId)
+        : null,
+    [deleted, stored, props, blockId, paperId, noteId],
+  );
+  // The original reference lost, however it was: one state, one way back.
+  const lost = paperId !== null && (deleted || props.anchorLost || (!!props.lang && notice === "gone"));
+  const lostAs = props.lang && (words === "gone" || stored?.status === "translation_changed") ? "tr" : "paper";
+  /** 重新標回論文 / 重新標到新譯文 (or the source link): in the reader, where
+   * its words are, to be put back. */
   const startMove = (from: HTMLElement) => {
     if (paperId === null || !props.markId) return;
-    void openMarkInReader(props.markId, { paperId, move: from });
+    void openMarkInReader(props.markId, { paperId, move: from, ...(lostMark ? { lost: lostMark } : {}) });
   };
   const several = pieces.length > 1;
   // Before the number of pieces, in what comes before it (it never starts
@@ -188,24 +212,18 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
           </button>
         )}
       </div>
-      {props.anchorLost && (
-        <div className="mt-1 flex items-center gap-1 rounded-md border border-dashed border-amber-500/60 bg-amber-500/10 px-2 py-1 font-sans text-xs text-amber-700 dark:text-amber-300">
-          <Unlink className="size-3 shrink-0" aria-hidden />
-          {t(
-            "notes:ref.anchorLost",
-            "Anchor lost: not found after the paper was re-ingested. Your quote is kept.",
-          )}
-        </div>
-      )}
-      {!props.anchorLost && props.lang && (
+      {/* Lost however it was (deleted, its translation changed, its anchor
+          gone): one box and the way back; the note card says it itself for
+          the mark it is for. */}
+      <TrChangedNotice
+        open={lost}
+        kind={lostAs}
+        testId={`translation-changed-${blockId}`}
+        className="mt-1"
+        onMove={startMove}
+      />
+      {!lost && props.lang && (
         <>
-          {/* The note card says it itself for the mark it is for. */}
-          <TrChangedNotice
-            open={notice === "gone" && paperId !== null}
-            testId={`translation-changed-${blockId}`}
-            className="mt-1"
-            onMove={startMove}
-          />
           <TranslationKept
             open={notice === "kept"}
             testId={`translation-kept-${blockId}`}
@@ -214,7 +232,7 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
           />
         </>
       )}
-      {!props.anchorLost && props.piecesLost > 0 && (
+      {!lost && props.piecesLost > 0 && (
         <div className="mt-1 inline-flex items-center gap-1 rounded-md border border-dashed border-amber-500/60 bg-amber-500/10 px-2 py-0.5 font-sans text-[11px] text-amber-700 dark:text-amber-300">
           <Unlink className="size-3 shrink-0" aria-hidden />
           {t("notes:ref.piecesLost", "{{lost}} of {{total}} pieces lost", {
@@ -224,12 +242,12 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
         </div>
       )}
       {children}
-      {props.lang && <TrNowLine words={nowWords} testId={`translation-now-${blockId}`} />}
+      {props.lang && <TrNowLine words={nowWords} kind={nowKind} testId={`translation-now-${blockId}`} />}
       <RefFooter
         blockId={blockId}
         props={props}
         where={where}
-        gone={notice === "gone"}
+        gone={lost}
         onMove={startMove}
         focusNow={!card ? done : null}
       />
@@ -248,7 +266,8 @@ function RefFooter({
   blockId: string;
   props: MarkProps;
   where: string;
-  /** Its translated words are gone: the source link puts it on new ones. */
+  /** Its reference is lost: the source link looks for its words in the
+   * paper, to put it back. */
   gone: boolean;
   onMove: (from: HTMLElement) => void;
   /** Changes when the mark was just put on new words: the source link
@@ -289,6 +308,7 @@ function RefFooter({
         {paperContentId !== null && !card && (
           <button
             ref={sourceRef}
+            data-ref-action="source"
             type="button"
             className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-background px-2 font-sans text-[11px] text-muted-foreground transition-colors hover:text-foreground"
             aria-label={t("notes:ref.openInPaperNamed", "Open in the paper: {{where}}", { where: label })}
@@ -331,4 +351,58 @@ function RefFooter({
       )}
     </>
   );
+}
+
+const storedMarks = new Map<string, Promise<Mark | null>>();
+
+/** A deleted mark as the server keeps it (null: unknown, or not asked:
+ * `on` false, which also forgets it, so the next loss asks again). */
+function useStoredMark(markId: string, on: boolean): Mark | null {
+  const [got, setGot] = useState<Mark | null>(null);
+  useEffect(() => {
+    if (!on || !markId) {
+      storedMarks.delete(markId);
+      return;
+    }
+    let live = true;
+    let ask = storedMarks.get(markId);
+    if (!ask) {
+      ask = getMark(markId).catch(() => null);
+      storedMarks.set(markId, ask);
+    }
+    void ask.then((m) => {
+      if (live) setGot(m && m.id === markId ? m : null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [markId, on]);
+  return on ? got : null;
+}
+
+/** Two runs of words that read the same, spacing aside. */
+const same = (a: string, b: string) => a.replace(/\s+/g, "") === b.replace(/\s+/g, "");
+
+/** A deleted mark as its quote block keeps it: what the reader looks for
+ * in the paper, and what comes back as the same mark. */
+function markFromBlock(props: MarkProps, blockId: string, paperId: number, noteId: number): Mark {
+  const src = markSource(props);
+  const ref = props.sourceRef || null;
+  return {
+    id: props.markId,
+    paper_content_id: paperId,
+    block_id: blockId,
+    kind: (props.kind || "text") as MarkKind,
+    style: (props.style || null) as MarkStyle | null,
+    color: props.color || null,
+    view: ref && !ref.startsWith("h:") ? "pdf" : "html",
+    pieces: markPieces(props),
+    lang: props.lang || null,
+    source_ref: ref,
+    section_key: src.section ?? null,
+    status: props.translationChanged ? "translation_changed" : "ok",
+    created_at: "",
+    deleted_at: "lost",
+    note_id: noteId,
+  };
 }
