@@ -266,6 +266,10 @@ html[${PEN_ATTR}] .ph-mk[data-place="original"][data-hot] { box-shadow: 0 0 0 1p
 }
 .${MARKER_CLASS}[data-hot] { background: color-mix(in srgb, var(--mk-c, var(--mk-neutral)) 34%, #fff); }
 .${MARKER_CLASS}[data-changed] { border-style: dashed; }
+/* One 文 for several marks on a paragraph: it counts them, in no mark's colour. */
+.${MARKER_CLASS}[data-count] { width: auto; min-width: ${ICON_SIZE + 2}px; padding: 0 4px; gap: 2px; font-variant-numeric: tabular-nums; }
+/* One of them brought forward (a list row, its open card): the others fade back. */
+.ph-mk[data-back] { opacity: .3; transition-duration: 150ms; }
 .${MARKER_CLASS}[data-flash] { box-shadow: 0 0 0 3px var(--mk-ring); }
 .${MARKER_CLASS}[data-dim] { opacity: .3; }
 .${MARKER_CLASS}:focus-visible { outline: 2px solid var(--mk-ring); outline-offset: 2px; }
@@ -302,6 +306,14 @@ export interface HtmlMarksOptions {
    * same (`changed`: the marked words are gone). */
   markerLabel?: (mark: Mark, changed: boolean) => string;
   markerTitle?: (mark: Mark, changed: boolean) => string;
+  /** A click (or Enter) on the one 文 of a paragraph holding several marks
+   * whose words are gone, or on those marks there: all of them, in order. */
+  onMarkers?: (markIds: string[]) => void;
+  /** That 文's accessible name and tooltip. */
+  markersLabel?: (count: number) => { name: string; title: string };
+  /** The mark brought forward among those on its paragraph (a list row, its
+   * open card): the others fade back (null: none). */
+  forward?: string | null;
 }
 
 export interface HtmlMarksHandle {
@@ -323,6 +335,13 @@ export interface HtmlMarksHandle {
   /** Where a mark is drawn, in the document's client coordinates: its line
    * boxes, else its 文 marker or its margin icon (empty: not drawn). */
   rects: (markId: string) => DOMRect[];
+  /** The marks drawn on the same original paragraph as this one (its
+   * words gone), in order; empty when it isn't drawn there. */
+  groupOf: (markId: string) => string[];
+  /** Where that paragraph's one 文 is, in the document's client coordinates. */
+  markerRect: (markId: string) => DOMRect | null;
+  /** Where that paragraph is, in the document's client coordinates. */
+  paragraphRect: (markId: string) => DOMRect | null;
   /** Removes every overlay node, style and listener. */
   detach: () => void;
 }
@@ -515,6 +534,9 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
   root.appendChild(trLayer);
 
   const drawn = new Map<string, Drawn>();
+  // The marks drawn on each original paragraph, by mark (see placeMarkers).
+  let groups = new Map<string, string[]>();
+  const groupOf = (id: string): string[] => groups.get(id) ?? [];
   let icons = new Map<string, Icon>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   let hot: string | null = null;
@@ -742,39 +764,88 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
   };
 
   /** Each 文 marker on its paragraph's first line, right of it; markers
-   * (and a note icon) on one line stack downwards. */
+   * (and a note icon) on one line stack downwards. The marks drawn on one
+   * original paragraph (their words gone) share one 文, the first one's;
+   * where there is no room right of the paragraph it sits above the first
+   * line, right-aligned, on no words. */
   const placeMarkers = (at: { left: number; top: number }, viewRight: number, lines: Map<string, unknown>) => {
     const used = new Map<string, number>();
+    const byParagraph = new Map<Element, string[]>();
+    for (const [id, d] of drawn) {
+      if (d.place === "original" && d.marker) byParagraph.set(d.marker, [...(byParagraph.get(d.marker) ?? []), id]);
+    }
+    groups = new Map([...byParagraph.values()].flatMap((ids) => ids.map((id) => [id, ids] as [string, string[]])));
     for (const [id, d] of drawn) {
       if (!d.marker) continue;
-      const line = doc.createRange();
-      line.selectNodeContents(d.marker);
-      const first = lineBoxes(rangeRects(line))[0] ?? d.marker.getBoundingClientRect();
-      const right = d.marker.getBoundingClientRect().right - at.left + ICON_GAP;
-      const left = Math.max(0, viewRight > 0 ? Math.min(right, viewRight - ICON_SIZE - 6) : right);
-      const key = `${Math.round(left)}:${Math.round(first.top - at.top)}`;
-      const n = used.get(key) ?? (lines.has(key) ? 1 : 0);
-      used.set(key, n + 1);
-      const box = {
-        left,
-        top: first.top - at.top + (first.height - ICON_SIZE) / 2 + n * (ICON_SIZE + 6),
-        width: ICON_SIZE + 2,
-        height: ICON_SIZE + 2,
-      };
+      const group = d.place === "original" ? groupOf(id) : [];
+      if (group.length && group[0] !== id) {
+        if (d.markerEl) leave(d.markerEl);
+        d.markerEl = null;
+        d.markerBox = null;
+        continue;
+      }
       let el = d.markerEl;
       if (!el) {
         const button = doc.createElement("button");
         button.type = "button";
         button.className = MARKER_CLASS;
         button.dataset.mark = id;
-        button.textContent = "文";
         trLayer.appendChild(button);
         el = d.markerEl = button;
+      }
+      const count = group.length > 1 ? String(group.length) : "";
+      if (el.textContent !== `文${count}`) {
+        el.textContent = "文";
+        if (count) {
+          const n = doc.createElement("span");
+          n.textContent = count;
+          el.appendChild(n);
+        }
+      }
+      if (count) el.dataset.count = count;
+      else delete el.dataset.count;
+      const width = el.offsetWidth || (count ? ICON_SIZE + 12 : ICON_SIZE + 2);
+      const line = doc.createRange();
+      line.selectNodeContents(d.marker);
+      const first = lineBoxes(rangeRects(line))[0] ?? d.marker.getBoundingClientRect();
+      const para = d.marker.getBoundingClientRect();
+      const right = para.right - at.left + ICON_GAP;
+      const above =
+        group.length > 0 && viewRight > 0 && right + width + 4 > viewRight ? aboveFirstLine(d.marker, first, para, width, at) : null;
+      let box: Box;
+      if (above) {
+        box = above;
+      } else {
+        const left = Math.max(0, viewRight > 0 ? Math.min(right, viewRight - width - 4) : right);
+        const key = `${Math.round(left)}:${Math.round(first.top - at.top)}`;
+        const n = used.get(key) ?? (lines.has(key) ? 1 : 0);
+        used.set(key, n + 1);
+        box = { left, top: first.top - at.top + (first.height - ICON_SIZE) / 2 + n * (ICON_SIZE + 6), width, height: ICON_SIZE + 2 };
       }
       el.style.left = `${box.left}px`;
       el.style.top = `${box.top}px`;
       d.markerBox = box;
     }
+  };
+
+  /** Above a paragraph's first line, right-aligned to it, where no words of
+   * what comes before it are (null: there are). */
+  const aboveFirstLine = (
+    paragraph: Element,
+    first: DOMRect,
+    para: DOMRect,
+    width: number,
+    at: { left: number; top: number },
+  ): Box | null => {
+    const box = { left: para.right - at.left - width, top: first.top - at.top - ICON_SIZE - 5, width, height: ICON_SIZE + 2 };
+    const before = paragraph.previousElementSibling;
+    if (before) {
+      const r = doc.createRange();
+      r.selectNodeContents(before);
+      const last = lineBoxes(rangeRects(r)).at(-1);
+      if (last && touch(box, { left: last.left - at.left, top: last.top - at.top, width: last.width, height: last.height })) return null;
+    }
+    return box;
   };
 
   /** Colour, focus and hover flags. */
@@ -794,17 +865,24 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         else delete el.dataset.place;
         setFlag(el, "data-dim", o.focusIds !== null && !o.focusIds.has(id));
         setFlag(el, "data-hot", hot === id);
+        const back = d.place === "original" && !!o.forward && o.forward !== id && groupOf(id).includes(o.forward);
+        setFlag(el, "data-back", back);
       }
       if (d.markerEl) {
         const el = d.markerEl;
-        if (m.color) el.dataset.color = m.color;
+        // Several marks share it: it is none of theirs in particular.
+        const group = groupOf(id);
+        const several = group.length > 1;
+        if (m.color && !several) el.dataset.color = m.color;
         else delete el.dataset.color;
-        setFlag(el, "data-dim", o.focusIds !== null && !o.focusIds.has(id));
-        setFlag(el, "data-hot", hot === id);
+        const ids = several ? group : [id];
+        setFlag(el, "data-dim", o.focusIds !== null && !ids.some((x) => o.focusIds!.has(x)));
+        setFlag(el, "data-hot", hot !== null && ids.includes(hot));
         setFlag(el, "data-changed", d.changed);
-        const label = o.markerLabel?.(m, d.changed) ?? `文 ${m.lang ?? ""}`;
+        const named = several ? o.markersLabel?.(group.length) : undefined;
+        const label = named?.name ?? o.markerLabel?.(m, d.changed) ?? `文 ${m.lang ?? ""}`;
         el.setAttribute("aria-label", label);
-        el.title = o.markerTitle?.(m, d.changed) ?? label;
+        el.title = named?.title ?? o.markerTitle?.(m, d.changed) ?? label;
         el.tabIndex = o.visible ? 0 : -1;
       }
     }
@@ -1011,7 +1089,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       e.preventDefault();
       e.stopPropagation();
       const id = (button as HTMLElement).dataset.mark;
-      if (id) o.onMarker?.(id);
+      if (id) openMarker(id);
       return;
     }
     const sel = doc.getSelection();
@@ -1023,8 +1101,15 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
     if (found.original && target?.nodeType === 1 && target.closest(o.pen ? `a[href], ${PEN_OBJECTS}` : "a[href]")) return;
     e.preventDefault();
     e.stopPropagation();
-    if (found.marker) o.onMarker?.(found.id);
+    if (found.marker) openMarker(found.id);
+    else if (found.original && groupOf(found.id).length > 1 && o.onMarkers) o.onMarkers(groupOf(found.id));
     else o.onClick?.(found.id, found.piece);
+  };
+  /** A 文: of several marks on a paragraph, all of them; else its own. */
+  const openMarker = (id: string) => {
+    const group = groupOf(id);
+    if (group.length > 1 && o.onMarkers) o.onMarkers(group);
+    else o.onMarker?.(id);
   };
   doc.addEventListener("mousemove", onMove);
   doc.addEventListener("click", onClick, true);
@@ -1160,6 +1245,13 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       if (state !== "ok" || !sameLanguage(box.getAttribute(TR_LANG_ATTR), m.lang)) return "loading";
       return "changed";
     },
+    groupOf: (markId) => [...groupOf(markId)],
+    markerRect: (markId) => {
+      const owner = groupOf(markId)[0] ?? markId;
+      const el = drawn.get(owner)?.markerEl;
+      return el?.isConnected ? el.getBoundingClientRect() : null;
+    },
+    paragraphRect: (markId) => drawn.get(markId)?.marker?.getBoundingClientRect() ?? null,
     detach: () => {
       detached = true;
       doc.removeEventListener("mousemove", onMove);

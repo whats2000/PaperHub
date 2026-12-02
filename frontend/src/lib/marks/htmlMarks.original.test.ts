@@ -64,6 +64,7 @@ const drawn = (doc: Document, id = "mt") =>
   Array.from(doc.querySelectorAll<HTMLElement>(`.ph-mk[data-mark="${id}"]:not([data-leaving])`));
 const marker = (doc: Document, id = "mt") =>
   doc.querySelector<HTMLElement>(`.ph-mk-tr[data-mark="${id}"]:not([data-leaving])`);
+const markers = (doc: Document) => Array.from(doc.querySelectorAll<HTMLElement>(".ph-mk-tr:not([data-leaving])"));
 const box = (el: HTMLElement) => [el.style.left, el.style.top, el.style.width, el.style.height].map(Number.parseFloat);
 
 let rects: MockInstance<(this: Range) => DOMRectList>;
@@ -380,8 +381,9 @@ describe("clicks on a mark on the original", () => {
     click(doc, 100, 44);
     click(doc, 100, 56);
     expect(onClick.mock.calls.map((c) => c[0] as string)).toEqual(["a", "b"]);
-    // Each has its own 文, one under the other.
-    expect(box(marker(doc, "a")!)[1]).not.toBe(box(marker(doc, "b")!)[1]);
+    // One 文 for the paragraph, counting both.
+    expect(markers(doc)).toHaveLength(1);
+    expect(markers(doc)[0]!.textContent).toBe("文2");
   });
 
   it("find each of several bars and lines where it shows", () => {
@@ -452,5 +454,87 @@ describe("a mark moved onto words of the new translation", () => {
     const doc = makeDoc(boxHtml("又一個翻譯。"));
     const h = attach(doc, { marks: [moved()], translation: LANG });
     expect(h.shownAs("mt")).toBe("original");
+  });
+});
+
+describe("several marks whose words are gone on one paragraph (tr-many)", () => {
+  const three = () => [gone("a"), gone("b", { color: "green", style: "underline" }), gone("c", { color: "blue", style: "bar" })];
+  const click = (doc: Document, x: number, y: number, el: Element = doc.body) =>
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+
+  it("are all drawn, with one dashed 文 that counts them, in no mark's colour", () => {
+    const doc = makeDoc();
+    const h = attach(doc, { marks: three() });
+    for (const id of ["a", "b", "c"]) expect(drawn(doc, id).length).toBeGreaterThan(0);
+    expect(markers(doc)).toHaveLength(1);
+    const m = markers(doc)[0]!;
+    expect(m.textContent).toBe("文3");
+    expect(m.dataset.count).toBe("3");
+    expect(m.hasAttribute("data-changed")).toBe(true);
+    expect(m.dataset.color).toBeUndefined();
+    expect(h.groupOf("b")).toEqual(["a", "b", "c"]);
+    expect(h.markerRect("c")).not.toBeNull();
+  });
+
+  it("one mark: a plain 文 in its colour", () => {
+    const doc = makeDoc();
+    attach(doc, { marks: [gone("a")] });
+    expect(markers(doc)[0]!.textContent).toBe("文");
+    expect(markers(doc)[0]!.dataset.color).toBe("purple");
+  });
+
+  it("a hidden colour or a deleted mark is not drawn or counted", () => {
+    const doc = makeDoc();
+    const marks = [...three(), gone("d", { deleted_at: "2026-11-20T00:00:00Z" })];
+    attach(doc, { marks, colors: COLORS.map((c) => ({ ...c, visible: c.color !== "green" })) });
+    expect(markers(doc)[0]!.textContent).toBe("文2");
+  });
+
+  it("文, or the original words, open the list of them; one mark opens its own", () => {
+    const doc = makeDoc();
+    const onMarkers = vi.fn();
+    const onMarker = vi.fn();
+    const onClick = vi.fn();
+    attach(doc, { marks: three(), onMarkers, onMarker, onClick });
+    markers(doc)[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    click(doc, 100, 70);
+    expect(onMarkers.mock.calls).toEqual([[["a", "b", "c"]], [["a", "b", "c"]]]);
+    expect(onClick).not.toHaveBeenCalled();
+    const one = makeDoc();
+    attach(one, { marks: [gone("a")], onMarkers, onMarker });
+    markers(one)[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(onMarker.mock.calls).toEqual([["a"]]);
+  });
+
+  it("brings one forward: the others of the paragraph fade back, the text and 文 stay", () => {
+    const doc = makeDoc();
+    const h = attach(doc, { marks: three() });
+    const before = ["a", "b", "c"].map((id) => drawn(doc, id).map(box));
+    h.update({ forward: "b" });
+    expect(drawn(doc, "a").every((el) => el.hasAttribute("data-back"))).toBe(true);
+    expect(drawn(doc, "c").every((el) => el.hasAttribute("data-back"))).toBe(true);
+    expect(drawn(doc, "b").some((el) => el.hasAttribute("data-back"))).toBe(false);
+    expect(markers(doc)[0]!.hasAttribute("data-back")).toBe(false);
+    expect(["a", "b", "c"].map((id) => drawn(doc, id).map(box))).toEqual(before);
+    expect(doc.getElementById(MK_STYLE_ID)!.textContent).toContain(".ph-mk[data-back] { opacity: .3;");
+    h.update({ forward: null });
+    expect(doc.querySelectorAll("[data-back]")).toHaveLength(0);
+  });
+
+  it("with no room right of the paragraph, 文 sits above its first line, right-aligned, on no words", () => {
+    const doc = makeDoc();
+    Object.defineProperty(doc.documentElement, "clientWidth", { configurable: true, value: 360 });
+    doc.getElementById("p2")!.getBoundingClientRect = () => new DOMRect(50, 40, 300, 44);
+    attach(doc, { marks: three() });
+    const [l, t, w] = box(markers(doc)[0]!);
+    expect(t! + 18).toBeLessThanOrEqual(40);
+    expect(l! + (w || 18)).toBeLessThanOrEqual(350);
+    expect(l!).toBeGreaterThan(300);
+    // The same for one mark.
+    const one = makeDoc();
+    Object.defineProperty(one.documentElement, "clientWidth", { configurable: true, value: 360 });
+    one.getElementById("p2")!.getBoundingClientRect = () => new DOMRect(50, 40, 300, 44);
+    attach(one, { marks: [gone("a")] });
+    expect(box(markers(one)[0]!)[1]! + 18).toBeLessThanOrEqual(40);
   });
 });
