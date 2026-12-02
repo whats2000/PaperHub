@@ -482,3 +482,47 @@ describe("opening it", () => {
     expect(document.querySelectorAll('[data-mark="mt"][data-leaving]')).toHaveLength(4);
   });
 });
+
+describe("moving it onto the new translation (tr-many)", () => {
+  /** The reader as the app runs it: translation from the store. */
+  function Live() {
+    const on = useTranslationStore((s) => !!s.enabledByPaper[3]);
+    const language = useTranslationStore((s) => s.language);
+    return <Reader enabled={on} language={language} />;
+  }
+  const NEW = "機器人每天從示範中學習。";
+
+  it("pins the paragraph's translation card in the mark's language, picks words there, and 取消 puts translation back", async () => {
+    vi.mocked(translateBlocks).mockImplementation(ok(NEW));
+    useCanvasStore.setState({ readerView: { paperId: 3, kind: "pdf" } as never });
+    render(<Live />);
+    await act(() => new Promise<void>((res) => requestAnimationFrame(() => res())));
+    act(() => useTrManyStore.getState().requestMove(3, "mt", null));
+    expect(useTranslationStore.getState()).toMatchObject({ enabledByPaper: { 3: true }, language: LANG });
+    const bar = await screen.findByTestId("card-move-bar", {}, { timeout: 3000 });
+    expect(bar.textContent).toContain("從示範學習");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(useTrManyStore.getState().move).toBeNull();
+    expect(useTranslationStore.getState()).toMatchObject({ enabledByPaper: { 3: false }, language: "English" });
+  });
+
+  it("標在這裡 saves the chosen words of the new translation", async () => {
+    vi.mocked(translateBlocks).mockImplementation(ok(NEW));
+    const moveWords = vi.fn(() => Promise.resolve(trMark("mt", { status: "ok" })));
+    useMarksStore.setState({ moveWords });
+    useCanvasStore.setState({ readerView: { paperId: 3, kind: "pdf" } as never });
+    render(<Live />);
+    await act(() => new Promise<void>((res) => requestAnimationFrame(() => res())));
+    act(() => useTrManyStore.getState().requestMove(3, "mt", null));
+    await screen.findByTestId("card-move-bar", {}, { timeout: 3000 });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Mark here" }));
+      await Promise.resolve();
+    });
+    expect(moveWords).toHaveBeenCalledTimes(1);
+    const [, now] = moveWords.mock.calls[0]! as unknown as [string, { quote: string }];
+    expect(NEW).toContain(now.quote);
+    expect(useTrManyStore.getState().move).toBeNull();
+    expect(toastFn.mock.calls.at(-1)![0]).toBe("Marked on the new translation");
+  });
+});

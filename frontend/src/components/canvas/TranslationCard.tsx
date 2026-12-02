@@ -6,6 +6,9 @@ import { useTranslation } from "react-i18next";
 import "katex/dist/katex.min.css";
 
 import { useLeaving } from "@/components/canvas/useLeaving";
+import { CardMoveBar, type MoveLabels } from "@/components/canvas/CardMoveBar";
+import { rangeAt, rangeSpan } from "@/lib/marks/anchor";
+import { bestSuggestion, suggestions, type Span } from "@/lib/marks/suggest";
 import { usePresence } from "@/hooks/usePresence";
 import { contentScrollTop, type CardPlacement } from "@/lib/cardPlacement";
 import { cardIndex, findInTranslation, nowPiece } from "@/lib/marks/translationMarks";
@@ -13,7 +16,29 @@ import { prefersReducedMotion } from "@/lib/motion";
 import { rangeRects } from "@/lib/rangeRects";
 import { cn } from "@/lib/utils";
 import { registerMarkAnchors } from "@/store/markNav";
-import type { Mark, MarkStyle } from "@/types/notes";
+import type { Mark, MarkStyle, TrNow } from "@/types/notes";
+
+/** A mark whose words are gone, being moved onto words of this paragraph's
+ * new translation (board item tr-many). */
+export interface CardMove {
+  markId: string;
+  /** The words marked. */
+  quote: string;
+  color: Mark["color"];
+  labels: MoveLabels;
+  onCommit: (now: TrNow) => Promise<boolean>;
+  onCancel: () => void;
+}
+
+/** Words of the translation the move chose, one box per line. */
+interface MoveBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+const CONTEXT = 16;
 
 export type TranslationCardStatus = "loading" | "ok" | "unavailable";
 
@@ -82,6 +107,9 @@ interface Props {
   onMarksShown?: (ids: ReadonlySet<string>) => void;
   /** Text selected in the card (by pointer or keyboard). */
   onSelectText?: (range: Range, keyboard: boolean, content: HTMLElement) => void;
+  /** A mark being moved onto words of this translation: a selection picks
+   * them (no new mark), with the bar above the words. */
+  move?: CardMove | null;
 }
 
 /**
@@ -114,6 +142,7 @@ export function TranslationCard({
   flashId = null,
   onMarksShown,
   onSelectText,
+  move = null,
 }: Props) {
   const { t } = useTranslation("canvas");
   const { mounted, state } = usePresence(open && placement !== null);
@@ -269,8 +298,81 @@ export function TranslationCard({
     });
   }, [paperId, mounted]);
 
+  // ---- moving a mark onto these words ------------------------------------
+  const [moveFor, setMoveFor] = useState<string | null>(null);
+  const [sug, setSug] = useState<{ all: Span[]; at: number } | null>(null);
+  const [pick, setPick] = useState<Span | null>(null);
+  const moveKey = move ? `${move.markId}|${contentKey ?? ""}|${html ?? ""}` : null;
+  if (moveKey !== moveFor) {
+    setMoveFor(moveKey);
+    setSug(null);
+    setPick(null);
+  }
+  const [moveBoxes, setMoveBoxes] = useState<MoveBox[]>([]);
+  const chosen = pick ?? (sug ? (sug.all[sug.at] ?? null) : null);
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const text = textRef.current;
+    if (!move || !content || !text || status !== "ok") {
+      setMoveBoxes((b) => (b.length ? [] : b));
+      return;
+    }
+    const index = cardIndex(text);
+    if (!sug) {
+      const all = suggestions(index.text);
+      setSug({ all, at: all.length ? bestSuggestion(move.quote, index.text, all) : 0 });
+      return;
+    }
+    const range = chosen ? rangeAt(index, chosen.start, chosen.end) : null;
+    const at = content.getBoundingClientRect();
+    setMoveBoxes(
+      range
+        ? Array.from(rangeRects(range))
+            .filter((r) => r.width > 0 && r.height > 0)
+            .map((r) => ({ left: r.left - at.left, top: r.top - at.top + content.scrollTop, width: r.width, height: r.height }))
+        : [],
+    );
+  }, [move, status, html, sug, chosen, width]);
+  const stepMove = (d: number) => {
+    if (!sug?.all.length) return;
+    setPick(null);
+    setSug({ ...sug, at: Math.max(0, Math.min(sug.all.length - 1, sug.at + d)) });
+  };
+  const commitMove = () => {
+    const text = textRef.current;
+    if (!move || !text || !chosen) return;
+    const index = cardIndex(text);
+    const { start, end } = chosen;
+    void move.onCommit({
+      quote: index.text.slice(start, end),
+      tr_start: start,
+      tr_end: end,
+      tr_prefix: index.text.slice(Math.max(0, start - CONTEXT), start),
+      tr_suffix: index.text.slice(end, end + CONTEXT),
+    });
+  };
+  /** A selection in the card while moving: those words (not a new mark). */
+  const pickSelection = (): boolean => {
+    const text = textRef.current;
+    const sel = window.getSelection();
+    if (!move || !text || !sel || sel.isCollapsed || !sel.rangeCount) return !!move;
+    const range = sel.getRangeAt(0);
+    if (!text.contains(range.commonAncestorContainer)) return true;
+    const index = cardIndex(text);
+    let [s0, e0] = rangeSpan(index, range);
+    while (s0 < e0 && /\s/.test(index.text[s0]!)) s0++;
+    while (e0 > s0 && /\s/.test(index.text[e0 - 1]!)) e0--;
+    sel.removeAllRanges();
+    if (e0 > s0) setPick({ start: s0, end: e0 });
+    return true;
+  };
+
   // A selection in the card: after the browser has settled it.
   const readSelection = (keyboard: boolean) => {
+    if (move) {
+      setTimeout(pickSelection, 0);
+      return;
+    }
     if (!onSelectText) return;
     setTimeout(() => {
       const content = contentRef.current;
@@ -354,6 +456,18 @@ export function TranslationCard({
           </button>
         </div>
       </div>
+      {move && (
+        <CardMoveBar
+          open={status === "ok"}
+          labels={move.labels}
+          quote={move.quote}
+          own={pick !== null}
+          canStep={(sug?.all.length ?? 0) > 1}
+          onStep={stepMove}
+          onCancel={move.onCancel}
+          onCommit={commitMove}
+        />
+      )}
       <div
         key={contentKey ?? ""}
         ref={contentRef}
@@ -393,6 +507,23 @@ export function TranslationCard({
           />
           );
         })}
+        {move &&
+          moveBoxes.map((b, i) => (
+            <div
+              key={`move:${i}`}
+              aria-hidden="true"
+              data-card-move=""
+              className="pointer-events-none absolute box-border rounded-[3px] border-[1.5px] border-dashed"
+              style={{
+                left: b.left - 3,
+                top: b.top - 1,
+                width: b.width + 6,
+                height: b.height + 2,
+                borderColor: move.color ? `var(--hl-${move.color})` : "var(--muted-foreground)",
+                background: move.color ? `color-mix(in srgb, var(--hl-${move.color}) 18%, transparent)` : undefined,
+              }}
+            />
+          ))}
         {status === "ok" && html !== null ? (
           // Positioned, so the words paint over the marks behind them.
           <div ref={textRef} className="relative" dangerouslySetInnerHTML={{ __html: html }} />

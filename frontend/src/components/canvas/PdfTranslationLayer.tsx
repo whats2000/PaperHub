@@ -39,6 +39,12 @@ import {
 } from "@/lib/translationQueue";
 import { cn } from "@/lib/utils";
 import { useMarkNavStore } from "@/store/markNav";
+import { toast } from "sonner";
+import { useCanvasStore } from "@/store/canvas";
+import { useMarksStore } from "@/store/marks";
+import { useTrManyStore } from "@/store/trMany";
+import { markedWords } from "@/lib/marks/trList";
+import type { CardMove } from "@/components/canvas/TranslationCard";
 
 /** The bottom of the open note card when it sits in the gutter. */
 function stackBelowNoteCard(): number | null {
@@ -52,7 +58,7 @@ import {
   REVEAL_WAIT_MS,
   useTranslationStore,
 } from "@/store/translation";
-import type { Mark } from "@/types/notes";
+import type { Mark, TrNow } from "@/types/notes";
 import type {
   ParagraphsResponse,
   PdfParagraph,
@@ -195,6 +201,8 @@ export function PdfTranslationLayer({
   const cardRef = useRef<HTMLDivElement>(null);
   // Handlers read the pin through a ref so they stay stable across hovers.
   const pinnedKeyRef = useRef<string | null>(null);
+  // Ends a move onto the new translation (board item tr-many); false: none.
+  const endMovingRef = useRef<((committed: boolean) => boolean) | null>(null);
   const activeKeyRef = useRef<string | null>(null);
   // The paragraph under the pointer, tracked even while a card is pinned.
   const pointerKeyRef = useRef<string | null>(null);
@@ -542,6 +550,8 @@ ${next.side}`;
       if (e.key !== "Escape" || e.defaultPrevented) return;
       // Esc in a text field belongs to that field unless a card is pinned.
       if (isEditable(e.target) && pinnedKeyRef.current === null) return;
+      // Moving a mark onto the new translation: Esc changes nothing.
+      if (endMovingRef.current?.(false)) return;
       close();
     };
     document.addEventListener("keydown", onKey);
@@ -822,6 +832,112 @@ ${next.side}`;
     return () => clearInterval(timer);
   }, [reveal, paperId, enabled, readerRef, place, clearHideTimer, close]);
 
+  // ---- moving a mark onto the new translation (board item tr-many) ----
+  // On a PDF the words are picked in the paragraph's translation card: it
+  // is pinned open (translation turned on in the mark's language for it,
+  // and back off on 取消).
+  const moveReq = useTrManyStore((s) => (s.move && s.move.paperId === paperId ? s.move : null));
+  const pdfOnScreen = useCanvasStore((s) => s.readerView?.paperId === paperId && s.readerView.kind === "pdf");
+  const [moving, setMoving] = useState<{ markId: string; key: string; n: number } | null>(null);
+  const movePrev = useRef<{ enabled: boolean; language: string } | null>(null);
+  const endMoving = useCallback(
+    (committed: boolean): boolean => {
+      if (!moving) return false;
+      setMoving(null);
+      useTrManyStore.getState().endMove(moving.n);
+      const prev = movePrev.current;
+      movePrev.current = null;
+      if (!committed) {
+        if (prev) {
+          useTranslationStore.setState((st) => ({
+            enabledByPaper: { ...st.enabledByPaper, [paperId]: prev.enabled },
+            language: prev.language,
+          }));
+        }
+        close();
+      }
+      return true;
+    },
+    [moving, paperId, close],
+  );
+  useLayoutEffect(() => {
+    endMovingRef.current = endMoving;
+  }, [endMoving]);
+  useEffect(() => {
+    if (!moveReq || !pdfOnScreen) return;
+    const mark = trMarksRef.current?.find((m) => m.id === moveReq.markId);
+    const para = mark ? markParagraph(mark, cachedRef.current ?? NO_PARAGRAPHS) : null;
+    if (!mark?.lang || !para) {
+      toast.message(t("notes:trMany.noTranslation", "This paragraph's translation isn't available, so the mark can't be moved onto it."));
+      useTrManyStore.getState().endMove(moveReq.n);
+      return;
+    }
+    const lang = mark.lang;
+    const st = useTranslationStore.getState();
+    const was = { enabled: !!st.enabledByPaper[paperId], language: st.language };
+    if (!was.enabled || !sameLanguage(was.language, lang)) {
+      movePrev.current = was;
+      useTranslationStore.setState((s2) => ({ enabledByPaper: { ...s2.enabledByPaper, [paperId]: true }, language: lang }));
+    } else movePrev.current = null;
+    setMoving({ markId: mark.id, key: para.key, n: moveReq.n });
+    // Its paragraph, scrolled to, its card pinned open.
+    let tries = 0;
+    const timer = setInterval(() => {
+      const frag = readerRef.current?.querySelector<HTMLElement>(`[data-paragraph-key="${CSS.escape(para.key)}"]`);
+      if (!frag && tries++ < REVEAL_WAIT_MS / REVEAL_EVERY_MS) return;
+      clearInterval(timer);
+      if (!frag) return;
+      scrollWithin(frag, { block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      clearHideTimer();
+      pinnedKeyRef.current = para.key;
+      setPinned(para.key);
+      setHover(para.key);
+      place(para.key);
+    }, REVEAL_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [moveReq, pdfOnScreen, paperId, readerRef, place, clearHideTimer, t]);
+  const movingMark = moving ? trMarks?.find((m) => m.id === moving.markId) : undefined;
+  const cardMove: CardMove | null =
+    moving && movingMark && shown?.key === moving.key
+      ? {
+          markId: movingMark.id,
+          quote: markedWords(movingMark),
+          color: movingMark.color,
+          labels: {
+            was: t("notes:trMany.barWas", {
+              defaultValue: "What you marked ({{label}} · {{style}}):",
+              label: useMarksStore.getState().colors.find((c) => c.color === movingMark.color)?.name ?? "",
+              style: t(`notes:marks.style.${movingMark.style ?? "highlight"}`),
+            }),
+            hintSuggest: t(
+              "notes:trMany.hintSuggest",
+              "The dashed box is the closest sentence, only a suggestion. Pick another one, or select words in the new translation with the mouse.",
+            ),
+            hintOwn: t("notes:trMany.hintOwn", "Using the words you selected. You can select again."),
+            prev: t("notes:trMany.prev", "Previous sentence"),
+            next: t("notes:trMany.next", "Next sentence"),
+            cancel: t("notes:trMany.cancel", "Cancel"),
+            here: t("notes:trMany.here", "Mark here"),
+            group: t("notes:trMany.barLabel", "Mark it on the new translation"),
+          },
+          onCommit: async (now: TrNow) => {
+            const before = movingMark.pieces.find((p) => !p.erased && !p.removed && !p.lost && p.tr_now)?.tr_now ?? null;
+            const out = await useMarksStore.getState().moveWords(movingMark.id, now);
+            if (!out) return false;
+            toast(t("notes:trMany.moved", "Marked on the new translation"), {
+              id: "tr-many-moved",
+              action: {
+                label: t("notes:trMany.undo", "Undo"),
+                onClick: () => void useMarksStore.getState().moveWords(movingMark.id, before),
+              },
+            });
+            endMoving(true);
+            return true;
+          },
+          onCancel: () => void endMoving(false),
+        }
+      : null;
+
   return (
     <ActionsCtx.Provider value={actions}>
       <StateCtx.Provider value={state}>{children}</StateCtx.Provider>
@@ -868,6 +984,7 @@ ${next.side}`;
         flashId={flashId}
         onMarksShown={onMarksShown}
         onSelectText={marksCtx ? onSelectText : undefined}
+        move={cardMove}
       />
       {hintPresence.mounted &&
         hint &&
