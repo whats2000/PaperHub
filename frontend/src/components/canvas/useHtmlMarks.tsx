@@ -31,7 +31,9 @@ import { attachHtmlMarks, figureImage, markableObjects, type HtmlMarksHandle, ty
 import { clearIfStill, htmlPlace, translationPlace } from "@/lib/marks/pieces";
 import { inTranslation, translationSelection, type PlacedTranslationPiece } from "@/lib/marks/translationMarks";
 import { useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
-import { trMarkerLabel } from "@/components/canvas/trMarkerLabel";
+import { trManyLabel, trMarkerLabel } from "@/components/canvas/trMarkerLabel";
+import { TrChangedList, type ListAnchor } from "@/components/canvas/TrChangedList";
+import { forwardMark, useTrManyStore } from "@/store/trMany";
 import {
   explainUnshown,
   REVEAL_EVERY_MS,
@@ -250,6 +252,11 @@ export function useHtmlMarks({
   const translation = useTranslationStore((s) => (paperId !== null && s.enabledByPaper[paperId] ? s.language : null));
   // Whether translated words are gone (it can be judged elsewhere).
   const trWords = useTrWordsStore((s) => s.seen);
+  // The mark brought forward on its paragraph: a list row, one opened from
+  // a note a moment ago, the one being moved, else the open card's.
+  const cardMark = useMarkNavStore((s) => (s.card && s.card.paperId === paperId ? s.card.markId : null));
+  const forward = useTrManyStore((s) => (paperId === null ? null : forwardMark(s, paperId, cardMark)));
+  const list = useTrManyStore((s) => (s.list && s.list.paperId === paperId ? s.list : null));
 
   useEffect(() => {
     if (paperId === null) return;
@@ -297,6 +304,20 @@ export function useHtmlMarks({
         if (pid !== null) activateMarker(pid, markId);
       },
       onHover: (markId) => hoverMark(markId),
+      // The 文 of several marks on a paragraph (or those marks): their list;
+      // pressed again, it closes.
+      onMarkers: (ids, { keyboard }) => {
+        const { paperId: pid } = latest.current;
+        if (pid === null) return;
+        const tm = useTrManyStore.getState();
+        if (tm.list?.paperId === pid && tm.list.ids.join() === ids.join()) {
+          tm.closeList();
+          return;
+        }
+        useMarkNavStore.getState().closeCard();
+        tm.openList(pid, ids, keyboard);
+      },
+      markersLabel: (n) => trManyLabel(tRef.current, n),
       markerLabel: (m, changed) => trMarkerLabel(tRef.current, m.lang, changed).name,
       markerTitle: (m, changed) => trMarkerLabel(tRef.current, m.lang, changed).title,
     });
@@ -307,8 +328,8 @@ export function useHtmlMarks({
     };
   }, [doc, paperId]);
   useEffect(() => {
-    handleRef.current?.update({ marks, colors, chunks, visible, focusIds, dark: isDark, pen, translation });
-  }, [doc, marks, colors, chunks, visible, focusIds, isDark, pen, translation, trWords]);
+    handleRef.current?.update({ marks, colors, chunks, visible, focusIds, dark: isDark, pen, translation, forward });
+  }, [doc, marks, colors, chunks, visible, focusIds, isDark, pen, translation, trWords, forward]);
 
   // Where each mark is on screen (the note card points at it), in the
   // window's coordinates; and the card closes on a click elsewhere in the
@@ -348,6 +369,16 @@ export function useHtmlMarks({
       },
     });
     const ours = () => useMarkNavStore.getState().card?.paperId === paperId;
+    const onPress = (e: PointerEvent) => {
+      const open = useTrManyStore.getState().list;
+      if (open?.paperId !== paperId) return;
+      const target = e.target as Element | null;
+      if (target?.nodeType === 1 && target.closest(".ph-mk-tr")) return;
+      const p = handleRef.current?.paragraphRect(open.ids[0]!);
+      if (p && e.clientX >= p.left && e.clientX <= p.right && e.clientY >= p.top && e.clientY <= p.bottom) return;
+      useTrManyStore.getState().closeList();
+    };
+    doc.addEventListener("pointerdown", onPress, true);
     const onClick = (e: MouseEvent) => {
       if (!e.defaultPrevented && ours()) useMarkNavStore.getState().closeCard();
     };
@@ -365,6 +396,7 @@ export function useHtmlMarks({
     doc.addEventListener("keydown", undoKey);
     return () => {
       off();
+      doc.removeEventListener("pointerdown", onPress, true);
       doc.removeEventListener("click", onClick);
       doc.removeEventListener("keydown", undoKey);
       doc.removeEventListener("keydown", onKey, true);
@@ -403,6 +435,7 @@ export function useHtmlMarks({
           return false;
         }
         handle!.flash(reveal.markId);
+        useTrManyStore.getState().flashForward(reveal.markId);
         explainUnshown(reveal.markId, "original");
         return done();
       }
@@ -766,6 +799,37 @@ export function useHtmlMarks({
     return () => doc.removeEventListener("click", onClick, true);
   }, [doc, paperId, pen]);
 
+  // ---- the list of a paragraph's changed marks ----------------------
+  const listFirst = list?.ids[0] ?? null;
+  const listAnchor = useCallback((): ListAnchor | null => {
+    const frame = doc?.defaultView?.frameElement;
+    const handle = handleRef.current;
+    if (!frame || !handle || listFirst === null) return null;
+    const at = frame.getBoundingClientRect();
+    const m = handle.markerRect(listFirst);
+    const p = handle.paragraphRect(listFirst);
+    if (!m || !p) return null;
+    const shift = (r: DOMRect) => ({ left: r.left + at.left, right: r.right + at.left, top: r.top + at.top, bottom: r.bottom + at.top });
+    return { marker: shift(m), paragraph: shift(p), viewport: { left: at.left, right: at.right, top: at.top, bottom: at.bottom } };
+  }, [doc, listFirst]);
+  const listSubscribe = useCallback(
+    (onMove: () => void) => {
+      const win = doc?.defaultView;
+      const frame = win?.frameElement ?? null;
+      win?.addEventListener("scroll", onMove, { passive: true });
+      window.addEventListener("resize", onMove);
+      const ro = frame && typeof ResizeObserver !== "undefined" ? new ResizeObserver(onMove) : null;
+      if (frame) ro?.observe(frame);
+      return () => {
+        win?.removeEventListener("scroll", onMove);
+        window.removeEventListener("resize", onMove);
+        ro?.disconnect();
+      };
+    },
+    [doc],
+  );
+  const listMarks = list ? list.ids.flatMap((id) => marks.filter((m) => m.id === id)) : NO_MARKS;
+
   const objects = useHtmlObjects(doc, paperId !== null);
   const [overButton, setOverButton] = useState<string | null>(null);
   const openObject = (obj: HtmlObject) => {
@@ -805,6 +869,22 @@ export function useHtmlMarks({
           onActivate={() => openObject(obj)}
         />
       ))}
+      <TrChangedList
+        open={list !== null && onScreen && listMarks.length > 0}
+        marks={listMarks}
+        keyboard={list?.keyboard ?? false}
+        anchor={listAnchor}
+        subscribe={listSubscribe}
+        onOpen={(id) => {
+          useTrManyStore.getState().closeList();
+          activateMark(paperId, id);
+        }}
+        onHover={(id) => useTrManyStore.getState().setHovered(id)}
+        onClose={({ back }) => {
+          useTrManyStore.getState().closeList();
+          if (back && listFirst !== null) handleRef.current?.focusMarker(listFirst);
+        }}
+      />
       <MarkPopover
         open={selected !== null}
         anchor={selected?.box ?? null}

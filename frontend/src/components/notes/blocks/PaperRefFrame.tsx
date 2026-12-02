@@ -10,12 +10,15 @@ import { useTranslation } from "react-i18next";
 import { ArrowUpRight, FileText, Languages, Quote, Unlink } from "lucide-react";
 
 import { MarkStylePill } from "@/components/canvas/MarkStylePill";
+import { TrMoveNotice } from "@/components/canvas/TrMoveNotice";
 import { TranslationChanged, TranslationKept } from "@/components/notes/TranslationChanged";
 import { useMarkGone, useMarkLook, useWordsState } from "@/hooks/useMarkLook";
 import { cn } from "@/lib/utils";
 import { truncatedTitle } from "@/lib/truncatedTitle";
 import { useCanvasStore } from "@/store/canvas";
 import { openMarkInReader, useMarkNavStore } from "@/store/markNav";
+import { useMarksStore } from "@/store/marks";
+import { useTrManyStore } from "@/store/trMany";
 
 import {
   markPieces,
@@ -187,6 +190,11 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
             className="mt-1"
             lang={props.lang}
           />
+          {/* The note card has its own; the pane's starts the move in the
+              reader, opened at the mark. */}
+          {!card && paperId !== null && (
+            <PaneMove markId={props.markId} paperId={paperId} words={words} />
+          )}
         </>
       )}
       {!props.anchorLost && props.piecesLost > 0 && (
@@ -271,5 +279,24 @@ function RefFooter({ blockId, props, where }: { blockId: string; props: MarkProp
         </div>
       )}
     </>
+  );
+}
+
+/** A reference in the notes pane: moving its mark onto words of the new
+ * translation (board item tr-many) starts in the reader, at the mark. */
+function PaneMove({ markId, paperId, words }: { markId: string; paperId: number; words: ReturnType<typeof useWordsState> }) {
+  const mark = useMarksStore((s) => s.marksByPaper[paperId]?.find((m) => m.id === markId));
+  return (
+    <TrMoveNotice
+      mark={mark}
+      words={words}
+      quote={false}
+      className="mt-1.5"
+      onMove={(id) => {
+        void openMarkInReader(id, { paperId }).then((ok) => {
+          if (ok) useTrManyStore.getState().requestMove(paperId, id, null);
+        });
+      }}
+    />
   );
 }

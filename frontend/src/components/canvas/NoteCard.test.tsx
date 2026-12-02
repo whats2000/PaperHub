@@ -19,6 +19,7 @@ import { resetMarkOps, useMarksStore } from "@/store/marks";
 import { useNotesPaneStore } from "@/store/notesPane";
 import { clearPendingNoteOps, pendingNoteOps, useNotesStore } from "@/store/notes";
 import { useTranslationStore } from "@/store/translation";
+import { useTrManyStore } from "@/store/trMany";
 import type { Mark, NoteBlock } from "@/types/notes";
 import { undo } from "@tiptap/pm/history";
 import { NodeSelection } from "@tiptap/pm/state";
@@ -456,11 +457,42 @@ describe("a mark whose translated words are gone", () => {
       [true, "日本語"],
     ] as const) {
       act(() => void useTranslationStore.setState({ enabledByPaper: { 3: on }, language }));
-      expect(within(card).getByTestId("note-card-changed")).toHaveTextContent("The translation has changed. The original is shown now.");
+      expect(within(card).getByTestId("note-card-changed")).toHaveTextContent(
+        "The translation has changed: shown on the whole original paragraph for now, not on the sentence you marked",
+      );
       const offer = within(card).getByTestId("note-card-translation").closest<HTMLElement>("[data-state]")!;
       expect(offer.dataset.state).toBe("closed");
       expect(offer.hasAttribute("inert")).toBe(true);
     }
+  });
+
+  it("shows the words marked in full and offers to mark them on the new translation (tr-many)", async () => {
+    const long = "我們該如何建構能夠學習並利用任意長上下文的視動態策略？".repeat(4);
+    seed([mark("mk_1", "q1", { lang: "繁體中文", view: "html", status: "translation_changed", pieces: [{ quote: long }] }), mark("mk_3", "q3")]);
+    const card = await openCard();
+    const notice = within(card).getByTestId("tr-move-notice");
+    expect(notice).toHaveTextContent(long);
+    expect(notice.dataset.kind).toBe("changed");
+    fireEvent.click(within(notice).getByRole("button", { name: "Mark it on the new translation" }));
+    expect(useTrManyStore.getState().move).toMatchObject({ paperId: 3, markId: "mk_1" });
+    expect(useMarkNavStore.getState().card).toBeNull();
+  });
+
+  it("a mark moved onto the new translation lists what was marked and what it is on now", async () => {
+    const moved = mark("mk_1", "q1", {
+      lang: "繁體中文",
+      view: "html",
+      pieces: [{ quote: "舊的字", tr_now: { quote: "新的字", tr_start: 0, tr_end: 3, tr_prefix: "", tr_suffix: "" } }],
+    });
+    seed([moved, mark("mk_3", "q3")]);
+    const card = await openCard();
+    const notice = within(card).getByTestId("tr-move-notice");
+    expect(notice.dataset.kind).toBe("moved");
+    expect(notice).toHaveTextContent("What you marked");
+    expect(notice).toHaveTextContent("舊的字");
+    expect(within(notice).getByTestId("tr-move-now")).toHaveTextContent("Now on the new translation: 新的字");
+    expect(within(notice).getByRole("button", { name: "Mark other words" })).toBeTruthy();
+    expect(within(card).queryByTestId("note-card-changed")?.closest<HTMLElement>("[data-state]")?.dataset.state).not.toBe("open");
   });
 
   it("doesn't say the original is shown when a reader has looked and it isn't in the paper", async () => {

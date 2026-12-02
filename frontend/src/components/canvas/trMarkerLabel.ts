@@ -18,3 +18,14 @@ export function trMarkerLabel(t: TFunction, lang: string | null, changed: boolea
   });
   return { title: label, name: label };
 }
+
+/** What the one 文 of several marks on a paragraph (their words gone) says. */
+export function trManyLabel(t: TFunction, count: number): { title: string; name: string } {
+  return {
+    title: t("notes:trMany.header", "The translation has changed and the words you marked can't be found, so these marks are shown on the whole original paragraph for now, not on the sentence you marked."),
+    name: t("notes:trMany.markerName", {
+      defaultValue: "{{count}} marks whose translation has changed. Open the list",
+      count,
+    }),
+  };
+}

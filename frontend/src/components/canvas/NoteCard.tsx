@@ -15,6 +15,7 @@ import { ArrowUpRight, ChevronRight, Languages, NotebookPen, PanelRightOpen, Tra
 import { useTranslation } from "react-i18next";
 
 import { MarkStylePill } from "@/components/canvas/MarkStylePill";
+import { TrMoveNotice } from "@/components/canvas/TrMoveNotice";
 import { NoteEditor } from "@/components/notes/NoteEditor";
 import { TranslationChanged, TranslationKept } from "@/components/notes/TranslationChanged";
 import { langShort, sameName, sectionLabel } from "@/components/notes/blocks/markProps";
@@ -42,7 +43,8 @@ import {
 import { useMarksStore } from "@/store/marks";
 import { useNotesPaneStore } from "@/store/notesPane";
 import { useNotesStore } from "@/store/notes";
-import { shownOnOriginal, useTranslationStore } from "@/store/translation";
+import { useTranslationStore } from "@/store/translation";
+import { useTrManyStore } from "@/store/trMany";
 import type { NoteBlock } from "@/types/notes";
 
 /** The card's exit (it shrinks back toward the mark). */
@@ -547,8 +549,17 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
         {mark?.lang && (
           <>
             <TranslationChanged open={words === "original"} testId="note-card-changed" className="mx-2.5 mb-1.5">
-              {shownOnOriginal(t)}
+              {t("trMany.cardNotice", "The translation has changed: shown on the whole original paragraph for now, not on the sentence you marked")}
             </TranslationChanged>
+            <TrMoveNotice
+              mark={mark}
+              words={words}
+              className="mx-2.5 mb-2"
+              onMove={(id) => {
+                useTrManyStore.getState().requestMove(paperId, id, null);
+                closeCard();
+              }}
+            />
             <TranslationKept open={words === "kept"} testId="note-card-kept" className="mx-2.5 mb-1.5" lang={mark.lang} />
           </>
         )}

@@ -308,7 +308,7 @@ export interface HtmlMarksOptions {
   markerTitle?: (mark: Mark, changed: boolean) => string;
   /** A click (or Enter) on the one 文 of a paragraph holding several marks
    * whose words are gone, or on those marks there: all of them, in order. */
-  onMarkers?: (markIds: string[]) => void;
+  onMarkers?: (markIds: string[], how: { keyboard: boolean }) => void;
   /** That 文's accessible name and tooltip. */
   markersLabel?: (count: number) => { name: string; title: string };
   /** The mark brought forward among those on its paragraph (a list row, its
@@ -342,6 +342,8 @@ export interface HtmlMarksHandle {
   markerRect: (markId: string) => DOMRect | null;
   /** Where that paragraph is, in the document's client coordinates. */
   paragraphRect: (markId: string) => DOMRect | null;
+  /** Focus goes to the 文 of a mark (its paragraph's); false: none drawn. */
+  focusMarker: (markId: string) => boolean;
   /** Removes every overlay node, style and listener. */
   detach: () => void;
 }
@@ -1089,7 +1091,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       e.preventDefault();
       e.stopPropagation();
       const id = (button as HTMLElement).dataset.mark;
-      if (id) openMarker(id);
+      if (id) openMarker(id, e.detail === 0);
       return;
     }
     const sel = doc.getSelection();
@@ -1101,14 +1103,14 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
     if (found.original && target?.nodeType === 1 && target.closest(o.pen ? `a[href], ${PEN_OBJECTS}` : "a[href]")) return;
     e.preventDefault();
     e.stopPropagation();
-    if (found.marker) openMarker(found.id);
-    else if (found.original && groupOf(found.id).length > 1 && o.onMarkers) o.onMarkers(groupOf(found.id));
+    if (found.marker) openMarker(found.id, false);
+    else if (found.original && groupOf(found.id).length > 1 && o.onMarkers) o.onMarkers(groupOf(found.id), { keyboard: false });
     else o.onClick?.(found.id, found.piece);
   };
   /** A 文: of several marks on a paragraph, all of them; else its own. */
-  const openMarker = (id: string) => {
+  const openMarker = (id: string, keyboard: boolean) => {
     const group = groupOf(id);
-    if (group.length > 1 && o.onMarkers) o.onMarkers(group);
+    if (group.length > 1 && o.onMarkers) o.onMarkers(group, { keyboard });
     else o.onMarker?.(id);
   };
   doc.addEventListener("mousemove", onMove);
@@ -1252,6 +1254,13 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       return el?.isConnected ? el.getBoundingClientRect() : null;
     },
     paragraphRect: (markId) => drawn.get(markId)?.marker?.getBoundingClientRect() ?? null,
+    focusMarker: (markId) => {
+      const el = drawn.get(groupOf(markId)[0] ?? markId)?.markerEl;
+      if (!el?.isConnected) return false;
+      (win?.frameElement as HTMLElement | null)?.focus?.({ preventScroll: true });
+      el.focus({ preventScroll: true });
+      return true;
+    },
     detach: () => {
       detached = true;
       doc.removeEventListener("mousemove", onMove);

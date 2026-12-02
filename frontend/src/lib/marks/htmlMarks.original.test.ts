@@ -474,6 +474,7 @@ describe("several marks whose words are gone on one paragraph (tr-many)", () => 
     expect(m.dataset.color).toBeUndefined();
     expect(h.groupOf("b")).toEqual(["a", "b", "c"]);
     expect(h.markerRect("c")).not.toBeNull();
+    expect(h.focusMarker("b")).toBe(true);
   });
 
   it("one mark: a plain 文 in its colour", () => {
@@ -498,7 +499,11 @@ describe("several marks whose words are gone on one paragraph (tr-many)", () => 
     attach(doc, { marks: three(), onMarkers, onMarker, onClick });
     markers(doc)[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     click(doc, 100, 70);
-    expect(onMarkers.mock.calls).toEqual([[["a", "b", "c"]], [["a", "b", "c"]]]);
+    // A press on 文 from the keyboard (no pointer): its first row takes focus.
+    expect(onMarkers.mock.calls).toEqual([
+      [["a", "b", "c"], { keyboard: true }],
+      [["a", "b", "c"], { keyboard: false }],
+    ]);
     expect(onClick).not.toHaveBeenCalled();
     const one = makeDoc();
     attach(one, { marks: [gone("a")], onMarkers, onMarker });
