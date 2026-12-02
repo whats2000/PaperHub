@@ -645,7 +645,7 @@ describe("useHtmlMarks on a translation: what the reader does next", () => {
     expect(doc.querySelector('.ph-mk[data-mark="mt"]')!.hasAttribute("data-flash")).toBe(true);
   });
 
-  const ON_ORIGINAL = "The translation has changed. The original is shown now.";
+  const ON_ORIGINAL = "The translation has changed. Shown on the whole original paragraph for now.";
   const drawn = (doc: Document) => doc.querySelector('.ph-mk[data-mark="mt"]:not([data-leaving])')!;
 
   it("says only why when the paragraph's translation failed: the 文 flashes, with no button", async () => {
@@ -738,7 +738,7 @@ describe("useHtmlMarks on a translation: what the reader does next", () => {
     render(createElement(Host, { doc }));
     const marker = doc.querySelector<HTMLButtonElement>('.ph-mk-tr[data-mark="mt"]')!;
     expect(marker.title).toBe(ON_ORIGINAL);
-    expect(marker.getAttribute("aria-label")).toBe("The translation has changed. The original is shown now. Open its note");
+    expect(marker.getAttribute("aria-label")).toBe("The translation has changed. Shown on the whole original paragraph for now. Open its note");
     const clicks = [
       () => marker.click(),
       () => doc.body.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 12, clientY: 45 })),

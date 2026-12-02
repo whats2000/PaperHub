@@ -29,7 +29,7 @@ vi.mock("sonner", () => ({
 
 const LANG = "繁體中文";
 const KEY = "p:/page/0/Text/1";
-const ON_ORIGINAL = "The translation has changed. The original is shown now.";
+const ON_ORIGINAL = "The translation has changed. Shown on the whole original paragraph for now.";
 /** Pages are 600 x 800 points, shown at 600 x 800 px. The paragraph is in
  * the left column, the right column and on the next page. */
 const PARA: PdfParagraph = {

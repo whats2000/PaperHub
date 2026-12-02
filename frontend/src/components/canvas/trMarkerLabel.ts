@@ -9,7 +9,7 @@ export function trMarkerLabel(t: TFunction, lang: string | null, changed: boolea
   if (changed) {
     return {
       title: shownOnOriginal(t),
-      name: t("notes:marks.trOnOriginalOpen", "The translation has changed. The original is shown now. Open its note"),
+      name: t("notes:marks.trOnOriginalOpen", "The translation has changed. Shown on the whole original paragraph for now. Open its note"),
     };
   }
   const label = t("notes:marks.trMarker", {

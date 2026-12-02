@@ -342,6 +342,8 @@ export interface HtmlMarksHandle {
   markerRect: (markId: string) => DOMRect | null;
   /** Where that paragraph is, in the document's client coordinates. */
   paragraphRect: (markId: string) => DOMRect | null;
+  /** The paragraph a mark on a translation translates (where its 文 is). */
+  paragraphOf: (markId: string) => Element | null;
   /** Focus goes to the 文 of a mark (its paragraph's); false: none drawn. */
   focusMarker: (markId: string) => boolean;
   /** Removes every overlay node, style and listener. */
@@ -1254,6 +1256,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       return el?.isConnected ? el.getBoundingClientRect() : null;
     },
     paragraphRect: (markId) => drawn.get(markId)?.marker?.getBoundingClientRect() ?? null,
+    paragraphOf: (markId) => drawn.get(markId)?.marker ?? null,
     focusMarker: (markId) => {
       const el = drawn.get(groupOf(markId)[0] ?? markId)?.markerEl;
       if (!el?.isConnected) return false;

@@ -115,7 +115,7 @@ export type UnshownReason = "original" | "unavailable" | "changed" | "timeout";
 
 /** The notice for a mark whose words are gone, wherever it is said. */
 export const shownOnOriginal = (t: TFunction) =>
-  t("notes:marks.trOnOriginal", "The translation has changed. The original is shown now.");
+  t("notes:marks.trOnOriginal", "The translation has changed. Shown on the whole original paragraph for now.");
 
 /** Says why a mark asked to be shown isn't shown in its translated words.
  * When showing this mark turned translation on, its one message says both
