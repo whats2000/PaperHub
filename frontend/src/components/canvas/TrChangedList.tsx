@@ -135,8 +135,18 @@ function ListBody({
     const onDown = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) closeRef.current({ back: false });
     };
+    // Esc anywhere in the app (focus still on 文, say) goes back to 文.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      closeRef.current({ back: true });
+    };
     window.addEventListener("pointerdown", onDown, true);
-    return () => window.removeEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {

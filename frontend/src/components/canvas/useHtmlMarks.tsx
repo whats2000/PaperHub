@@ -387,10 +387,11 @@ export function useHtmlMarks({
     const onPress = (e: PointerEvent) => {
       const open = useTrManyStore.getState().list;
       if (open?.paperId !== paperId) return;
-      const target = e.target as Element | null;
-      if (target?.nodeType === 1 && target.closest(".ph-mk-tr")) return;
-      const p = handleRef.current?.paragraphRect(open.ids[0]!);
-      if (p && e.clientX >= p.left && e.clientX <= p.right && e.clientY >= p.top && e.clientY <= p.bottom) return;
+      // 文 takes no pointer events (it is hit-tested): by where it is.
+      const inside = (r: DOMRect | null | undefined) =>
+        !!r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      const handle = handleRef.current;
+      if (inside(handle?.markerRect(open.ids[0]!)) || inside(handle?.paragraphRect(open.ids[0]!))) return;
       useTrManyStore.getState().closeList();
     };
     doc.addEventListener("pointerdown", onPress, true);
@@ -398,6 +399,14 @@ export function useHtmlMarks({
       if (!e.defaultPrevented && ours()) useMarkNavStore.getState().closeCard();
     };
     const onKey = (e: KeyboardEvent) => {
+      // The list of a paragraph's marks: Esc in the paper goes back to its 文.
+      const list = useTrManyStore.getState().list;
+      if (e.key === "Escape" && !e.defaultPrevented && list?.paperId === paperId) {
+        e.preventDefault();
+        useTrManyStore.getState().closeList();
+        handleRef.current?.focusMarker(list.ids[0]!);
+        return;
+      }
       if (e.key === "Escape" && !e.defaultPrevented && ours()) {
         e.preventDefault();
         useMarkNavStore.getState().closeCard();

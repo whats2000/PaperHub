@@ -22,6 +22,8 @@ const LANG = "繁體中文";
 function frameDoc(): Document {
   const frame = document.createElement("iframe");
   document.body.appendChild(frame);
+  // The reader's box: 文 and its paragraph are in view.
+  frame.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
   const doc = frame.contentDocument!;
   doc.body.innerHTML = PAPER;
   const FrameRange = (frame.contentWindow as unknown as { Range: typeof Range }).Range;
@@ -99,11 +101,22 @@ describe("文 N and its list in the reader", () => {
     const press = () => act(() => void wen.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
     press();
     expect(useTrManyStore.getState().list).not.toBeNull();
+    // 文 takes no pointer events: a press there (on what is under it) is
+    // not "outside", so the click after it closes the list.
+    wen.getBoundingClientRect = () => new DOMRect(400, 20, 30, 18);
+    act(() => void doc.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 410, clientY: 28 })));
+    expect(useTrManyStore.getState().list).not.toBeNull();
     press();
     expect(useTrManyStore.getState().list).toBeNull();
     press();
     act(() => void doc.querySelectorAll("p")[1]!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 5, clientY: 300 })));
     expect(useTrManyStore.getState().list).toBeNull();
+    // Esc in the paper (the focus on 文) closes it, and 文 opens it again.
+    press();
+    act(() => void doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(useTrManyStore.getState().list).toBeNull();
+    press();
+    expect(useTrManyStore.getState().list).not.toBeNull();
   });
 
   it("from a note: the mark is brought forward for a moment", () => {

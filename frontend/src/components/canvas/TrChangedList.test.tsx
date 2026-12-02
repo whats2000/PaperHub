@@ -89,6 +89,12 @@ describe("the list of a paragraph's changed marks", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  it("Esc with the focus elsewhere in the app goes back to 文 too", () => {
+    const { onClose } = setup();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledWith({ back: true });
+  });
+
   it("brings the mark under the pointer forward, and lets go when the pointer leaves", () => {
     const { onHover } = setup();
     fireEvent.mouseEnter(screen.getAllByRole("option")[1]!);
