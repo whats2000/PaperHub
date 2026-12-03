@@ -50,7 +50,7 @@ export const SAME_PASSAGE_LATIN = 0.4;
 /** The bar for a quote: Latin letters (the paper's own English) or not. */
 const samePassage = (quote: string) => {
   const letters = quote.match(/\p{L}/gu) ?? [];
-  const latin = letters.filter((c) => /[A-Za-zÀ-ɏ]/.test(c)).length;
+  const latin = letters.filter((c) => /[A-Za-z\u00c0-\u024f]/.test(c)).length;
   return letters.length && latin / letters.length > 0.5 ? SAME_PASSAGE_LATIN : SAME_PASSAGE;
 };
 
