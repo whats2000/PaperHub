@@ -43,7 +43,8 @@ async def test_refused_shapes(conn):
     m, _, live = await _deleted_with_a_live_block(conn)
     with pytest.raises(MarkInputError):
         await reanchor_mark(conn, m["id"], [])
-    with pytest.raises(MarkInputError):
+    # A block that does not show it (changed or gone meanwhile): stale state.
+    with pytest.raises(MarkConflict):
         await reanchor_mark(conn, m["id"], [_piece("x")], revive_on="b_nope")
     with pytest.raises(MarkConflict):
         await reanchor_mark(conn, m["id"], [_piece("x")])
@@ -79,7 +80,7 @@ async def test_a_block_of_another_note_cannot_bring_it_back(conn):
     blk = await apply_ops(conn, other.id, base_revision=other.revision, actor="user",
                           ops=[Op(op="insert", after=None, block=BlockIn(
                               type="paperQuote", props={"markId": m["id"], "quote": "hello world"}))])
-    with pytest.raises(MarkInputError):
+    with pytest.raises(MarkConflict):
         await reanchor_mark(conn, m["id"], [_piece("x")], revive_on=blk.applied[0])
 
 

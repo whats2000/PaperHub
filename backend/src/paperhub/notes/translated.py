@@ -341,7 +341,7 @@ async def _revive_on(conn: aiosqlite.Connection, m: dict[str, Any], block_id: st
         row = await cur.fetchone()
     shows = row is not None and (json.loads(row[0]).get("props") or {}).get("markId") == m["id"]
     if not shows:
-        raise MarkInputError(f"block {block_id} does not show mark {m['id']}")
+        raise MarkConflict(f"block {block_id} does not show mark {m['id']}")
     await write_row(conn, "UPDATE note_marks SET deleted_at = NULL, block_id = ? WHERE id = ?",
                     (block_id, m["id"]))
     m["deleted_at"], m["block_id"] = None, block_id

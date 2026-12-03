@@ -242,7 +242,7 @@ async def test_moving_a_translation_mark_via_api(client: AsyncClient, tmp_path: 
     await client.delete(f"/marks/{mark['id']}")
     refused = await client.put(f"/marks/{mark['id']}/translation-words",
                                json={"now": now, "revive_on": "b_nope"})
-    assert refused.status_code == 422
+    assert refused.status_code == 409
     gone = await client.put(f"/marks/{mark['id']}/translation-words", json={"now": now})
     assert gone.status_code == 409
 
@@ -264,7 +264,7 @@ async def test_putting_a_mark_back_on_the_papers_own_words(client: AsyncClient) 
     mark = (await client.post("/marks", json=_body(pieces=[_piece("hello")]))).json()["mark"]
     await client.delete(f"/marks/{mark['id']}")
     refused = await client.put(f"/marks/{mark['id']}/words", json={"pieces": [_piece("hi")], "revive_on": "b_nope"})
-    assert refused.status_code == 422
+    assert refused.status_code == 409
     gone = await client.put(f"/marks/{mark['id']}/words", json={"pieces": [_piece("hi")]})
     assert gone.status_code == 409
     assert (await client.put("/marks/mk_nope/words", json={"pieces": [_piece("hi")]})).status_code == 404

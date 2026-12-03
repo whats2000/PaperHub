@@ -224,7 +224,7 @@ async def test_a_deleted_mark_comes_back_on_its_live_block_and_new_words(conn, t
 
 async def test_reviving_on_a_block_that_does_not_show_it_is_refused(conn, tmp_path):
     m, _, _ = await _deleted_with_a_live_block(conn, tmp_path)
-    with pytest.raises(MarkInputError):
+    with pytest.raises(MarkConflict):
         await retarget_mark(conn, m["id"], NOW, revive_on="b_nope")
     with pytest.raises(MarkConflict):
         await retarget_mark(conn, m["id"], NOW)
