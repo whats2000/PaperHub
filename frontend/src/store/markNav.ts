@@ -377,17 +377,20 @@ export function activateMarker(paperId: number, markId: string): void {
 /** Opens the mark's card once the reader has shown the mark (or said why it
  * can't): opened earlier, while the reader still slides to the other view,
  * the card finds no anchor and falls back to a place over the chat. */
-function openCardAfterReveal(paperId: number, markId: string): void {
+function openCardAfterReveal(paperId: number, markId: string, still: () => boolean = () => true): void {
   const tr = useTranslationStore;
   const reveal = tr.getState().reveal;
+  const open = () => {
+    if (still()) useMarkNavStore.getState().openCard(paperId, markId);
+  };
   if (!reveal || reveal.markId !== markId) {
-    useMarkNavStore.getState().openCard(paperId, markId);
+    open();
     return;
   }
   const off = tr.subscribe((s) => {
     if (s.reveal?.n === reveal.n) return;
     off();
-    useMarkNavStore.getState().openCard(paperId, markId);
+    open();
   });
 }
 
@@ -498,20 +501,42 @@ export async function openMarkInReader(markId: string, opts: OpenInReaderOptions
 // Ctrl+Z / redo of a restyle shows what changed.
 onMarkRestyled(revealIfAway);
 
+/** The card's own jump to a mark on another paper, while the reader goes
+ * there: that paper showing is the jump, not the user leaving. */
+let following: { paperId: number; markId: string } | null = null;
+
 // The card belongs to the paper in the reader: closing the reader, or
-// showing another paper there, closes it (with its exit).
+// showing another paper there, closes it (with its exit). Its own jump to
+// another paper's mark keeps it open: it re-points there.
 useCanvasStore.subscribe((s) => {
   const card = useMarkNavStore.getState().card;
   if (!card) return;
-  if (!s.open || (s.activePaperId !== null && s.activePaperId !== card.paperId)) {
+  const elsewhere = s.activePaperId !== null && s.activePaperId !== card.paperId;
+  if (s.open && elsewhere && following && s.activePaperId === following.paperId) return;
+  if (!s.open || elsewhere) {
+    following = null;
     useMarkNavStore.getState().closeCard();
   }
 });
 
-/** A Show ↗ jumper in the note card: the paper scrolls to that mark, it
- * flashes, and the card points at it. */
+/** A jumper in the note card (a reference's source chip, Show ↗): the
+ * mark's own paper scrolls to it, it flashes, and the card points at it. On
+ * another paper the card stays open through the switch and re-points once
+ * the reader has shown the mark (a tab switch or closing meanwhile still
+ * closes it). */
 export function jumpToMark(paperId: number, markId: string): void {
-  void openMarkInReader(markId, { paperId }).then((ok) => {
-    if (ok) openCardAfterReveal(paperId, markId);
+  const own = findMark(markId)?.paper_content_id ?? paperId;
+  const card = useMarkNavStore.getState().card;
+  const token = card && card.paperId !== own ? { paperId: own, markId } : null;
+  if (token) following = token;
+  const still = () => !token || (following === token && useMarkNavStore.getState().card !== null);
+  void openMarkInReader(markId, { paperId: own }).then((ok) => {
+    if (ok && still()) {
+      openCardAfterReveal(own, markId, () => {
+        const go = still();
+        if (token && following === token) following = null;
+        return go;
+      });
+    } else if (token && following === token) following = null;
   });
 }

@@ -300,7 +300,7 @@ function RefFooter({
     }
     // The note card is beside the paper: there, the card's own jump.
     if (card && props.markId) {
-      card.onJump(props.markId);
+      card.onJump(props.markId, pid);
       return;
     }
     const opened = props.markId

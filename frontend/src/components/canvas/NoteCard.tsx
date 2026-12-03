@@ -377,7 +377,8 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
   const words = useWordsState(mark?.id ?? "", false);
   const trOff = !!mark?.lang && words === "there" && !(trEnabled && sameLanguage(trLanguage, mark.lang));
 
-  const onJump = useCallback((id: string) => jumpToMark(paperId, id), [paperId]);
+  // A reference on another paper: that paper (the card follows it there).
+  const onJump = useCallback((id: string, pid?: number) => jumpToMark(pid ?? paperId, id), [paperId]);
   const editorCard = useMemo(
     () => (current ? { partId: current.id, markId, onJump } : undefined),
     [current, markId, onJump],

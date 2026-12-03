@@ -128,7 +128,7 @@ export interface NoteEditorProps {
   /** The note card: the one note of the section shown (a part id; the rest
    * of the note is hidden), the mark clicked (its reference is tinted) and
    * where another reference's Show ↗ goes. */
-  card?: { partId: string; markId: string; onJump: (markId: string) => void };
+  card?: { partId: string; markId: string; onJump: (markId: string, paperId?: number) => void };
   /** Where the find strip goes (the pane's, under its toolbar); none: at
    * the top of this editor. */
   findHost?: HTMLElement | null;
