@@ -568,7 +568,13 @@ export function attachPicker(o: PickerOptions): Picker {
     });
   };
   const RO = (win as { ResizeObserver?: typeof ResizeObserver } | null)?.ResizeObserver ?? globalThis.ResizeObserver;
-  const ro = RO ? new RO(follow) : null;
+  // A resize is reported after layout and before paint, once per frame:
+  // re-placed there, the guess never shows a frame off the words.
+  const ro = RO
+    ? new RO(() => {
+        if (!gone) redraw();
+      })
+    : null;
   ro?.observe(doc.documentElement);
   if (doc.body) ro?.observe(doc.body);
   const words = o.text();

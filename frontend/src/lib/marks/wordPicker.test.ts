@@ -195,8 +195,12 @@ describe("the handles follow the words when the page moves (user bug: they staye
     // Translations arrive above it: the words are 684 px lower now.
     y = 784;
     observers.forEach((cb) => cb());
-    await new Promise((r) => requestAnimationFrame(() => r(undefined)));
     expect(hs.style.top).toBe("784px");
+    // An image loading moves them too (on the next frame).
+    y = 900;
+    document.dispatchEvent(new Event("load"));
+    await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+    expect(hs.style.top).toBe("900px");
     picker.destroy();
   });
 });
