@@ -1,7 +1,7 @@
 """The undo of a put-back never deletes a mark a live block still shows."""
 import pytest
 
-from paperhub.notes.marks import MarkConflict, create_mark, list_marks
+from paperhub.notes.marks import MarkConflict, create_mark, delete_mark, list_marks
 from paperhub.notes.ops import BlockIn, Op, apply_ops
 from paperhub.notes.store import get_note, list_blocks
 from paperhub.notes.translated import reanchor_mark
@@ -18,7 +18,9 @@ async def test_undo_of_put_back_deletes_mark_two_live_blocks_show(conn):
     m, saved = await create_mark(conn, _in([_piece("hello world")]))
     nid = saved.note_id
     [a] = await list_blocks(conn, nid)
-    await _apply(conn, nid, [Op(op="delete", block_id=a.id)])          # cut
+    # The mark deleted (the reader's Delete: a paste of its block later
+    # stays a lost reference; a cut's mark would come back with the paste).
+    await delete_mark(conn, m["id"])
     assert await list_marks(conn, 1) == []
     b = (await _apply(conn, nid, [Op(op="insert", after=None,
           block=BlockIn(type="paperQuote", props=a.props))])).applied[0]   # paste: a lost block
@@ -44,7 +46,7 @@ async def test_undo_of_put_back_is_refused_while_an_inline_citation_shows_it(con
     m, saved = await create_mark(conn, _in([_piece("hello world")]))
     nid = saved.note_id
     [a] = await list_blocks(conn, nid)
-    await _apply(conn, nid, [Op(op="delete", block_id=a.id)])
+    await delete_mark(conn, m["id"])
     b = (await _apply(conn, nid, [Op(op="insert", after=None,
           block=BlockIn(type="paperQuote", props=a.props))])).applied[0]
     await reanchor_mark(conn, m["id"], [_piece("hello there", 40)], marked="hello world", revive_on=b)
@@ -59,7 +61,7 @@ async def test_undo_of_put_back_deletes_it_again_when_nothing_else_shows_it(conn
     m, saved = await create_mark(conn, _in([_piece("hello world")]))
     nid = saved.note_id
     [a] = await list_blocks(conn, nid)
-    await _apply(conn, nid, [Op(op="delete", block_id=a.id)])
+    await delete_mark(conn, m["id"])
     b = (await _apply(conn, nid, [Op(op="insert", after=None,
           block=BlockIn(type="paperQuote", props=a.props))])).applied[0]
     await reanchor_mark(conn, m["id"], [_piece("hello there", 40)], marked="hello world", revive_on=b)
