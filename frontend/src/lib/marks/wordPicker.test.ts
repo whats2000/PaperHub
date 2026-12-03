@@ -84,6 +84,79 @@ describe("the confirm strip", () => {
     expect(more.textContent).toBe("展開");
   });
 
+  describe("展開 / 收起 glide (no jump)", () => {
+    /** One line is 18 px, the whole quote 72 px (jsdom has no layout). */
+    function strip(reduced = false) {
+      const was = window.matchMedia;
+      window.matchMedia = ((q: string) => ({ matches: reduced && q.includes("reduce"), media: q })) as unknown as typeof window.matchMedia;
+      onTestFinished(() => {
+        window.matchMedia = was;
+      });
+      const s = buildStrip(document, { labels: LABELS, quote: "很長的當時標的文字".repeat(20), color: "red", onCancel: vi.fn(), onConfirm: vi.fn() });
+      document.body.appendChild(s.el);
+      onTestFinished(() => s.el.remove());
+      const words = s.el.querySelector<HTMLElement>(".ph-rt-was b")!;
+      const full = () => !words.classList.contains("ph-rt-clamp");
+      Object.defineProperty(words, "scrollHeight", { get: () => 72, configurable: true });
+      Object.defineProperty(words, "offsetHeight", {
+        get: () => (words.style.height ? parseFloat(words.style.height) : full() ? 72 : 18),
+        configurable: true,
+      });
+      const more = s.el.querySelector<HTMLButtonElement>(".ph-rt-more")!;
+      more.hidden = false;
+      return { s, words, more };
+    }
+
+    it("展開 grows the line from one line to its full height, then lets go", () => {
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const { words, more } = strip();
+      more.focus();
+      more.click();
+      // From one line, growing to all of it, with an eased height transition.
+      expect(words.style.transition).toMatch(/height 200ms ease-out/);
+      vi.advanceTimersByTime(20);
+      expect(words.style.height).toBe("72px");
+      expect(words.style.overflow).toBe("hidden");
+      expect([more.textContent, more.getAttribute("aria-expanded")]).toEqual(["收起", "true"]);
+      expect(document.activeElement).toBe(more);
+      vi.advanceTimersByTime(300);
+      // Done: no fixed height left behind, unclamped.
+      expect([words.style.height, words.style.overflow, words.style.transition]).toEqual(["", "", ""]);
+      expect(words.classList.contains("ph-rt-clamp")).toBe(false);
+    });
+
+    it("收起 shrinks it back to one line, and clamps it only once there", () => {
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const { words, more } = strip();
+      more.click();
+      vi.advanceTimersByTime(400);
+      more.click();
+      expect([more.textContent, more.getAttribute("aria-expanded")]).toEqual(["展開", "false"]);
+      // Still the full text while it shrinks (no reflow at the start) ...
+      expect(words.classList.contains("ph-rt-clamp")).toBe(false);
+      vi.advanceTimersByTime(20);
+      expect(words.style.height).toBe("18px");
+      // ... and the ellipsis once it is one line.
+      vi.advanceTimersByTime(300);
+      expect(words.classList.contains("ph-rt-clamp")).toBe(true);
+      expect(words.style.height).toBe("");
+    });
+
+    it("with reduced motion it switches at once", () => {
+      const { words, more } = strip(true);
+      more.click();
+      expect([words.classList.contains("ph-rt-clamp"), words.style.height, words.style.transition]).toEqual([false, "", ""]);
+      more.click();
+      expect([words.classList.contains("ph-rt-clamp"), words.style.height]).toEqual([true, ""]);
+    });
+  });
+
   it("opens the yellow line when the translation changed while confirming", () => {
     const was = window.matchMedia;
     window.matchMedia = ((q: string) => ({ matches: q.includes("reduce"), media: q })) as unknown as typeof window.matchMedia;

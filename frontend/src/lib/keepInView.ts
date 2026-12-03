@@ -39,6 +39,9 @@ export interface KeepInViewOptions {
   margin?: number;
   /** Ends once nothing needed a correction for this long (ms). */
   quietMs?: number;
+  /** "center" (default): out of view, it is centred again. "nearest": only
+   * as far as it takes to show it (a strip growing at its bottom). */
+  block?: "center" | "nearest";
 }
 
 export interface KeepInView {
@@ -53,7 +56,7 @@ const QUIET_MS = 8000;
 const EASE = 0.2;
 
 export function keepInView(o: KeepInViewOptions): KeepInView {
-  const { scroller, target, reduced = false, margin = MARGIN, quietMs = QUIET_MS } = o;
+  const { scroller, target, reduced = false, margin = MARGIN, quietMs = QUIET_MS, block = "center" } = o;
   const doc = scroller.ownerDocument;
   const win = doc.defaultView;
   const isRoot = scroller === doc.scrollingElement || scroller === doc.documentElement;
@@ -92,11 +95,15 @@ export function keepInView(o: KeepInViewOptions): KeepInView {
       const box = view();
       const room = box.height - 2 * margin;
       const fits = r.bottom - r.top <= room;
+      const above = r.top - (box.top + margin);
+      const below = r.bottom - (box.top + box.height - margin);
       // How far it is from where it should be (>0: below).
-      const off = fits ? (r.top + r.bottom) / 2 - (box.top + box.height / 2) : r.top - (box.top + margin);
-      const out = fits
-        ? r.top < box.top + margin || r.bottom > box.top + box.height - margin
-        : r.top < box.top + margin || r.top > box.top + box.height / 2;
+      const off = !fits
+        ? above
+        : block === "nearest"
+          ? above < 0 ? above : below > 0 ? below : 0
+          : (r.top + r.bottom) / 2 - (box.top + box.height / 2);
+      const out = fits ? above < 0 || below > 0 : above < 0 || r.top > box.top + box.height / 2;
       if (out) gliding = true;
       if (gliding) {
         if (Math.abs(off) <= 1) gliding = false;

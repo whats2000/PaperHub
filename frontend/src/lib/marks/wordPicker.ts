@@ -14,7 +14,9 @@
  * chooses new ones; a plain click keeps them. On a handle: ←→ one
  * character, Ctrl+←→ to the next punctuation, Home / End to the paragraph's
  * ends, Enter confirms. */
+import { keepInView, type KeepInView } from "@/lib/keepInView";
 import { prefersReducedMotion } from "@/lib/motion";
+import { verticalScroller } from "@/lib/scrollWithin";
 import { rangeAt, type TextIndex } from "@/lib/marks/anchor";
 import { rangeRects } from "@/lib/rangeRects";
 import type { Span } from "@/lib/marks/suggest";
@@ -22,6 +24,8 @@ import type { MarkStyle } from "@/types/notes";
 
 export const STYLE_ID = "ph-rt-style";
 export const OPEN_MS = 200;
+/** 展開 / 收起 of the words marked. */
+const GROW_MS = 200;
 const FADE_MS = 150;
 const PUNCT = /[，。；？！：、,.;:!?]/;
 
@@ -225,11 +229,48 @@ export function buildStrip(
   row.append(chip, el(doc, "span", "ph-rt-sp"), cancel, ok);
   const was = el(doc, "div", "ph-rt-was");
   const words = el(doc, "b", "ph-rt-clamp", o.quote);
-  const more = button(L.more, "ph-rt-more", () => {
-    const clamped = words.classList.toggle("ph-rt-clamp");
-    more.textContent = clamped ? L.more : L.less;
-    more.setAttribute("aria-expanded", String(!clamped));
-  });
+  // 展開 grows the line down from one line to all of it, 收起 shrinks it
+  // back (the lines below glide with it); unclamped while it moves, so the
+  // ellipsis only comes back once it is one line again.
+  let settle: ReturnType<typeof setTimeout> | null = null;
+  let keep: KeepInView | null = null;
+  const fold = (open: boolean) => {
+    more.textContent = open ? L.less : L.more;
+    more.setAttribute("aria-expanded", String(open));
+    if (settle) clearTimeout(settle);
+    settle = null;
+    const s = words.style;
+    if (prefersReducedMotion()) {
+      s.transition = s.height = s.overflow = "";
+      words.classList.toggle("ph-rt-clamp", !open);
+    } else {
+      // Where it is now (mid-glide too), one line, and all of it.
+      const from = words.offsetHeight;
+      s.transition = s.height = "";
+      words.classList.add("ph-rt-clamp");
+      const one = words.offsetHeight;
+      words.classList.remove("ph-rt-clamp");
+      const all = words.offsetHeight;
+      s.overflow = "hidden";
+      s.height = `${from}px`;
+      void words.offsetHeight;
+      s.transition = `height ${GROW_MS}ms ease-out`;
+      s.height = `${open ? all : one}px`;
+      settle = setTimeout(() => {
+        settle = null;
+        s.transition = s.height = s.overflow = "";
+        if (!open) words.classList.add("ph-rt-clamp");
+      }, GROW_MS + 30);
+    }
+    // The strip's bottom, pushed down, stays in view (a user scroll ends it).
+    keep?.stop();
+    const scroller = verticalScroller(bar);
+    keep = scroller
+      ? keepInView({ scroller, block: "nearest", quietMs: GROW_MS * 3, reduced: prefersReducedMotion(),
+          target: () => (bar.isConnected ? bar.getBoundingClientRect() : null) })
+      : null;
+  };
+  const more = button(L.more, "ph-rt-more", () => fold(more.getAttribute("aria-expanded") !== "true"));
   more.setAttribute("aria-expanded", "false");
   more.hidden = true;
   was.append(el(doc, "span", undefined, L.was), words, more);
@@ -267,6 +308,7 @@ export function buildStrip(
     close: () => {
       if (closed) return;
       closed = true;
+      keep?.stop();
       toggle(wrap, false, () => wrap.remove());
     },
     setReady: (ready) => {

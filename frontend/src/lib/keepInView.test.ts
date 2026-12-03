@@ -153,3 +153,19 @@ describe("keepInView", () => {
     expect(p.scrollTop()).toBe(0);
   });
 });
+
+describe("keepInView, nearest", () => {
+  it("scrolls only as far as needed to show the bottom, and leaves an in-view target alone", () => {
+    const p = page();
+    p.at.y = 450; // bottom at 530: 54 px past the view's bottom margin
+    keep = keepInView({ scroller: p.scroller, target: p.target, block: "nearest" });
+    vi.advanceTimersByTime(1000);
+    const r = p.target();
+    expect(r.bottom).toBeLessThanOrEqual(H - 24 + 1);
+    expect(r.bottom).toBeGreaterThan(H - 24 - 3);
+    const still = p.scrollTop();
+    p.at.y -= 100;
+    vi.advanceTimersByTime(500);
+    expect(p.scrollTop()).toBe(still);
+  });
+});
