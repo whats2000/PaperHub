@@ -895,16 +895,15 @@ export const useMarksStore = create<MarksState>()(
         }
       };
 
-      /** Whether a loaded note still shows a mark other than in this block:
-       * an inline citation of it, or another block of it (the server keeps
-       * such a mark when this block goes, notes/ops.py `keep_used`). */
-      const stillUsed = (markId: string, blockId: string): boolean =>
-        Object.values(useNotesStore.getState().notes).some((n) =>
-          n.blocks.some(
-            (b) =>
-              b.id !== blockId &&
-              ((MARK_TYPES.has(b.type) && b.props.markId === markId) || citeBlockOf([b], markId) !== null),
-          ),
+      /** Whether the mark's own note still shows it other than in this
+       * block: an inline citation of it, or another block of it. The
+       * server's rule (notes/ops.py `keep_used`): a copy in another note
+       * does not keep it, so its delete is said and undoable here too. */
+      const stillUsed = (noteId: number, markId: string, blockId: string): boolean =>
+        (useNotesStore.getState().notes[noteId]?.blocks ?? []).some(
+          (b) =>
+            b.id !== blockId &&
+            ((MARK_TYPES.has(b.type) && b.props.markId === markId) || citeBlockOf([b], markId) !== null),
         );
 
       /** A note change deleted mark blocks or put one back (or the server
@@ -923,7 +922,7 @@ export const useMarksStore = create<MarksState>()(
             // copy of its block): the server keeps it, so nothing is
             // restored or reloaded and the editor's own undo stays whole. Its
             // paper's marks are fetched again: on a copy, its block is that.
-            if (stillUsed(m.id, m.block_id)) {
+            if (stillUsed(noteId, m.id, m.block_id)) {
               kept = true;
               continue;
             }

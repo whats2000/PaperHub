@@ -1185,3 +1185,26 @@ describe("a mark block deleted while another block still uses the mark (live bug
     expect(toastFn).not.toHaveBeenCalledWith("Removed from the paper and the note", expect.anything());
   });
 });
+
+describe("a copy of the block in another note does not keep the mark (the server's rule)", () => {
+  it("deleting its block in its own note says so, with Undo", async () => {
+    server.use(
+      http.post(`${API_BASE_URL}/notes/7/ops`, () =>
+        HttpResponse.json({ note_id: 7, revision: 5, applied: ["b_q"], rejected: [], suggested: [], reparented: [], change_set_id: "cs" }),
+      ),
+      http.get(`${API_BASE_URL}/marks`, () => HttpResponse.json([])),
+    );
+    useMarksStore.setState({ marksByPaper: { 3: [{ ...MARK, note_id: 7 }] } });
+    useNotesStore.setState((s) => ({
+      notes: {
+        7: { ...s.notes[7]!, blocks: [...s.notes[7]!.blocks, block("b_q", "paperQuote", { markId: "mk_1" })] },
+        8: { ...s.notes[7]!, note: { ...s.notes[7]!.note, id: 8 }, blocks: [block("b_copy", "paperQuote", { markId: "mk_1" })] },
+      },
+    }));
+    const notes = useNotesStore.getState();
+    notes.applyLocal(7, [{ op: "delete", block_id: "b_q" }]);
+    await notes.flush(7);
+    await waitFor(() => expect(toastFn).toHaveBeenCalledWith("Removed from the paper and the note", expect.anything()));
+    expect(useMarksStore.getState().marksByPaper[3]).toEqual([]);
+  });
+});
