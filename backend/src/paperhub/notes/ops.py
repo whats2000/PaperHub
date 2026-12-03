@@ -242,6 +242,8 @@ class _Ctx:
         # time written, an Apply again's being the change set's). One
         # another live block of the note still uses is kept (``keep_used``).
         self.dropped: list[tuple[str, str, str]] = []
+        # Mark blocks inserted this call (a paste): (block id, mark id).
+        self.pasted: list[tuple[str, str]] = []
         # Ids of inserts that failed: an op naming one fails with them.
         self.failed: set[str] = set()
         self.op_index: int | None = None
@@ -399,12 +401,34 @@ class _Ctx:
                 "UPDATE note_marks SET deleted_at = ? WHERE id = ?", (at, mark_id))
             self.dropped.append((mark_id, block_id, at))
 
+    async def _revive_pasted(self) -> None:
+        """A paste of a block whose mark this note's own block delete took
+        with it (a cut, then a paste later): the mark comes back on the
+        pasted block, as one paste would have kept it (``keep_used``).
+        Only a mark that went with its block (deleted at the same moment)
+        in this note: a mark the reader deleted alone, or another note's,
+        stays deleted."""
+        for block_id, mark_id in self.pasted:
+            async with self.conn.execute(
+                "SELECT m.deleted_at, b.deleted_at FROM note_marks m "
+                "JOIN note_blocks b ON b.id = m.block_id "
+                "WHERE m.id = ? AND m.owner_id = 1 AND b.note_id = ?",
+                (mark_id, self.note_id),
+            ) as cur:
+                row = await cur.fetchone()
+            if row is None or row[0] is None or row[0] != row[1]:
+                continue
+            await self.conn.execute(
+                "UPDATE note_marks SET deleted_at = NULL, block_id = ? WHERE id = ?",
+                (block_id, mark_id))
+
     async def keep_used(self) -> None:
         """After the whole call: a mark deleted with its block that another
         live block of the note still uses stays — on a copy of its block
         (it moves there), or as an inline citation of it (no block, as a
         restore of such a mark has it). So deleting one of them, or turning
         the block into a chip in the same burst, never loses the mark."""
+        await self._revive_pasted()
         if not self.dropped:
             return
         async with self.conn.execute(
@@ -762,6 +786,7 @@ async def _insert_row(ctx: _Ctx, block_id: str, blk: BlockIn,
         mark = await _mark_row(ctx.conn, blk.props.get("markId"))
         if mark is not None:
             blk = blk.model_copy(update={"props": drawn_props(blk.props, mark)})
+            ctx.pasted.append((block_id, str(blk.props["markId"])))
     await ctx.conn.execute(
         "INSERT INTO note_blocks (id, note_id, parent_id, order_key, type, "
         "payload_json, text, author, section_key, changed_rev, changed_by, "

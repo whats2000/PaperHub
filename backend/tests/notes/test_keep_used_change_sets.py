@@ -49,3 +49,27 @@ async def test_reapply_delete_drops_mark_a_live_copy_uses(conn):
     live = [bl.id for bl in await list_blocks(conn, nid)]
     assert c in live and a.id not in live
     assert [y["id"] for y in await list_marks(conn, 1)] == [m["id"]], "mark lost though block c shows it"
+
+
+async def test_a_cut_then_a_later_paste_brings_the_mark_back_on_the_paste(conn):
+    await _paper(conn)
+    m, saved = await create_mark(conn, _in([_piece("hello")]))
+    nid = saved.note_id
+    [a] = await list_blocks(conn, nid)
+    await _del(conn, nid, a.id)  # cut
+    assert await list_marks(conn, 1) == []
+    b = (await _ins_copy(conn, nid, None, a.props)).applied[0]  # paste, later
+    [x] = await list_marks(conn, 1)
+    assert (x["id"], x["block_id"]) == (m["id"], b)
+
+
+async def test_a_paste_into_another_note_does_not_bring_it_back(conn):
+    from paperhub.notes.store import get_or_create_note
+
+    await _paper(conn)
+    m, saved = await create_mark(conn, _in([_piece("hello")]))
+    [a] = await list_blocks(conn, saved.note_id)
+    await _del(conn, saved.note_id, a.id)
+    other = await get_or_create_note(conn, target_kind="paper", target_id="2", title="Other")
+    await _ins_copy(conn, other.id, None, a.props)
+    assert await list_marks(conn, 1) == []
