@@ -22,12 +22,9 @@ import { ObjectMarkButton } from "@/components/canvas/ObjectMarkButton";
 import { armMarkDrag, type DropPlace } from "@/components/canvas/markDrag/controller";
 import { useMarkSave, usePenSave, type MarkGroup } from "@/components/canvas/useMarkSave";
 import {
-  buildTextIndex,
   buildTextIndexIn,
-  findPiece,
   groupBySection,
   rangeAt,
-  rangeSpan,
   selectionToPieces,
   selectionToPlacedPieces,
   type ChunkMap,
@@ -54,7 +51,7 @@ import { markedQuote, startRetarget } from "@/lib/marks/retarget";
 import { pickLabels, stripLabels } from "@/components/canvas/trManyLabels";
 import { extractBlocks, renderTranslation, TR_LANG_ATTR } from "@/lib/htmlTranslation";
 import { dice, type Span } from "@/lib/marks/suggest";
-import { findLostQuoteAsync } from "@/lib/marks/findLostQuote";
+import { findLostQuoteAsync, SLICE_MS } from "@/lib/marks/findLostQuote";
 import { prefersReducedMotion } from "@/lib/motion";
 import { translateBlocks } from "@/lib/api";
 import { alignFirst, alignTranslations } from "@/lib/translationAlign";
@@ -110,12 +107,11 @@ function lostParagraph(doc: Document, lost: Mark, byWords: Element | null): Elem
 }
 
 /** Where a mark on the paper's own words is now: its paragraph and, when
- * its words are there, their place in it. First its stored anchor (the
- * first piece's exact words, the repeat its context and chunk say: as
- * the mark itself would be drawn); else its words over the paper, from its
- * chunk's paragraph outward, without holding the page (`stop`: no longer
- * wanted); else, nothing close, the paragraph of its chunk (else sharing
- * most of its words) with no words chosen. */
+ * its words are there, their place in it: its exact words where its stored
+ * context and chunk say (as the paper draws a mark), else the closest run,
+ * searched without holding the page (`stop`: no longer wanted); nothing
+ * close, the paragraph of its chunk (else sharing most of its words) with
+ * no words chosen. */
 async function ownPlace(
   doc: Document,
   mark: Mark,
@@ -126,22 +122,24 @@ async function ownPlace(
   if (!blocks.length) return null;
   const quote = markedQuote(mark);
   const first = mark.pieces.find((p) => !p.erased && !p.removed);
-  const paraOf = (node: Node | null) => blocks.find((b) => node && b.el.contains(node)) ?? null;
-  const spanIn = (el: Element, range: Range): Span => {
-    const [start, end] = rangeSpan(buildTextIndexIn(el), range);
-    return { start, end };
-  };
-  // 1. Its anchor, as the paper draws a mark (exact words, context, chunk).
-  if (first && quote === first.quote) {
-    const range = findPiece(buildTextIndex(doc), first, chunks);
-    const b = range ? paraOf(range.startContainer) : null;
-    if (b && range && b.el.contains(range.endContainer)) return { para: b.el as HTMLElement, span: spanIn(b.el, range) };
-  }
-  // 2. Its words over the paper, from its chunk's paragraph.
+  // Its chunk's paragraph: where it was.
   const chunkId = typeof first?.chunk_start === "number" ? first.chunk_start : null;
   const domId = chunkId !== null ? chunks?.byId.get(chunkId)?.dom_id : undefined;
   const home = domId ? blocks.findIndex((b) => b.el.id === domId || !!b.el.querySelector(`#${CSS.escape(domId)}`)) : -1;
-  const paras = blocks.map((b, i) => ({ key: `h:${i}`, text: buildTextIndexIn(b.el).text }));
+  // The paragraphs' reading text, read in slices (a long paper's in one go
+  // holds the page for half a second).
+  const paras: { key: string; text: string }[] = [];
+  let since = performance.now();
+  for (let i = 0; i < blocks.length; i++) {
+    if (stop()) return null;
+    paras.push({ key: `h:${i}`, text: buildTextIndexIn(blocks[i]!.el).text });
+    if (performance.now() - since > SLICE_MS) {
+      await new Promise((r) => setTimeout(r, 0));
+      since = performance.now();
+    }
+  }
+  // Its words: the place its context and chunk say (as the paper draws a
+  // mark), else the closest run, from its paragraph outward.
   const found = await findLostQuoteAsync(
     {
       quote,
@@ -154,17 +152,24 @@ async function ownPlace(
   );
   if (stop()) return null;
   if (found) return { para: blocks[Number(found.key.slice(2))]!.el as HTMLElement, span: found.span };
-  // 3. Nothing close: where it was, no words chosen.
+  // Nothing close: where it was (else the paragraph sharing most of its
+  // words, read in slices too), no words chosen.
   if (home >= 0) return { para: blocks[home]!.el as HTMLElement, span: null };
   let best = 0;
   let score = -1;
-  paras.forEach((p, i) => {
-    const v = dice(quote, p.text);
+  since = performance.now();
+  for (let i = 0; i < paras.length; i++) {
+    if (stop()) return null;
+    const v = dice(quote, paras[i]!.text);
     if (v > score) {
       score = v;
       best = i;
     }
-  });
+    if (performance.now() - since > SLICE_MS) {
+      await new Promise((r) => setTimeout(r, 0));
+      since = performance.now();
+    }
+  }
   return { para: blocks[best]!.el as HTMLElement, span: null };
 }
 

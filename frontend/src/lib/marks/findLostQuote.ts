@@ -39,9 +39,20 @@ export interface Found {
   score: number;
 }
 
-/** Below this a closest run is not the same passage: a re-worded clause
- * (the approved tr-many guesses) scores about 0.3, unrelated words near 0. */
+/** Below this a closest run is not the same passage: a re-worded Chinese
+ * clause (the approved tr-many guesses) scores about 0.3, unrelated words
+ * near 0. Letters share common pairs ("th", "in") far more: unrelated
+ * English scores about 0.3 against a paper's paragraph, a re-worded
+ * sentence 0.5 and up. */
 export const SAME_PASSAGE = 0.2;
+export const SAME_PASSAGE_LATIN = 0.4;
+
+/** The bar for a quote: Latin letters (the paper's own English) or not. */
+const samePassage = (quote: string) => {
+  const letters = quote.match(/\p{L}/gu) ?? [];
+  const latin = letters.filter((c) => /[A-Za-zÀ-ɏ]/.test(c)).length;
+  return letters.length && latin / letters.length > 0.5 ? SAME_PASSAGE_LATIN : SAME_PASSAGE;
+};
 
 const number = (key: string | null | undefined) => {
   const n = key ? Number(/(\d+)$/.exec(key)?.[1]) : NaN;
@@ -53,6 +64,8 @@ const number = (key: string | null | undefined) => {
  * hyphen characters read as "-" ("Long‐Term" is "Long-Term"); any other
  * "-" stays ("1-2 layers" is not "12 layers"). With where each kept
  * character was. */
+const LETTER = /\p{L}/u;
+
 function unspaced(text: string): { s: string; at: number[] } {
   let s = "";
   const at: number[] = [];
@@ -60,7 +73,10 @@ function unspaced(text: string): { s: string; at: number[] } {
     let c = text[i]!;
     if (/\s/.test(c) || c === "­") continue;
     if (c === "‐" || c === "‑") c = "-";
-    if (c === "-" && i + 1 < text.length && /\s/.test(text[i + 1]!)) continue;
+    // A line-end hyphen: before a line break, or between two letters (a
+    // PDF's text layer joins its lines with no space: "relation-ship").
+    // Between digits it stays: "1-2" is not "12".
+    if (c === "-" && i + 1 < text.length && (/\s/.test(text[i + 1]!) || (LETTER.test(text[i - 1] ?? "") && LETTER.test(text[i + 1]!)))) continue;
     s += c;
     at.push(i);
   }
@@ -143,7 +159,7 @@ function closestIn(q: LostQuote, p: Paragraph): Found | null {
   const span = closestSpan(q.quote, p.text);
   if (span.end <= span.start) return null;
   const score = dice(q.quote, p.text.slice(span.start, span.end));
-  return score >= SAME_PASSAGE ? { key: p.key, span, exact: false, score } : null;
+  return score >= samePassage(q.quote) ? { key: p.key, span, exact: false, score } : null;
 }
 
 /** How long one turn of `findLostQuoteAsync` may hold the main thread. */

@@ -142,3 +142,20 @@ describe("findLostQuoteAsync", () => {
     expect(await findLostQuoteAsync({ quote: Q32 }, [{ key: "h:1", text: H32 }], () => true)).toBeNull();
   });
 });
+
+describe("a PDF's text layer joins lines with no space", () => {
+  it("a hyphen between letters is a line end: found", () => {
+    expect(findLostQuote({ quote: "the relationship between" }, [{ key: "p", text: "the relation-ship between" }])?.exact).toBe(true);
+  });
+});
+
+describe("nothing close, in English", () => {
+  const PARA =
+    "To answer this question, we introduce a robot model and training recipe that scale visuomotor context to 8K timesteps, three orders of magnitude beyond state-of-the-art robot foundation models, without growing inference latency.";
+  it("unrelated words are not the same passage; re-worded ones are", () => {
+    expect(findLostQuote({ quote: "the agents pose is predicted in advance by the forecasting module" }, [{ key: "p", text: PARA }])).toBeNull();
+    const got = findLostQuote({ quote: "we introduce a robot model and a training recipe that scales visuomotor context to 8K steps" }, [{ key: "p", text: PARA }]);
+    expect(got?.exact).toBe(false);
+    expect(got).not.toBeNull();
+  });
+});
