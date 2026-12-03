@@ -238,9 +238,10 @@ class _Ctx:
         self.marks: list[dict[str, Any]] = []
         self.redrawn: list[dict[str, Any]] = []
         self.cited: list[dict[str, Any]] = []
-        # Marks deleted with a block this call: (mark id, block id). One
+        # Marks deleted with a block this call: (mark id, block id, the
+        # time written, an Apply again's being the change set's). One
         # another live block of the note still uses is kept (``keep_used``).
-        self.dropped: list[tuple[str, str]] = []
+        self.dropped: list[tuple[str, str, str]] = []
         # Ids of inserts that failed: an op naming one fails with them.
         self.failed: set[str] = set()
         self.op_index: int | None = None
@@ -396,7 +397,7 @@ class _Ctx:
         for mark_id in ids:
             await self.conn.execute(
                 "UPDATE note_marks SET deleted_at = ? WHERE id = ?", (at, mark_id))
-            self.dropped.append((mark_id, block_id))
+            self.dropped.append((mark_id, block_id, at))
 
     async def keep_used(self) -> None:
         """After the whole call: a mark deleted with its block that another
@@ -411,7 +412,7 @@ class _Ctx:
             "WHERE note_id = ? AND deleted_at IS NULL", (self.note_id,),
         ) as cur:
             live = [(str(r[0]), str(r[1]), json.loads(r[2])) for r in await cur.fetchall()]
-        for mark_id, block_id in self.dropped:
+        for mark_id, block_id, at in self.dropped:
             if any(b == block_id for b, _, _ in live):
                 continue  # its own block is back: revived already
             copy = next((b for b, kind, payload in live if kind in MARK_BLOCK_TYPES
@@ -422,7 +423,7 @@ class _Ctx:
             await self.conn.execute(
                 "UPDATE note_marks SET deleted_at = NULL, block_id = ? "
                 "WHERE id = ? AND deleted_at = ?",
-                (copy or block_id, mark_id, self.now))
+                (copy or block_id, mark_id, at))
 
     async def _draw_mark(self, block_id: str, state: dict[str, Any],
                          asked: frozenset[str]) -> dict[str, Any]:
@@ -1155,7 +1156,6 @@ async def _apply_in_tx(
         res.revision = ctx.rev - 1
         res.change_set_id = None
         return res
-    await ctx.keep_used()
     await _follow_cites(ctx)
     await conn.execute("RELEASE apply_ops")
     await _record_change_set(ctx, base_revision=base_revision,
@@ -1205,6 +1205,10 @@ async def _follow_cites(ctx: _Ctx) -> None:
     are copies: they neither keep nor delete the mark. A mark's note is
     the one it was filed in (``note_marks.note_id``), else (NULL) its
     paper's own note."""
+    # Every path that deletes blocks (apply, an Undo or Apply again of a
+    # change set, a restore) first keeps a mark another live block of the
+    # note still shows.
+    await ctx.keep_used()
     paper = await _note_paper(ctx)
     removed: set[str] = set()
     added: set[str] = set()
