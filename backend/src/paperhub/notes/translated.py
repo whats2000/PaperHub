@@ -50,6 +50,7 @@ from typing import Any
 import aiosqlite
 
 from paperhub.notes.html_copies import copies_by_hash
+from paperhub.notes.inline_cite import has_cite
 from paperhub.notes.mark_pieces import live_pieces
 from paperhub.notes.marks import (
     BLOCK_TYPE,
@@ -290,6 +291,41 @@ def _moved(pieces: list[dict[str, Any]], now: dict[str, Any] | None,
     return out
 
 
+def _check_view(view: str, pieces: list[dict[str, Any]]) -> None:
+    """Pieces as a mark made in its view has them: on a PDF each on a page,
+    on the HTML reader each placed in the paper's text (its chunks)."""
+    for p in pieces:
+        if view == "pdf" and not isinstance(p.get("page"), int):
+            raise MarkInputError("a PDF mark's words need their page")
+        if view == "html" and ("page" in p or "chunk_start" not in p):
+            raise MarkInputError("an HTML mark's words need their place in the paper's text")
+
+
+async def _delete_onto(conn: aiosqlite.Connection, m: dict[str, Any], block_id: str) -> None:
+    """The undo of a put-back: the mark deleted again on its old block id.
+    Refused (a conflict: the caller looks again) when that block is live
+    again, or another live block of its note still shows it (a copy, an
+    inline citation): deleting it then would lose a mark the note shows.
+    The block it was put back on is the lost one again. Runs inside the
+    caller's transaction."""
+    note_id = await _note_id(conn, m)
+    async with conn.execute(
+        "SELECT id, payload_json FROM note_blocks WHERE note_id = ? AND deleted_at IS NULL",
+        (note_id,),
+    ) as cur:
+        live = [(str(r[0]), json.loads(r[1])) for r in await cur.fetchall()]
+    for bid, payload in live:
+        if bid == block_id:
+            raise MarkConflict(f"block {block_id} is back: mark {m['id']} stays")
+        if bid == m["block_id"]:
+            continue
+        if (payload.get("props") or {}).get("markId") == m["id"] or has_cite(payload.get("content"), m["id"]):
+            raise MarkConflict(f"block {bid} still shows mark {m['id']}")
+    await write_row(conn, "UPDATE note_marks SET deleted_at = ?, block_id = ? WHERE id = ?",
+                    (datetime.now(UTC).isoformat(), block_id, m["id"]))
+    m["deleted_at"], m["block_id"] = "x", block_id
+
+
 async def _revive_on(conn: aiosqlite.Connection, m: dict[str, Any], block_id: str) -> None:
     """A deleted mark back on the live block that shows it (its quote block,
     whose reference was lost). One back already (the editor's undo, another
@@ -297,9 +333,10 @@ async def _revive_on(conn: aiosqlite.Connection, m: dict[str, Any], block_id: st
     again. Runs inside the caller's transaction."""
     if m["deleted_at"] is None:
         raise MarkConflict(f"mark {m['id']} is not deleted")
+    # Only a block of the mark's own note can bring it back.
     async with conn.execute(
-        "SELECT payload_json FROM note_blocks WHERE id = ? AND deleted_at IS NULL",
-        (block_id,),
+        "SELECT payload_json FROM note_blocks WHERE id = ? AND note_id = ? AND deleted_at IS NULL",
+        (block_id, await _note_id(conn, m)),
     ) as cur:
         row = await cur.fetchone()
     shows = row is not None and (json.loads(row[0]).get("props") or {}).get("markId") == m["id"]
@@ -332,6 +369,7 @@ async def reanchor_mark(conn: aiosqlite.Connection, mark_id: str,
         m = await _get(conn, mark_id)
         if m["lang"]:
             raise MarkInputError(f"mark {mark_id} was made on a translation")
+        _check_view(m["view"], pieces)
         if revive_on is not None:
             await _revive_on(conn, m, revive_on)
         if m["deleted_at"] is not None:
@@ -346,8 +384,7 @@ async def reanchor_mark(conn: aiosqlite.Connection, mark_id: str,
         await save_pieces(conn, m)
         await save_status(conn, m, status, "Mark put back on the paper")
         if delete_onto is not None:
-            await write_row(conn, "UPDATE note_marks SET deleted_at = ?, block_id = ? WHERE id = ?",
-                            (datetime.now(UTC).isoformat(), delete_onto, mark_id))
+            await _delete_onto(conn, m, delete_onto)
         return await _get(conn, mark_id)
 
 
@@ -412,8 +449,7 @@ async def retarget_mark(conn: aiosqlite.Connection, mark_id: str,
         await save_status(conn, m, status,
                           "Mark moved onto the translation" if now else "Mark back on the original")
         if delete_onto is not None:
-            await write_row(conn, "UPDATE note_marks SET deleted_at = ?, block_id = ? WHERE id = ?",
-                            (datetime.now(UTC).isoformat(), delete_onto, mark_id))
+            await _delete_onto(conn, m, delete_onto)
         return await _get(conn, mark_id)
 
 

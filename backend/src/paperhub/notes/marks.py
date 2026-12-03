@@ -144,7 +144,9 @@ def mark_from_row(row: Any) -> dict[str, Any]:
 
 async def _get(conn: aiosqlite.Connection, mark_id: str) -> dict[str, Any]:
     async with conn.execute(
-        f"SELECT {MARK_COLS} FROM note_marks WHERE id = ?", (mark_id,)
+        # One user for now (owner 1, as everywhere): the guard is in place
+        # for accounts later.
+        f"SELECT {MARK_COLS} FROM note_marks WHERE id = ? AND owner_id = 1", (mark_id,)
     ) as cur:
         row = await cur.fetchone()
     if row is None:

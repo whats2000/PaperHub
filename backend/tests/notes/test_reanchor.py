@@ -69,3 +69,31 @@ async def test_a_translation_mark_is_refused(conn):
                                        lang="繁體中文", source_ref="h:0"))
     with pytest.raises(MarkInputError):
         await reanchor_mark(conn, m["id"], [_piece("cat")])
+
+
+async def test_a_block_of_another_note_cannot_bring_it_back(conn):
+    from paperhub.notes.store import get_or_create_note
+
+    m, _, _ = await _deleted_with_a_live_block(conn)
+    other = await get_or_create_note(conn, target_kind="paper", target_id="2", title="Other")
+    blk = await apply_ops(conn, other.id, base_revision=other.revision, actor="user",
+                          ops=[Op(op="insert", after=None, block=BlockIn(
+                              type="paperQuote", props={"markId": m["id"], "quote": "hello world"}))])
+    with pytest.raises(MarkInputError):
+        await reanchor_mark(conn, m["id"], [_piece("x")], revive_on=blk.applied[0])
+
+
+async def test_words_of_the_wrong_view_are_refused(conn):
+    m, _, live = await _deleted_with_a_live_block(conn)
+    with pytest.raises(MarkInputError):
+        await reanchor_mark(conn, m["id"], [{"quote": "x", "page": 0}], revive_on=live)
+    with pytest.raises(MarkInputError):
+        await reanchor_mark(conn, m["id"], [{"quote": "x"}], revive_on=live)
+
+
+async def test_another_owners_mark_is_not_found(conn):
+    m, _, live = await _deleted_with_a_live_block(conn)
+    await conn.execute("UPDATE note_marks SET owner_id = 2 WHERE id = ?", (m["id"],))
+    await conn.commit()
+    with pytest.raises(LookupError):
+        await reanchor_mark(conn, m["id"], [_piece("x")], revive_on=live)
