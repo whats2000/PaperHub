@@ -252,6 +252,25 @@ describe.each([
   });
 });
 
+describe("the reader's history after the note's own undo (review: redo deleted a live mark)", () => {
+  beforeEach(() => setup([QUOTE, MINE]));
+
+  it("its delete is over: neither the reader's Ctrl+Z nor its redo touches the mark again", async () => {
+    const view = await mount();
+    deleteQuote(view);
+    await settle();
+    ctrlZInEditor(view);
+    await settle();
+    await waitFor(() => expect(view.dom.querySelector('[data-testid="paper-ref-q1"]')).not.toBeNull());
+    const before = srv.calls.length;
+    act(() => undoKey(new KeyboardEvent("keydown", { key: "z", ctrlKey: true })));
+    act(() => undoKey(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey: true })));
+    await settle();
+    expect(srv.calls.slice(before)).toEqual([]);
+    backOnServer();
+  });
+});
+
 describe("a quote block deleted alone: the notice's Undo", () => {
   beforeEach(() => setup([QUOTE, MINE]));
 

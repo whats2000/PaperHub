@@ -216,6 +216,16 @@ function forgetAction(action: MarkAction): void {
   redoStack = redoStack.filter((a) => a !== action);
 }
 
+/** Drops from the history the deletes of marks whose blocks are back (the
+ * note's own undo brought them): undoing or redoing them would act on a
+ * mark that is not as they left it. */
+function forgetDeletesOf(blockIds: ReadonlySet<string>): void {
+  const stale = (a: MarkAction): boolean =>
+    a.kind === "delete" ? a.marks.some(([, m]) => blockIds.has(m.block_id)) : a.kind === "group" && a.actions.some(stale);
+  undoStack = undoStack.filter((a) => !stale(a));
+  redoStack = redoStack.filter((a) => !stale(a));
+}
+
 /** "Removed from the paper and the note", with Undo (of this action) and
  * the Ctrl+Z hint. */
 function announceDeleted(action: MarkAction): void {
@@ -920,6 +930,10 @@ export const useMarksStore = create<MarksState>()(
        * changed the note out of sight: `change` null): the reader follows
        * at once, and a delete says so with Undo. */
       onMarkBlocksChanged((noteId, change) => {
+        // The editor's undo put a mark block back (the server revived its
+        // mark): the reader's record of that delete is over, or its redo
+        // would delete a live mark.
+        if (change?.back?.length) forgetDeletesOf(new Set(change.back));
         const papers = new Set<number>();
         const gone: [number, Mark][] = [];
         let kept = false;

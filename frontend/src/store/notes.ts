@@ -392,7 +392,10 @@ async function lookUpLinkTarget(kind: "note" | "paper", id: number): Promise<Lin
 }
 
 /** Who keeps the reader's marks in step with notes (the marks store). */
-type MarkBlocksListener = (noteId: number, change: { deleted: string[]; revived: boolean } | null) => void;
+type MarkBlocksListener = (
+  noteId: number,
+  change: { deleted: string[]; revived: boolean; back?: string[] } | null,
+) => void;
 const markBlockListeners = new Set<MarkBlocksListener>();
 
 /** Registers `fn` to hear of note changes that may delete or revive marks. */
@@ -449,11 +452,13 @@ function tellMarkBlocks(noteId: number, ops: readonly NoteOp[], applied: Readonl
   const deleted = ops
     .filter((o) => o.op === "delete" && o.block_id && applied.has(o.block_id))
     .map((o) => o.block_id!);
-  const revived = ops.some(
-    (o) => o.op === "insert" && o.block_id && applied.has(o.block_id) && !!o.block && MARK_TYPES.has(o.block.type),
-  );
+  // Mark blocks put back (the editor's undo of a delete): their ids.
+  const back = ops
+    .filter((o) => o.op === "insert" && o.block_id && applied.has(o.block_id) && !!o.block && MARK_TYPES.has(o.block.type))
+    .map((o) => o.block_id!);
+  const revived = back.length > 0;
   if (!deleted.length && !revived) return;
-  markBlockListeners.forEach((fn) => fn(noteId, { deleted, revived }));
+  markBlockListeners.forEach((fn) => fn(noteId, { deleted, revived, back }));
 }
 /** Who sends a note's caret line (its open editors). */
 type KeepLineListener = (noteId: number, blockId: string) => void;
