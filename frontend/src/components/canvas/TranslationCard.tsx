@@ -7,8 +7,8 @@ import "katex/dist/katex.min.css";
 
 import { useLeaving } from "@/components/canvas/useLeaving";
 import { markedQuote } from "@/lib/marks/retarget";
-import { guessSpan } from "@/lib/marks/findLostQuote";
-import { closestSpan, type Span } from "@/lib/marks/suggest";
+import { guessFor } from "@/lib/marks/findLostQuote";
+import { closestSpan } from "@/lib/marks/suggest";
 import { attachPicker, buildStrip, OPEN_MS, type Picker, type PickerLabels, type Strip, type StripLabels } from "@/lib/marks/wordPicker";
 import { usePresence } from "@/hooks/usePresence";
 import { contentScrollTop, type CardPlacement } from "@/lib/cardPlacement";
@@ -38,14 +38,6 @@ export interface CardMove {
 
 const CONTEXT = 16;
 
-/** The words a mark is on now, where they still are in `text`. */
-function nowSpan(m: Mark, text: string): Span | null {
-  const now = m.pieces.find((p) => !p.erased && !p.removed && !p.lost && p.tr_now)?.tr_now;
-  if (!now) return null;
-  if (text.slice(now.tr_start, now.tr_end) === now.quote) return { start: now.tr_start, end: now.tr_end };
-  const at = text.indexOf(now.quote);
-  return at >= 0 ? { start: at, end: at + now.quote.length } : null;
-}
 
 export type TranslationCardStatus = "loading" | "ok" | "unavailable";
 
@@ -395,7 +387,7 @@ export function TranslationCard({
     });
     const words = index()?.text ?? "";
     const guess =
-      m.near !== null ? closestSpan(m.near, words) : (nowSpan(m.mark, words) ?? guessSpan(markedQuote(m.mark), words));
+      m.near !== null ? closestSpan(m.near, words) : guessFor(m.mark, words);
     noneRef.current = guess === null;
     picker.set(guess);
     pickerRef.current = picker;

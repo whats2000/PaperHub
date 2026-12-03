@@ -1,8 +1,8 @@
 /** Finding the words a quote block stored when its reference is lost (its
  * mark deleted, its translation changed, its anchor gone): RoboTTT shapes. */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { findLostQuote, guessSpan } from "./findLostQuote";
+import { findLostQuote, findLostQuoteAsync, guessSpan } from "./findLostQuote";
 
 // mk_8jugblboyt (deleted) was made on h:30; the paragraph is h:32 now, and
 // was translated again in other words.
@@ -80,5 +80,65 @@ describe("the exact words on a PDF page", () => {
     const got = findLostQuote({ quote: "therapeutic relationship between Long-Term care" }, [{ key: "p", text: page }]);
     expect(got).toMatchObject({ exact: true });
     expect(page.slice(got!.span.start, got!.span.end)).toBe("therapeutic relation-\nship between Long‐Term care");
+  });
+});
+
+describe("a sentence the paper says twice (review: the guess must be where the mark was)", () => {
+  const S = "We freeze the encoder.";
+  const text = `First, ${S} Then we train the head. Later, ${S} And we tune all.`;
+  const first = text.indexOf(S);
+  const second = text.lastIndexOf(S);
+
+  it("the place whose words around match the stored context", () => {
+    expect(guessSpan(S, text, { prefix: "Later, ", suffix: " And we" })!.start).toBe(second);
+    expect(guessSpan(S, text, { prefix: "First, ", suffix: " Then" })!.start).toBe(first);
+  });
+
+  it("no context: the one nearest where it was", () => {
+    expect(guessSpan(S, text, { at: second - 3 })!.start).toBe(second);
+    expect(guessSpan(S, text, { at: 0 })!.start).toBe(first);
+  });
+
+  it("across paragraphs: the context, then the paragraph nearest the old one", () => {
+    const paras = [
+      { key: "h:2", text: `Intro. ${S}` },
+      { key: "h:9", text: `Method. ${S}` },
+    ];
+    expect(findLostQuote({ quote: S, near: "h:8" }, paras)?.key).toBe("h:9");
+    expect(findLostQuote({ quote: S, near: "h:8", prefix: "Intro. " }, paras)?.key).toBe("h:2");
+  });
+});
+
+describe("hyphens", () => {
+  it("a hyphen inside a word is kept: 12 layers is not 1-2 layers", () => {
+    expect(findLostQuote({ quote: "12 layers" }, [{ key: "p", text: "we use 1-2 layers here" }])?.exact ?? false).toBe(false);
+  });
+
+  it("a soft hyphen is left out", () => {
+    const got = findLostQuote({ quote: "relationship" }, [{ key: "p", text: "the relation­ship" }]);
+    expect(got?.exact).toBe(true);
+  });
+});
+
+describe("findLostQuoteAsync", () => {
+  it("finds what the synchronous one finds, giving the page back between slices", async () => {
+    const paras = Array.from({ length: 300 }, (_, i) => ({ key: `h:${i}`, text: `${H30} ${H21}`.repeat(2) }));
+    paras.push({ key: "h:300", text: H32 });
+    const sync = findLostQuote({ quote: Q32, near: "h:300" }, paras);
+    let yielded = 0;
+    const orig = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      yielded += 1;
+      return orig(fn, ms);
+    }) as typeof setTimeout);
+    const got = await findLostQuoteAsync({ quote: Q32, near: "h:300" }, paras);
+    spy.mockRestore();
+    expect(got).toEqual(sync);
+    expect(got?.key).toBe("h:300");
+    expect(yielded).toBeGreaterThan(0);
+  });
+
+  it("stops when no longer wanted", async () => {
+    expect(await findLostQuoteAsync({ quote: Q32 }, [{ key: "h:1", text: H32 }], () => true)).toBeNull();
   });
 });

@@ -6,7 +6,7 @@
  * drag. Only 確認 changes anything (`onCommit`, with the chosen range);
  * 取消 or Esc change nothing. */
 import { buildTextIndexIn, rangeAt, type TextIndex } from "@/lib/marks/anchor";
-import { guessSpan } from "@/lib/marks/findLostQuote";
+import { guessFor } from "@/lib/marks/findLostQuote";
 import { TEXT_LAYER } from "@/lib/marks/pdfGeometry";
 import { markedQuote } from "@/lib/marks/retarget";
 import { attachPicker, buildStrip, ensurePickStyle, OPEN_MS, type Picker, type PickerLabels, type StripLabels } from "@/lib/marks/wordPicker";
@@ -151,7 +151,7 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
       strip.ok.focus({ preventScroll: true });
     },
   });
-  const guess = guessSpan(markedQuote(o.mark), idx.text);
+  const guess = guessFor(o.mark, idx.text);
   none = guess === null;
   picker.set(guess);
   strip.setNone(none);

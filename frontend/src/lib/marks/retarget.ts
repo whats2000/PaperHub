@@ -17,7 +17,7 @@
  * nothing. Whichever way it ends, the translation stays on. */
 import { prefersReducedMotion } from "@/lib/motion";
 import { buildTextIndexIn, type TextIndex } from "@/lib/marks/anchor";
-import { guessSpan } from "@/lib/marks/findLostQuote";
+import { guessFor, markedQuote } from "@/lib/marks/findLostQuote";
 import { closestSpan, type Span } from "@/lib/marks/suggest";
 import { translationIndex } from "@/lib/marks/translationMarks";
 import { attachPicker, buildStrip, ensurePickStyle, OPEN_MS, type Picker, type PickerLabels, type StripLabels } from "@/lib/marks/wordPicker";
@@ -48,6 +48,9 @@ export interface RetargetOptions {
    * lost): `open` gives the paragraph itself, the strip goes above it, and
    * the words are its own text (`now` then holds their place in it). */
   onPaper?: boolean;
+  /** Where its words go in the text (else `guessFor`): the caller found
+   * them already (the paper's own words, by their stored place). */
+  guess?: (text: string) => Span | null;
 }
 
 export interface RetargetHandle {
@@ -57,23 +60,8 @@ export interface RetargetHandle {
   words: () => string;
 }
 
-/** The words a mark is on now, where they still are in `text`. */
-function nowSpan(m: Mark, text: string): Span | null {
-  const now = m.pieces.find((p) => !p.erased && !p.removed && !p.lost && p.tr_now)?.tr_now;
-  if (!now) return null;
-  if (text.slice(now.tr_start, now.tr_end) === now.quote) return { start: now.tr_start, end: now.tr_end };
-  const at = text.indexOf(now.quote);
-  return at >= 0 ? { start: at, end: at + now.quote.length } : null;
-}
-
-/** What the user marked: every live piece's words (put back on other
- * words before: the words its block keeps). */
-export const markedQuote = (m: Mark) =>
-  m.pieces.find((p) => !p.erased && !p.removed && typeof p.marked === "string")?.marked ??
-  m.pieces
-    .filter((p) => !p.erased && !p.removed)
-    .map((p) => p.quote)
-    .join("");
+/** What the user marked (`findLostQuote.ts`). */
+export { markedQuote };
 
 function layerIn(doc: Document, z: number): HTMLElement {
   const layer = doc.createElement("div");
@@ -222,7 +210,7 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
         strip.ok.focus({ preventScroll: true });
       },
     });
-    const guess = nowSpan(o.mark, text) ?? guessSpan(markedQuote(o.mark), text);
+    const guess = o.guess ? o.guess(text) : guessFor(o.mark, text);
     let none = guess === null;
     picker.set(guess);
     strip.setNone(none);
