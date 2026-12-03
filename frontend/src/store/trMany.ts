@@ -80,14 +80,18 @@ export function focusBack(move: Pick<TrMove, "from" | "again"> & Partial<Pick<Tr
     el.focus({ preventScroll: true });
     return document.activeElement === el;
   };
-  const first = find();
-  if (first && !first.closest("[inert]") && focused(first)) return true;
-  const back = move.back;
-  if (!first) {
-    if (!back || back.paperId === move.paperId) return false;
+  // The jump opened another paper: it goes back first, whether or not the
+  // pressed button still shows (取消 changes nothing).
+  const back = move.back && move.back.paperId !== move.paperId ? move.back : null;
+  if (back) {
     const canvas = useCanvasStore.getState();
     canvas.openPaper(back.paperId);
     if (back.view) canvas.requestReaderTab(back.paperId, back.view);
+  }
+  const first = find();
+  if (!back) {
+    if (!first) return false;
+    if (!first.closest("[inert]") && focused(first)) return true;
   }
   const until = performance.now() + BACK_MS;
   let asked = false;

@@ -41,7 +41,7 @@ import { useMarkNavStore } from "@/store/markNav";
 import { toast } from "sonner";
 import { useCanvasStore } from "@/store/canvas";
 import { useMarksStore } from "@/store/marks";
-import { focusBack, useTrManyStore } from "@/store/trMany";
+import { focusBack, useTrManyStore, type TrMove } from "@/store/trMany";
 import { pickLabels, stripLabels } from "@/components/canvas/trManyLabels";
 import type { CardMove } from "@/components/canvas/TranslationCard";
 
@@ -811,6 +811,9 @@ ${next.side}`;
     n: number;
     from: HTMLElement | null;
     again: string | null;
+    /** The paper the reader showed before the jump (取消 puts it back). */
+    paperId: number;
+    back: TrMove["back"];
     /** A deleted mark, as its quote block keeps it. */
     lost: Mark | null;
     /** The translation changed while confirming: the words chosen then. */
@@ -843,6 +846,7 @@ ${next.side}`;
     if (!mark?.lang || !para) {
       toast.message(t("notes:trMany.noTranslation", "This paragraph's translation isn't available, so the mark can't be moved onto it."));
       useTrManyStore.getState().endMove(moveReq.n);
+      focusBack(moveReq);
       return;
     }
     // Translation on in the mark's language, as any jump to a translation
@@ -850,7 +854,7 @@ ${next.side}`;
     const st = useTranslationStore.getState();
     if (!st.enabledByPaper[paperId] || !sameLanguage(st.language, mark.lang)) st.showMark(mark.id, { reveal: false, mark });
     const lost = mark === moveReq.lost ? moveReq.lost : null;
-    setMoving({ markId: mark.id, key: para.key, n: moveReq.n, from: moveReq.from, again: moveReq.again, near: null, lost });
+    setMoving({ markId: mark.id, key: para.key, n: moveReq.n, from: moveReq.from, again: moveReq.again, paperId: moveReq.paperId, back: moveReq.back, near: null, lost });
     // Its paragraph, scrolled to, its card pinned open (as a jump to a mark
     // on it pins it).
     let tries = 0;

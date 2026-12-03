@@ -881,6 +881,7 @@ export function useHtmlMarks({
       const para = ownParagraph(doc, quote);
       if (!para) {
         finish();
+        focusBack(move);
         return;
       }
       const ctl = startRetarget(doc, {
@@ -914,6 +915,7 @@ export function useHtmlMarks({
     if (!mark || !lang || !source) {
       unavailable();
       finish();
+      focusBack(move);
       return;
     }
     const trLabels = {

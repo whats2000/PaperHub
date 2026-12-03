@@ -113,3 +113,18 @@ describe("focusBack and a hidden copy of the block", () => {
     expect(document.activeElement).toBe(shown);
   });
 });
+
+describe("focusBack after a jump to another paper, the button still showing", () => {
+  it("still puts the paper it came from back (取消 changes nothing)", async () => {
+    const { useCanvasStore } = await import("@/store/canvas");
+    const openPaper = vi.fn();
+    const requestReaderTab = vi.fn();
+    useCanvasStore.setState({ openPaper, requestReaderTab } as never);
+    const from = block("b1").querySelector<HTMLElement>('[data-ref-action="move"]')!;
+    useTrManyStore.getState().requestMove(99, "mk", from, null, { paperId: 98, view: "html" });
+    expect(focusBack(useTrManyStore.getState().move!)).toBe(true);
+    expect(openPaper).toHaveBeenCalledWith(98);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(document.activeElement).toBe(from);
+  });
+});

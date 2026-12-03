@@ -492,6 +492,7 @@ export function usePdfMarks({
       clearInterval(timer);
       if (!page) {
         finish();
+        focusBack(putBack);
         return;
       }
       ctl = startPdfPutBack({
