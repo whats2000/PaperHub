@@ -184,6 +184,17 @@ async def list_marks(paper_content_id: int) -> list[dict[str, Any]]:
         return await marks_store.list_marks(conn, paper_content_id)
 
 
+def _with_prior(out: dict[str, Any], before: dict[str, Any], *, revived: bool) -> dict[str, Any]:
+    """The answer to a move of a mark's words, with what it was just
+    before (``prior``: its pieces and status, as the server had them), which
+    its undo puts back; a revived one also names the block id it had while
+    deleted (``revived_from``), where its undo deletes it again."""
+    out["prior"] = {"pieces": before["pieces"], "status": before["status"]}
+    if revived:
+        out["revived_from"] = before["block_id"]
+    return out
+
+
 @router.get("/{mark_id}")
 async def get_mark(mark_id: str) -> dict[str, Any]:
     """One mark as stored, a deleted one too: a quote block whose mark was
@@ -207,14 +218,11 @@ async def move_translation_words(mark_id: str, body: TranslationWords) -> dict[s
     translation (``now``), or back (null). The quote it keeps is the one
     the user marked."""
     async with _db() as conn:
-        before = await marks_store.get_mark(conn, mark_id) if body.revive_on else None
+        before = await marks_store.get_mark(conn, mark_id)
         out = _out(await retarget_mark(conn, mark_id, body.now, undo=body.undo,
                                        revive_on=body.revive_on,
                                        delete_onto=body.delete_onto))
-        if before is not None:
-            # The block id it had while deleted: its undo deletes it there again.
-            out["revived_from"] = before["block_id"]
-        return out
+        return _with_prior(out, before, revived=body.revive_on is not None)
 
 
 @router.put("/{mark_id}/words")
@@ -223,12 +231,10 @@ async def put_paper_words(mark_id: str, body: PaperWords) -> dict[str, Any]:
     quote block's reference was lost): ``revive_on`` brings a deleted mark
     back on that block in the same step, ``delete_onto`` is its undo."""
     async with _db() as conn:
-        before = await marks_store.get_mark(conn, mark_id) if body.revive_on else None
+        before = await marks_store.get_mark(conn, mark_id)
         out = _out(await reanchor_mark(conn, mark_id, body.pieces, marked=body.marked,
                                        revive_on=body.revive_on, delete_onto=body.delete_onto))
-        if before is not None:
-            out["revived_from"] = before["block_id"]
-        return out
+        return _with_prior(out, before, revived=body.revive_on is not None)
 
 
 @router.delete("/{mark_id}", response_model=ApplyResult)

@@ -268,3 +268,11 @@ async def test_putting_a_mark_back_on_the_papers_own_words(client: AsyncClient) 
     gone = await client.put(f"/marks/{mark['id']}/words", json={"pieces": [_piece("hi")]})
     assert gone.status_code == 409
     assert (await client.put("/marks/mk_nope/words", json={"pieces": [_piece("hi")]})).status_code == 404
+
+
+async def test_a_move_says_what_the_mark_was_just_before(client: AsyncClient) -> None:
+    mark = (await client.post("/marks", json=_body(pieces=[_piece("hello")]))).json()["mark"]
+    new = {**_piece("hi"), "chunk_start": 0}
+    out = (await client.put(f"/marks/{mark['id']}/words", json={"pieces": [new]})).json()
+    assert out["prior"]["pieces"][0]["quote"] == "hello" and out["prior"]["status"] == "ok"
+    assert "revived_from" not in out
