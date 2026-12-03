@@ -75,7 +75,7 @@ import { useMarkFocusIds, useMarksStore } from "@/store/marks";
 import { REVEAL_EVERY_MS, REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
 import { focusBack, useTrManyStore } from "@/store/trMany";
 import { pickLabels, stripLabels } from "@/components/canvas/trManyLabels";
-import { findLostQuote } from "@/lib/marks/findLostQuote";
+import { findLostQuoteAsync } from "@/lib/marks/findLostQuote";
 import { startPdfPutBack } from "@/lib/marks/pdfPutBack";
 import { markedQuote } from "@/lib/marks/retarget";
 import type { Mark, MarkColor, MarkColorInfo, MarkStyle, PaperPageBlock } from "@/types/notes";
@@ -471,24 +471,39 @@ export function usePdfMarks({
     const wanted = mark.pieces.find((p) => !p.erased && !p.removed && typeof p.page === "number")?.page;
     let ctl: { cancel: () => void } | null = null;
     let tries = 0;
-    /** Its page (else the drawn page holding its words), once its text is drawn. */
+    let stopped = false;
+    /** Its stored page, once its text is drawn. With none stored, the drawn
+     * page holding its words: searched once (not on every tick), without
+     * holding the page; `searching` while it runs, `searched` once done. */
+    let searching = false;
+    let searched: HTMLElement | null | undefined;
     const pageNow = (): HTMLElement | null => {
       const pages = [...root.querySelectorAll<HTMLElement>(PAGE)];
-      const own = typeof wanted === "number" ? pages.find((el) => Number(el.getAttribute("data-page-number")) - 1 === wanted) : undefined;
       const drawn = (el: HTMLElement) => !!el.querySelector(TEXT_LAYER)?.textContent?.trim();
-      if (own) return drawn(own) ? own : null;
-      const found = findLostQuote(
+      if (typeof wanted === "number") {
+        const own = pages.find((el) => Number(el.getAttribute("data-page-number")) - 1 === wanted);
+        return own && drawn(own) ? own : null;
+      }
+      if (searched !== undefined || searching) return searched ?? null;
+      const shown = pages.filter(drawn);
+      if (!shown.length) return null;
+      searching = true;
+      void findLostQuoteAsync(
         { quote },
-        pages.filter(drawn).map((el, i) => ({ key: String(i), text: el.querySelector(TEXT_LAYER)!.textContent ?? "" })),
-      );
-      return found ? pages.filter(drawn)[Number(found.key)]! : null;
+        shown.map((el, i) => ({ key: `p:${i}`, text: el.querySelector(TEXT_LAYER)!.textContent ?? "" })),
+        () => stopped,
+      ).then((found) => {
+        searching = false;
+        searched = found ? shown[Number(found.key.slice(2))]! : null;
+      });
+      return null;
     };
     const own = typeof wanted === "number" ? root.querySelector<HTMLElement>(`[data-page-number="${wanted + 1}"]`) : null;
     if (own) scrollWithin(own, { block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
     const dark = document.documentElement.classList.contains("dark");
     const timer = setInterval(() => {
       const page = pageNow();
-      if (!page && tries++ < REVEAL_WAIT_MS / REVEAL_EVERY_MS) return;
+      if (!page && (searching || tries++ < REVEAL_WAIT_MS / REVEAL_EVERY_MS) && searched !== null) return;
       clearInterval(timer);
       if (!page) {
         finish();
@@ -520,6 +535,7 @@ export function usePdfMarks({
       });
     }, REVEAL_EVERY_MS);
     return () => {
+      stopped = true;
       clearInterval(timer);
       ctl?.cancel();
       finish();

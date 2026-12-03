@@ -22,9 +22,12 @@ import { ObjectMarkButton } from "@/components/canvas/ObjectMarkButton";
 import { armMarkDrag, type DropPlace } from "@/components/canvas/markDrag/controller";
 import { useMarkSave, usePenSave, type MarkGroup } from "@/components/canvas/useMarkSave";
 import {
+  buildTextIndex,
   buildTextIndexIn,
+  findPiece,
   groupBySection,
   rangeAt,
+  rangeSpan,
   selectionToPieces,
   selectionToPlacedPieces,
   type ChunkMap,
@@ -50,8 +53,8 @@ import {
 import { markedQuote, startRetarget } from "@/lib/marks/retarget";
 import { pickLabels, stripLabels } from "@/components/canvas/trManyLabels";
 import { extractBlocks, renderTranslation, TR_LANG_ATTR } from "@/lib/htmlTranslation";
-import { dice } from "@/lib/marks/suggest";
-import { findLostQuote } from "@/lib/marks/findLostQuote";
+import { dice, type Span } from "@/lib/marks/suggest";
+import { findLostQuoteAsync } from "@/lib/marks/findLostQuote";
 import { prefersReducedMotion } from "@/lib/motion";
 import { translateBlocks } from "@/lib/api";
 import { alignFirst, alignTranslations } from "@/lib/translationAlign";
@@ -106,24 +109,63 @@ function lostParagraph(doc: Document, lost: Mark, byWords: Element | null): Elem
   return all.reduce((a, b) => (dice(orig, b.textContent ?? "") > dice(orig, a.textContent ?? "") ? b : a));
 }
 
-/** The paragraph of the paper a mark on its own words is closest to now:
- * its exact words, else the closest run of clauses, else (nothing close:
- * no words will be chosen) the paragraph sharing most of its words. */
-function ownParagraph(doc: Document, quote: string): HTMLElement | null {
+/** Where a mark on the paper's own words is now: its paragraph and, when
+ * its words are there, their place in it. First its stored anchor (the
+ * first piece's exact words, the repeat its context and chunk say: as
+ * the mark itself would be drawn); else its words over the paper, from its
+ * chunk's paragraph outward, without holding the page (`stop`: no longer
+ * wanted); else, nothing close, the paragraph of its chunk (else sharing
+ * most of its words) with no words chosen. */
+async function ownPlace(
+  doc: Document,
+  mark: Mark,
+  chunks: ChunkMap | null,
+  stop: () => boolean,
+): Promise<{ para: HTMLElement; span: Span | null } | null> {
   const blocks = extractBlocks(doc);
-  const paras = blocks.map((b, i) => ({ key: String(i), text: buildTextIndexIn(b.el).text }));
-  const found = findLostQuote({ quote }, paras);
-  if (found) return blocks[Number(found.key)]!.el as HTMLElement;
-  let best: HTMLElement | null = null;
+  if (!blocks.length) return null;
+  const quote = markedQuote(mark);
+  const first = mark.pieces.find((p) => !p.erased && !p.removed);
+  const paraOf = (node: Node | null) => blocks.find((b) => node && b.el.contains(node)) ?? null;
+  const spanIn = (el: Element, range: Range): Span => {
+    const [start, end] = rangeSpan(buildTextIndexIn(el), range);
+    return { start, end };
+  };
+  // 1. Its anchor, as the paper draws a mark (exact words, context, chunk).
+  if (first && quote === first.quote) {
+    const range = findPiece(buildTextIndex(doc), first, chunks);
+    const b = range ? paraOf(range.startContainer) : null;
+    if (b && range && b.el.contains(range.endContainer)) return { para: b.el as HTMLElement, span: spanIn(b.el, range) };
+  }
+  // 2. Its words over the paper, from its chunk's paragraph.
+  const chunkId = typeof first?.chunk_start === "number" ? first.chunk_start : null;
+  const domId = chunkId !== null ? chunks?.byId.get(chunkId)?.dom_id : undefined;
+  const home = domId ? blocks.findIndex((b) => b.el.id === domId || !!b.el.querySelector(`#${CSS.escape(domId)}`)) : -1;
+  const paras = blocks.map((b, i) => ({ key: `h:${i}`, text: buildTextIndexIn(b.el).text }));
+  const found = await findLostQuoteAsync(
+    {
+      quote,
+      near: home >= 0 ? `h:${home}` : null,
+      prefix: typeof first?.prefix === "string" ? first.prefix : undefined,
+      suffix: typeof first?.suffix === "string" ? first.suffix : undefined,
+    },
+    paras,
+    stop,
+  );
+  if (stop()) return null;
+  if (found) return { para: blocks[Number(found.key.slice(2))]!.el as HTMLElement, span: found.span };
+  // 3. Nothing close: where it was, no words chosen.
+  if (home >= 0) return { para: blocks[home]!.el as HTMLElement, span: null };
+  let best = 0;
   let score = -1;
   paras.forEach((p, i) => {
     const v = dice(quote, p.text);
     if (v > score) {
       score = v;
-      best = blocks[i]!.el as HTMLElement;
+      best = i;
     }
   });
-  return best;
+  return { para: blocks[best]!.el as HTMLElement, span: null };
 }
 
 function translationGroups(placed: PlacedTranslationPiece[]): MarkGroup[] {
@@ -876,37 +918,44 @@ export function useHtmlMarks({
     };
     if (mark && !lang) {
       // A mark on the paper's own words whose reference was lost: put back
-      // on words of the paragraph its words are closest to (ref-lost).
+      // where its words are now (ref-lost), found without holding the page.
       const quote = markedQuote(mark);
-      const para = ownParagraph(doc, quote);
-      if (!para) {
-        finish();
-        focusBack(move);
-        return;
-      }
-      const ctl = startRetarget(doc, {
-        source: para,
-        mark,
-        ...looks(mark),
-        labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
-        onPaper: true,
-        open: () => {
-          if (typeof para.scrollIntoView === "function") {
-            para.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
-          }
-          return Promise.resolve(para);
-        },
-        refresh: () => Promise.resolve(false),
-        onCommit: async (now) => {
-          const range = rangeAt(buildTextIndexIn(para), now.tr_start, now.tr_end);
-          const pieces = range ? selectionToPieces(doc, range, latest.current.chunks) : [];
-          if (!pieces.length) return "failed";
-          return useMarksStore.getState().putBackWords(markId, pieces, { marked: quote, ...(lost ? { lost } : {}) });
-        },
-        onEnd,
+      let stopped = false;
+      let ctl: { cancel: () => void } | null = null;
+      void ownPlace(doc, mark, latest.current.chunks, () => stopped).then((place) => {
+        if (stopped) return;
+        if (!place) {
+          finish();
+          focusBack(move);
+          return;
+        }
+        const { para, span } = place;
+        ctl = startRetarget(doc, {
+          source: para,
+          mark,
+          ...looks(mark),
+          labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
+          onPaper: true,
+          guess: () => span,
+          open: () => {
+            if (typeof para.scrollIntoView === "function") {
+              para.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+            }
+            return Promise.resolve(para);
+          },
+          refresh: () => Promise.resolve(false),
+          onCommit: async (now) => {
+            const range = rangeAt(buildTextIndexIn(para), now.tr_start, now.tr_end);
+            const pieces = range ? selectionToPieces(doc, range, latest.current.chunks) : [];
+            if (!pieces.length) return "failed";
+            return useMarksStore.getState().putBackWords(markId, pieces, { marked: quote, ...(lost ? { lost } : {}) });
+          },
+          onEnd,
+        });
       });
       return () => {
-        ctl.cancel();
+        stopped = true;
+        ctl?.cancel();
         finish();
       };
     }
