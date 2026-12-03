@@ -552,6 +552,35 @@ export function attachPicker(o: PickerOptions): Picker {
   };
   doc.addEventListener("pointerdown", onText, true);
   cleanups.push(() => doc.removeEventListener("pointerdown", onText, true));
+
+  // The guess and handles are placed in page coordinates: whatever moves the
+  // words (translations or images arriving above them, the page or the
+  // words resizing) moves them too, once per frame. [user bug, 2026-12-03:
+  // they stayed 684 px above the words, over a figure]
+  const win = doc.defaultView;
+  const raf = (fn: () => void) => (win?.requestAnimationFrame ?? requestAnimationFrame)(fn);
+  let frame = 0;
+  const follow = () => {
+    if (frame || gone) return;
+    frame = raf(() => {
+      frame = 0;
+      redraw();
+    });
+  };
+  const RO = (win as { ResizeObserver?: typeof ResizeObserver } | null)?.ResizeObserver ?? globalThis.ResizeObserver;
+  const ro = RO ? new RO(follow) : null;
+  ro?.observe(doc.documentElement);
+  if (doc.body) ro?.observe(doc.body);
+  const words = o.text();
+  if (words) ro?.observe(words);
+  // An image's load (capturing: it does not bubble) and the window resizing.
+  doc.addEventListener("load", follow, true);
+  win?.addEventListener("resize", follow);
+  cleanups.push(() => {
+    ro?.disconnect();
+    doc.removeEventListener("load", follow, true);
+    win?.removeEventListener("resize", follow);
+  });
   const t0 = o.text();
   t0?.classList.add("ph-rt-text");
 

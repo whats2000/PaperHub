@@ -146,3 +146,57 @@ describe("the handles", () => {
     expect(hs.tabIndex).toBe(-1);
   });
 });
+
+describe("the handles follow the words when the page moves (user bug: they stayed over a figure)", () => {
+  it("content inserted above (translations, images) re-places them on the words", async () => {
+    const p = document.createElement("p");
+    p.textContent = TEXT;
+    const layer = document.createElement("div");
+    document.body.append(p, layer);
+    let y = 100;
+    const rects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects")!;
+    Range.prototype.getClientRects = function () {
+      return [new DOMRect(0, y, 10, 10)] as unknown as DOMRectList;
+    };
+    // jsdom has no ResizeObserver: one that says when the page resized.
+    const observers: (() => void)[] = [];
+    const watched: Element[] = [];
+    const RO = class {
+      constructor(cb: () => void) {
+        observers.push(cb);
+      }
+      observe(el: Element) {
+        watched.push(el);
+      }
+      disconnect() {}
+    };
+    const had = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = RO as unknown as typeof ResizeObserver;
+    onTestFinished(() => {
+      Object.defineProperty(Range.prototype, "getClientRects", rects);
+      globalThis.ResizeObserver = had;
+    });
+    const picker = attachPicker({
+      doc: document,
+      text: () => p,
+      index: () => buildTextIndexIn(p),
+      layer,
+      style: "highlight",
+      color: "blue",
+      handle: { color: "blue", ring: "#fff" },
+      labels: { start: "s", end: "e", startText: (w) => w, endText: (w) => w },
+      onEnter: vi.fn(),
+    });
+    picker.set({ start: 3, end: 5 });
+    const [hs] = picker.handles;
+    expect(hs.style.top).toBe("100px");
+    // The whole document is watched, not only the paragraph.
+    expect(watched).toContain(document.documentElement);
+    // Translations arrive above it: the words are 684 px lower now.
+    y = 784;
+    observers.forEach((cb) => cb());
+    await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+    expect(hs.style.top).toBe("784px");
+    picker.destroy();
+  });
+});
