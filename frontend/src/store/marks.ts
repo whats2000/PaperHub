@@ -88,7 +88,10 @@ export type MoveResult = "moved" | "stale" | "gone" | "failed";
 
 /** A move's answer: the mark, what it was just before, and (revived) the
  * block id it had while deleted. */
-type Moved = Mark & { revived_from?: string; prior?: { pieces: MarkPiece[]; status: Mark["status"] } };
+type Moved = Mark & {
+  revived_from?: string;
+  prior?: { pieces: MarkPiece[]; status: Mark["status"]; deleted_at?: string | null };
+};
 
 /** One undoable mark action in the reader. A split is not one: the server
  * has no way to join two marks back (see the SRS). */
@@ -122,7 +125,9 @@ export type MarkAction =
       after: TrNow;
       /** It was deleted (a quote block whose reference was lost): brought
        * back on that block; its undo deletes it again on `from`. */
-      revived?: { on: string; from: string; mark: Mark };
+      /** `at`: when it was deleted, put back by its undo (a paste after a
+       * cut matches a mark to its block's delete by it). */
+      revived?: { on: string; from: string; mark: Mark; at?: string | null };
     }
   /** A mark on the paper's own words put back on words of it from its
    * quote block (its reference lost): `before` / `after` its pieces; a
@@ -135,7 +140,9 @@ export type MarkAction =
       before: MarkPiece[];
       after: MarkPiece[];
       marked: string;
-      revived?: { on: string; from: string; mark: Mark };
+      /** `at`: when it was deleted, put back by its undo (a paste after a
+       * cut matches a mark to its block's delete by it). */
+      revived?: { on: string; from: string; mark: Mark; at?: string | null };
     }
   /** One user action that made several (a stroke or a selection across
    * sections): undone and redone together. */
@@ -1104,7 +1111,7 @@ export const useMarksStore = create<MarksState>()(
         historyStep(action.paperId, async (signal) => {
           const r = action.revived!;
           if (undo) {
-            await moveTranslationWords(action.markId, action.before, signal, true, { deleteOnto: r.from });
+            await moveTranslationWords(action.markId, action.before, signal, true, { deleteOnto: r.from, deletedAt: r.at });
             put(action.paperId, (list) => list.filter((m) => m.id !== action.markId));
           } else {
             const out = await moveTranslationWords(action.markId, action.after, signal, false, { reviveOn: r.on });
@@ -1121,7 +1128,7 @@ export const useMarksStore = create<MarksState>()(
           const out = await putPaperWords(
             action.markId,
             undo
-              ? { pieces: action.before, ...(r ? { deleteOnto: r.from } : {}) }
+              ? { pieces: action.before, ...(r ? { deleteOnto: r.from, deletedAt: r.at } : {}) }
               : { pieces: action.after, marked: action.marked, ...(r ? { reviveOn: r.on } : {}) },
             signal,
           );
@@ -1172,7 +1179,7 @@ export const useMarksStore = create<MarksState>()(
               before: out.prior?.pieces ?? mark.pieces,
               after: pieces,
               marked: opts.marked,
-              ...(lost ? { revived: { on: lost.block_id, from: out.revived_from ?? lost.block_id, mark: lost } } : {}),
+              ...(lost ? { revived: { on: lost.block_id, from: out.revived_from ?? lost.block_id, mark: lost, at: out.prior?.deleted_at ?? null } } : {}),
             };
             record(action);
             result = "moved";
@@ -1240,7 +1247,7 @@ export const useMarksStore = create<MarksState>()(
                 ...(was.via ? { via: was.via } : {}),
               },
               after: words,
-              ...(lost ? { revived: { on: lost.block_id, from: out.revived_from ?? lost.block_id, mark: lost } } : {}),
+              ...(lost ? { revived: { on: lost.block_id, from: out.revived_from ?? lost.block_id, mark: lost, at: out.prior?.deleted_at ?? null } } : {}),
             };
             record(action);
             result = "moved";

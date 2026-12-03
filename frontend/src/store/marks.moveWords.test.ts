@@ -177,7 +177,8 @@ describe("moveMark for a quote block whose mark was deleted (lost reference)", (
         bodies.push(body);
         if (body.revive_on) {
           return HttpResponse.json({ ...lost, deleted_at: null, status: "ok", revived_from: "b_old",
-            pieces: [{ ...lost.pieces[0], tr_now: { ...body.now, hash: "h" } }] });
+            pieces: [{ ...lost.pieces[0], tr_now: { ...body.now, hash: "h" } }],
+            prior: { pieces: lost.pieces, status: lost.status, deleted_at: "2026-12-01T07:54:52.526042" } });
         }
         return HttpResponse.json({ ...lost, deleted_at: "2026-12-03", block_id: "b_old" });
       }),
@@ -191,7 +192,8 @@ describe("moveMark for a quote block whose mark was deleted (lost reference)", (
     const opts = toastFn.mock.calls.at(-1)![1] as { action: { onClick: () => void } };
     opts.action.onClick();
     await new Promise((r) => setTimeout(r, 30));
-    expect(bodies[1]).toEqual({ now: null, undo: true, delete_onto: "b_old" });
+    // Deleted again at the time it had (a paste after a cut matches by it).
+    expect(bodies[1]).toEqual({ now: null, undo: true, delete_onto: "b_old", deleted_at: "2026-12-01T07:54:52.526042" });
     expect(useMarksStore.getState().marksByPaper[3]).toEqual([]);
   });
 });
@@ -226,7 +228,8 @@ describe("putBackWords (a mark on the paper's own words, its reference lost)", (
         const body = (await request.json()) as { pieces: unknown[]; revive_on?: string; delete_onto?: string };
         bodies.push(body);
         return body.revive_on
-          ? HttpResponse.json({ ...lost, deleted_at: null, revived_from: "b_old", pieces: body.pieces })
+          ? HttpResponse.json({ ...lost, deleted_at: null, revived_from: "b_old", pieces: body.pieces,
+              prior: { pieces: old, status: "lost", deleted_at: "2026-12-01T07:54:52.526042" } })
           : HttpResponse.json({ ...lost, deleted_at: "x", block_id: "b_old", pieces: body.pieces });
       }),
       http.get(`${API_BASE_URL}/notes/:id`, () => HttpResponse.json({}, { status: 404 })),
@@ -241,7 +244,7 @@ describe("putBackWords (a mark on the paper's own words, its reference lost)", (
     const opts = toastFn.mock.calls.at(-1)![1] as { action: { onClick: () => void } };
     opts.action.onClick();
     await new Promise((r) => setTimeout(r, 30));
-    expect(bodies[1]).toEqual({ pieces: old, delete_onto: "b_old" });
+    expect(bodies[1]).toEqual({ pieces: old, delete_onto: "b_old", deleted_at: "2026-12-01T07:54:52.526042" });
     expect(useMarksStore.getState().marksByPaper[3]).toEqual([]);
   });
 });

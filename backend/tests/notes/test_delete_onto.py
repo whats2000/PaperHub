@@ -67,3 +67,36 @@ async def test_undo_of_put_back_deletes_it_again_when_nothing_else_shows_it(conn
     await reanchor_mark(conn, m["id"], [_piece("hello there", 40)], marked="hello world", revive_on=b)
     back = await reanchor_mark(conn, m["id"], m["pieces"], delete_onto=a.id)
     assert back["deleted_at"] is not None and back["block_id"] == a.id
+
+
+async def test_undo_of_a_revive_puts_back_the_time_it_was_deleted(conn):
+    """The paste-after-cut rule matches a mark to its block's delete by
+    timestamp: the undo must leave the original time, not the undo's."""
+    from paperhub.notes.marks import get_mark
+
+    await _paper(conn)
+    m, saved = await create_mark(conn, _in([_piece("hello world")]))
+    nid = saved.note_id
+    [a] = await list_blocks(conn, nid)
+    await delete_mark(conn, m["id"])
+    was = (await get_mark(conn, m["id"]))["deleted_at"]
+    assert was is not None
+    b = (await _apply(conn, nid, [Op(op="insert", after=None,
+          block=BlockIn(type="paperQuote", props=a.props))])).applied[0]
+    await reanchor_mark(conn, m["id"], [_piece("hello there", 40)], marked="hello world", revive_on=b)
+    back = await reanchor_mark(conn, m["id"], m["pieces"], delete_onto=a.id, deleted_at=was)
+    assert back["deleted_at"] == was and back["block_id"] == a.id
+
+
+async def test_an_undo_with_a_time_that_is_not_one_is_refused(conn):
+    from paperhub.notes.marks import MarkInputError
+
+    await _paper(conn)
+    m, saved = await create_mark(conn, _in([_piece("hello world")]))
+    [a] = await list_blocks(conn, saved.note_id)
+    await delete_mark(conn, m["id"])
+    b = (await _apply(conn, saved.note_id, [Op(op="insert", after=None,
+          block=BlockIn(type="paperQuote", props=a.props))])).applied[0]
+    await reanchor_mark(conn, m["id"], [_piece("hello there", 40)], marked="hello world", revive_on=b)
+    with pytest.raises(MarkInputError):
+        await reanchor_mark(conn, m["id"], m["pieces"], delete_onto=a.id, deleted_at="yesterday")

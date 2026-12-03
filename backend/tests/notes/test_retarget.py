@@ -215,8 +215,11 @@ async def test_a_deleted_mark_comes_back_on_its_live_block_and_new_words(conn, t
     assert b.props["markId"] == m["id"]
     blocks = [x.id for x in await list_blocks(conn, before["note_id"])]
 
-    back = await retarget_mark(conn, m["id"], None, undo=True, delete_onto=m["block_id"])
-    assert back["deleted_at"] is not None and back["block_id"] == m["block_id"]
+    # The time it was deleted is put back exactly (the paste-after-cut
+    # rule matches a mark to its block's delete by it).
+    was = "2026-12-01T07:54:52.526042+00:00"
+    back = await retarget_mark(conn, m["id"], None, undo=True, delete_onto=m["block_id"], deleted_at=was)
+    assert back["deleted_at"] == was and back["block_id"] == m["block_id"]
     assert back["status"] == "translation_changed"
     assert all("tr_now" not in p for p in back["pieces"])
     assert [x.id for x in await list_blocks(conn, before["note_id"])] == blocks

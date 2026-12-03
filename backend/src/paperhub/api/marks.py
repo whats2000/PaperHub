@@ -79,8 +79,10 @@ class TranslationWords(BaseModel):
     # A quote block whose mark was deleted: the mark comes back on that live
     # block (which shows it) and goes on ``now`` in one step ...
     revive_on: str | None = None
-    # ... and the undo of that deletes it again on its old block id.
+    # ... and the undo of that deletes it again on its old block id, at the
+    # time it had while deleted (``prior.deleted_at``).
     delete_onto: str | None = None
+    deleted_at: str | None = None
 
 
 class PaperWords(BaseModel):
@@ -93,6 +95,7 @@ class PaperWords(BaseModel):
     marked: str | None = None
     revive_on: str | None = None
     delete_onto: str | None = None
+    deleted_at: str | None = None
 
 
 class ColorPatch(BaseModel):
@@ -186,10 +189,12 @@ async def list_marks(paper_content_id: int) -> list[dict[str, Any]]:
 
 def _with_prior(out: dict[str, Any], before: dict[str, Any], *, revived: bool) -> dict[str, Any]:
     """The answer to a move of a mark's words, with what it was just
-    before (``prior``: its pieces and status, as the server had them), which
-    its undo puts back; a revived one also names the block id it had while
-    deleted (``revived_from``), where its undo deletes it again."""
-    out["prior"] = {"pieces": before["pieces"], "status": before["status"]}
+    before (``prior``: its pieces, status and deletion time, as the server
+    had them), which its undo puts back; a revived one also names the block
+    id it had while deleted (``revived_from``), where its undo deletes it
+    again at ``prior.deleted_at``."""
+    out["prior"] = {"pieces": before["pieces"], "status": before["status"],
+                    "deleted_at": before["deleted_at"]}
     if revived:
         out["revived_from"] = before["block_id"]
     return out
@@ -221,7 +226,8 @@ async def move_translation_words(mark_id: str, body: TranslationWords) -> dict[s
         before = await marks_store.get_mark(conn, mark_id)
         out = _out(await retarget_mark(conn, mark_id, body.now, undo=body.undo,
                                        revive_on=body.revive_on,
-                                       delete_onto=body.delete_onto))
+                                       delete_onto=body.delete_onto,
+                                       deleted_at=body.deleted_at))
         return _with_prior(out, before, revived=body.revive_on is not None)
 
 
@@ -233,7 +239,8 @@ async def put_paper_words(mark_id: str, body: PaperWords) -> dict[str, Any]:
     async with _db() as conn:
         before = await marks_store.get_mark(conn, mark_id)
         out = _out(await reanchor_mark(conn, mark_id, body.pieces, marked=body.marked,
-                                       revive_on=body.revive_on, delete_onto=body.delete_onto))
+                                       revive_on=body.revive_on, delete_onto=body.delete_onto,
+                                       deleted_at=body.deleted_at))
         return _with_prior(out, before, revived=body.revive_on is not None)
 
 

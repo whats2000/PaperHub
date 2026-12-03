@@ -301,8 +301,23 @@ def _check_view(view: str, pieces: list[dict[str, Any]]) -> None:
             raise MarkInputError("an HTML mark's words need their place in the paper's text")
 
 
-async def _delete_onto(conn: aiosqlite.Connection, m: dict[str, Any], block_id: str) -> None:
-    """The undo of a put-back: the mark deleted again on its old block id.
+def _deleted_time(deleted_at: str | None) -> str:
+    """The time an undo deletes a mark again at: the one it had before it
+    was brought back (the paste-after-cut rule matches a mark to its
+    block's delete by it), else now. ``MarkInputError``: not a time."""
+    if deleted_at is None:
+        return datetime.now(UTC).isoformat()
+    try:
+        datetime.fromisoformat(deleted_at)
+    except ValueError as e:
+        raise MarkInputError(f"deleted_at is not a time: {deleted_at!r}") from e
+    return deleted_at
+
+
+async def _delete_onto(conn: aiosqlite.Connection, m: dict[str, Any], block_id: str,
+                       deleted_at: str | None = None) -> None:
+    """The undo of a put-back: the mark deleted again on its old block id,
+    at ``deleted_at`` (the time it had while deleted) when given.
     Refused (a conflict: the caller looks again) when that block is live
     again, or another live block of its note still shows it (a copy, an
     inline citation): deleting it then would lose a mark the note shows.
@@ -322,7 +337,7 @@ async def _delete_onto(conn: aiosqlite.Connection, m: dict[str, Any], block_id: 
         if (payload.get("props") or {}).get("markId") == m["id"] or has_cite(payload.get("content"), m["id"]):
             raise MarkConflict(f"block {bid} still shows mark {m['id']}")
     await write_row(conn, "UPDATE note_marks SET deleted_at = ?, block_id = ? WHERE id = ?",
-                    (datetime.now(UTC).isoformat(), block_id, m["id"]))
+                    (_deleted_time(deleted_at), block_id, m["id"]))
     m["deleted_at"], m["block_id"] = "x", block_id
 
 
@@ -350,7 +365,8 @@ async def _revive_on(conn: aiosqlite.Connection, m: dict[str, Any], block_id: st
 async def reanchor_mark(conn: aiosqlite.Connection, mark_id: str,
                         pieces: list[dict[str, Any]], *, marked: str | None = None,
                         revive_on: str | None = None,
-                        delete_onto: str | None = None) -> dict[str, Any]:
+                        delete_onto: str | None = None,
+                        deleted_at: str | None = None) -> dict[str, Any]:
     """Puts a mark made on the paper's own words on other words of it:
     ``pieces`` as a mark made on them would have them. Its quote block lost
     its reference (the mark deleted, its anchor gone) and the user confirmed
@@ -360,6 +376,7 @@ async def reanchor_mark(conn: aiosqlite.Connection, mark_id: str,
 
     ``revive_on`` brings a deleted mark back on that live block in the same
     step; ``delete_onto`` (the undo, with the old pieces) deletes it again
+    (at ``deleted_at``, the time it had while deleted)
     on its old block id. ``MarkInputError``: a mark on a translation (its
     words move with ``retarget_mark``), or no words."""
     if not pieces or any(not isinstance(p.get("quote"), str) or not p["quote"].strip()
@@ -384,14 +401,15 @@ async def reanchor_mark(conn: aiosqlite.Connection, mark_id: str,
         await save_pieces(conn, m)
         await save_status(conn, m, status, "Mark put back on the paper")
         if delete_onto is not None:
-            await _delete_onto(conn, m, delete_onto)
+            await _delete_onto(conn, m, delete_onto, deleted_at)
         return await _get(conn, mark_id)
 
 
 async def retarget_mark(conn: aiosqlite.Connection, mark_id: str,
                         now: dict[str, Any] | None, *,
                         undo: bool = False, revive_on: str | None = None,
-                        delete_onto: str | None = None) -> dict[str, Any]:
+                        delete_onto: str | None = None,
+                        deleted_at: str | None = None) -> dict[str, Any]:
     """Moves a mark made on a translation onto words of the paragraph's
     current translation (``now``: quote, tr_start, tr_end, tr_prefix,
     tr_suffix), or back to its own words (None: drawn on the original again
@@ -410,7 +428,8 @@ async def retarget_mark(conn: aiosqlite.Connection, mark_id: str,
     ``revive_on`` (a quote block whose mark was deleted): the mark comes
     back on that live block, which must show it, and goes on ``now`` in the
     same step. ``delete_onto`` (the undo of that): after the move the mark
-    is deleted again on its old block id; no block is touched either way."""
+    is deleted again on its old block id (at ``deleted_at``, the time it had
+    while deleted); no block is touched either way."""
     if now is not None:
         missing = [k for k in _NOW_KEYS if k not in now]
         if missing or not isinstance(now.get("quote"), str) or not now["quote"].strip():
@@ -449,7 +468,7 @@ async def retarget_mark(conn: aiosqlite.Connection, mark_id: str,
         await save_status(conn, m, status,
                           "Mark moved onto the translation" if now else "Mark back on the original")
         if delete_onto is not None:
-            await _delete_onto(conn, m, delete_onto)
+            await _delete_onto(conn, m, delete_onto, deleted_at)
         return await _get(conn, mark_id)
 
 

@@ -276,3 +276,12 @@ async def test_a_move_says_what_the_mark_was_just_before(client: AsyncClient) ->
     out = (await client.put(f"/marks/{mark['id']}/words", json={"pieces": [new]})).json()
     assert out["prior"]["pieces"][0]["quote"] == "hello" and out["prior"]["status"] == "ok"
     assert "revived_from" not in out
+
+
+async def test_a_move_of_a_deleted_mark_says_when_it_was_deleted(client: AsyncClient) -> None:
+    mark = (await client.post("/marks", json=_body(pieces=[_piece("hello")]))).json()["mark"]
+    out = (await client.put(f"/marks/{mark['id']}/words", json={"pieces": [_piece("hi")]})).json()
+    assert out["prior"]["deleted_at"] is None
+    bad = await client.put(f"/marks/{mark['id']}/words",
+                           json={"pieces": [_piece("hi")], "delete_onto": "b_x", "deleted_at": "yesterday"})
+    assert bad.status_code in (400, 422)
