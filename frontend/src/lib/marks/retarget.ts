@@ -15,6 +15,7 @@
  * newest text is shown (`refresh`), the words closest to the ones chosen
  * are chosen, and the strip says so in a yellow line. 取消 or Esc change
  * nothing. Whichever way it ends, the translation stays on. */
+import { keepInView } from "@/lib/keepInView";
 import { prefersReducedMotion } from "@/lib/motion";
 import { buildTextIndexIn, type TextIndex } from "@/lib/marks/anchor";
 import { guessFor, markedQuote } from "@/lib/marks/findLostQuote";
@@ -108,6 +109,7 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
     doc.defaultView?.removeEventListener("resize", redraw);
     ro?.disconnect();
     timers.forEach(clearTimeout);
+    keep.stop();
     picker?.destroy();
     strip.close();
     setTimeout(() => {
@@ -175,6 +177,21 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
   }
   if (app) app.addEventListener("keydown", onAppKey);
 
+  // From the jump until the user scrolls, what is being confirmed stays in
+  // view while the page above it is still loading (translations, images,
+  // placeholders resolving): its paragraph first, then the strip and the
+  // start of the guessed words (lib/keepInView).
+  const keep = keepInView({
+    scroller: doc.scrollingElement ?? doc.documentElement,
+    reduced: prefersReducedMotion(),
+    target: () => {
+      if (!box || !strip.el.isConnected) return o.source.isConnected ? o.source.getBoundingClientRect() : null;
+      const s = strip.el.getBoundingClientRect();
+      const first = handles.querySelector('.ph-rt-hd[data-end="start"][data-on]')?.getBoundingClientRect();
+      return first ? { top: Math.min(s.top, first.top), bottom: Math.max(s.bottom, first.bottom) } : s;
+    },
+  });
+
   void o.open().then((got) => {
     if (ended) return;
     if (!got) {
@@ -221,25 +238,16 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
       ro = new RO(redraw);
       ro.observe(box);
     }
-    // Once open: drawn where it settled, scrolled into view, 確認 focused.
-    const reduced = prefersReducedMotion();
+    // Once open: drawn where it settled (kept in view by `keep`), 確認
+    // focused.
     timers.push(
       setTimeout(
         () => {
           if (ended || !box) return;
           redraw();
-          const r = box.getBoundingClientRect();
-          const h = doc.defaultView?.innerHeight ?? 0;
-          // On the paper's own words the strip sits above the paragraph:
-          // it is what must show first.
-          const top = o.onPaper ? Math.min(strip.el.getBoundingClientRect().top, r.top) : r.top;
-          const first: HTMLElement = o.onPaper ? strip.el : box;
-          if ((top < 0 || r.bottom > h) && typeof first.scrollIntoView === "function") {
-            first.scrollIntoView({ block: o.onPaper ? "start" : "nearest", behavior: reduced ? "auto" : "smooth" });
-          }
           if (!none) strip.ok.focus({ preventScroll: true });
         },
-        reduced ? 0 : OPEN_MS + 20,
+        prefersReducedMotion() ? 0 : OPEN_MS + 20,
       ),
     );
     // The paper settles under the opening strip: follow it.

@@ -942,12 +942,8 @@ export function useHtmlMarks({
           labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
           onPaper: true,
           guess: () => span,
-          open: () => {
-            if (typeof para.scrollIntoView === "function") {
-              para.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
-            }
-            return Promise.resolve(para);
-          },
+          // Scrolled to (and kept in view) by startRetarget.
+          open: () => Promise.resolve(para),
           refresh: () => Promise.resolve(false),
           onCommit: async (now) => {
             const range = rangeAt(buildTextIndexIn(para), now.tr_start, now.tr_end);
@@ -1001,11 +997,9 @@ export function useHtmlMarks({
     const tr = useTranslationStore.getState();
     if (!tr.enabledByPaper[paperId] || !sameLanguage(tr.language, lang)) tr.showMark(markId, { reveal: false, mark });
     /** The paper's own translation of the paragraph, once it has loaded (in
-     * view, so the overlay translates it). */
+     * view, so the overlay translates it: startRetarget scrolls to it and
+     * keeps it there). */
     const open = async (): Promise<HTMLElement | null> => {
-      if (typeof source.scrollIntoView === "function") {
-        source.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
-      }
       for (let waited = 0; waited <= REVEAL_WAIT_MS; waited += REVEAL_EVERY_MS) {
         const live = translationUnder(source, lang);
         if (live) return live;

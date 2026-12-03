@@ -273,3 +273,76 @@ describe("a move the server finds stale (the mark or its block changed elsewhere
     expect(opts.refresh).not.toHaveBeenCalled();
   });
 });
+
+describe("the strip and the guess stay in view while the page above them loads", () => {
+  /** A fake layout: the paragraph sits `para.y` down the page; the strip
+   * just under it (at the top of its translation), the start handle on the
+   * guessed words below that. On screen: minus the scroll. */
+  function laidOut(doc: Document) {
+    const win = doc.defaultView!;
+    const root = (doc.scrollingElement ?? doc.documentElement) as HTMLElement;
+    let top = 0;
+    Object.defineProperty(root, "scrollTop", {
+      get: () => top,
+      set: (v: number) => {
+        top = Math.max(0, Math.round(v));
+      },
+      configurable: true,
+    });
+    Object.defineProperty(win, "innerHeight", { value: 600, configurable: true });
+    const para = { y: 4000 };
+    const at = (el: Element): number | null => {
+      if (el.id === "src") return para.y;
+      if (el.closest(".ph-rt")) return para.y + 40;
+      if (el.classList.contains("ph-rt-hd")) return para.y + 110;
+      return null;
+    };
+    vi.spyOn(win.Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const y = at(this);
+      return y === null ? new DOMRect(0, 0, 0, 0) : new DOMRect(10, y - top, 300, 20);
+    });
+    const inView = (sel: string) => {
+      const r = doc.querySelector(sel)!.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= 600;
+    };
+    return { para, inView, scrollTop: () => top };
+  }
+
+  it("scrolls to them, and again when content is inserted above after the jump; never after the user scrolls", async () => {
+    vi.useFakeTimers();
+    try {
+      const doc = makeDoc();
+      const box = doc.querySelector<HTMLElement>(".ph-tr")!;
+      const L = laidOut(doc);
+      handle = startRetarget(doc, {
+        source: doc.getElementById("src")!,
+        mark,
+        color: "#2f6fe0",
+        handle: { color: "#2563eb", ring: "#fff" },
+        labels: LABELS,
+        open: () => Promise.resolve(box),
+        refresh: () => Promise.resolve(false),
+        onCommit: () => Promise.resolve("moved" as const),
+        onEnd: () => undefined,
+      });
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(L.inView(".ph-rt-bar")).toBe(true);
+      expect(L.inView('.ph-rt-hd[data-end="start"]')).toBe(true);
+      // Earlier paragraphs' translations arrive above: 2500 px more.
+      L.para.y += 2500;
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(L.inView(".ph-rt-bar")).toBe(true);
+      expect(L.inView('.ph-rt-hd[data-end="start"]')).toBe(true);
+      // The user scrolls: that wins from now on.
+      doc.dispatchEvent(new Event("wheel"));
+      const theirs = L.scrollTop();
+      L.para.y += 2500;
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(L.scrollTop()).toBe(theirs);
+    } finally {
+      handle?.cancel();
+      handle = null;
+      vi.useRealTimers();
+    }
+  });
+});
