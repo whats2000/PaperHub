@@ -28,6 +28,7 @@ import { sameLanguage } from "@/lib/language";
 import { markInNote, noteBlockOfMark } from "@/lib/marks/cites";
 import { sectionOf, shortTitle } from "@/lib/marks/destination";
 import { prefersReducedMotion } from "@/lib/motion";
+import { ringBlock } from "@/lib/notes/reveal";
 import { readerTrackSliding } from "@/lib/readerTrack";
 import { truncatedTitle } from "@/lib/truncatedTitle";
 import { cn } from "@/lib/utils";
@@ -338,8 +339,11 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
   }, [open, closeCard]);
 
   // ---- the clicked reference comes into view in the card -------------
+  // ... and rings once per opening or re-point, as the notes pane rings a
+  // revealed block (lib/notes/reveal: the same ring, for the same time).
   const bodyRef = useRef<HTMLDivElement>(null);
   const loaded = note !== undefined;
+  const ringedN = useRef<number | null>(null);
   useEffect(() => {
     if (!open || !loaded) return;
     const timer = setTimeout(() => {
@@ -348,6 +352,12 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
       if (!body || !el) return;
       const delta = el.getBoundingClientRect().top - body.getBoundingClientRect().top;
       if (delta < 0 || delta > body.clientHeight - 24) body.scrollTop += delta - 8;
+      const block = el.closest<HTMLElement>(".bn-block-outer");
+      const id = block?.getAttribute("data-id");
+      if (block && id && ringedN.current !== target.n) {
+        ringedN.current = target.n;
+        ringBlock(body, id, block);
+      }
     }, 60);
     return () => clearTimeout(timer);
   }, [open, loaded, target.n, current?.id]);

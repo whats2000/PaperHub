@@ -15,6 +15,7 @@ import {
   type ClientRect,
 } from "@/store/markNav";
 import { lookedForOriginal, sawWords, useTrWordsStore } from "@/lib/marks/trWords";
+import { FLASH_MS, isRinged } from "@/lib/notes/reveal";
 import { resetMarkOps, useMarksStore } from "@/store/marks";
 import { useNotesPaneStore } from "@/store/notesPane";
 import { clearPendingNoteOps, pendingNoteOps, useNotesStore } from "@/store/notes";
@@ -361,6 +362,21 @@ describe("the note card", () => {
     await waitFor(() => expect(screen.getByTestId("paper-ref-q3")).toHaveAttribute("data-target", "true"));
     expect(screen.getByTestId("paper-ref-q1")).not.toHaveAttribute("data-target");
     reveal.mockRestore();
+  });
+
+  it("rings its reference as the notes pane does, on opening and on each re-point", async () => {
+    seed();
+    await openCard();
+    await screen.findByTestId("paper-ref-q1");
+    // The pane's ring (lib/notes/reveal): a stylesheet rule keyed by the block id.
+    await waitFor(() => expect(isRinged("q1")).toBe(true));
+    expect(document.getElementById("ph-note-rings")?.textContent).toContain('data-id="q1"');
+    expect(isRinged("q3")).toBe(false);
+    // For the pane's time, then gone.
+    await waitFor(() => expect(isRinged("q1")).toBe(false), { timeout: FLASH_MS + 1000 });
+    act(() => useMarkNavStore.getState().openCard(3, "mk_3"));
+    await waitFor(() => expect(isRinged("q3")).toBe(true));
+    expect(screen.getByTestId("paper-ref-q3")).toHaveAttribute("data-target", "true");
   });
 
   it("deletes the mark from its trash, with Undo (no confirmation after)", async () => {
