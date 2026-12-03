@@ -95,3 +95,51 @@ describe("startPdfPutBack when the mark changed elsewhere", () => {
     expect(onEnd).toHaveBeenCalledWith("cancel");
   });
 });
+
+describe("the strip and the guess stay in view while the pages above settle", () => {
+  it("scrolls the reader to them, again when a page above grows; never after the user scrolls", async () => {
+    vi.useFakeTimers();
+    try {
+      const reader = document.createElement("div");
+      reader.style.overflowY = "auto";
+      document.body.appendChild(reader);
+      const el = page("They saw empathy as selfless care and assistance to others.");
+      reader.appendChild(el);
+      let top = 0;
+      Object.defineProperty(reader, "scrollTop", {
+        get: () => top,
+        set: (v: number) => {
+          top = Math.max(0, Math.round(v));
+        },
+        configurable: true,
+      });
+      const at = { y: 5000 };
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        if (this === reader) return new DOMRect(0, 0, 500, 600);
+        if (this.closest(".ph-rt")) return new DOMRect(10, at.y - top, 300, 60);
+        if (this.classList.contains("ph-rt-hd")) return new DOMRect(10, at.y + 70 - top, 10, 20);
+        return new DOMRect(0, 0, 0, 0);
+      });
+      const inView = () => {
+        const s = document.querySelector(".ph-rt-bar")!.getBoundingClientRect();
+        return s.top >= 0 && s.bottom <= 600;
+      };
+      handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, onCommit: vi.fn(), onEnd: vi.fn() });
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(inView()).toBe(true);
+      at.y += 3000;
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(inView()).toBe(true);
+      reader.dispatchEvent(new Event("wheel"));
+      const theirs = top;
+      at.y += 3000;
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(top).toBe(theirs);
+    } finally {
+      handle?.cancel();
+      handle = null;
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+});

@@ -10,7 +10,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { scrollWithin } from "@/lib/scrollWithin";
+import { keepInView, type KeepInView } from "@/lib/keepInView";
+import { scrollWithin, verticalScroller } from "@/lib/scrollWithin";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -856,21 +857,35 @@ ${next.side}`;
     const lost = mark === moveReq.lost ? moveReq.lost : null;
     setMoving({ markId: mark.id, key: para.key, n: moveReq.n, from: moveReq.from, again: moveReq.again, paperId: moveReq.paperId, back: moveReq.back, near: null, lost });
     // Its paragraph, scrolled to, its card pinned open (as a jump to a mark
-    // on it pins it).
+    // on it pins it). Until the user scrolls, it stays in view while pages
+    // above it still settle (lib/keepInView; drawn again, it is looked up
+    // again).
     let tries = 0;
+    let keep: KeepInView | null = null;
+    const fragNow = () => readerRef.current?.querySelector<HTMLElement>(`[data-paragraph-key="${CSS.escape(para.key)}"]`) ?? null;
     const timer = setInterval(() => {
-      const frag = readerRef.current?.querySelector<HTMLElement>(`[data-paragraph-key="${CSS.escape(para.key)}"]`);
+      const frag = fragNow();
       if (!frag && tries++ < REVEAL_WAIT_MS / REVEAL_EVERY_MS) return;
       clearInterval(timer);
       if (!frag) return;
-      scrollWithin(frag, { block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      const scroller = verticalScroller(frag);
+      if (scroller) {
+        keep = keepInView({
+          scroller,
+          reduced: prefersReducedMotion(),
+          target: () => fragNow()?.getBoundingClientRect() ?? null,
+        });
+      }
       clearHideTimer();
       pinnedKeyRef.current = para.key;
       setPinned(para.key);
       setHover(para.key);
       place(para.key);
     }, REVEAL_EVERY_MS);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      keep?.stop();
+    };
   }, [moveReq, pdfOnScreen, paperId, readerRef, place, clearHideTimer, t]);
   const movingMark = moving ? (trMarks?.find((m) => m.id === moving.markId) ?? moving.lost ?? undefined) : undefined;
   const dark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");

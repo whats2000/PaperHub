@@ -10,7 +10,9 @@ import { guessFor } from "@/lib/marks/findLostQuote";
 import { TEXT_LAYER } from "@/lib/marks/pdfGeometry";
 import { markedQuote } from "@/lib/marks/retarget";
 import { attachPicker, buildStrip, ensurePickStyle, OPEN_MS, type Picker, type PickerLabels, type StripLabels } from "@/lib/marks/wordPicker";
+import { keepInView, type KeepInView } from "@/lib/keepInView";
 import { prefersReducedMotion } from "@/lib/motion";
+import { verticalScroller } from "@/lib/scrollWithin";
 import type { MoveResult } from "@/store/marks";
 import type { Mark } from "@/types/notes";
 
@@ -49,6 +51,7 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
   let ended = false;
   let busy = false;
   let picker: Picker | null = null;
+  let keep: KeepInView | null = null;
   const idx: TextIndex | null = text ? buildTextIndexIn(text) : null;
   ensurePickStyle(doc);
   // The strip floats above the words on the page; the preview sits under
@@ -73,6 +76,7 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
     if (ended) return;
     ended = true;
     doc.removeEventListener("keydown", onKey, true);
+    keep?.stop();
     picker?.destroy();
     strip.close();
     setTimeout(
@@ -159,6 +163,21 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
   placeStrip();
   strip.open();
   const reduced = prefersReducedMotion();
+  // From here until the user scrolls, the strip and the start of the
+  // guessed words stay in view while pages above them still settle
+  // (lib/keepInView).
+  const scroller = verticalScroller(o.page);
+  if (scroller) {
+    keep = keepInView({
+      scroller,
+      reduced,
+      target: () => {
+        const s = strip.el.getBoundingClientRect();
+        const first = handles.querySelector('.ph-rt-hd[data-end="start"][data-on]')?.getBoundingClientRect();
+        return first ? { top: Math.min(s.top, first.top), bottom: Math.max(s.bottom, first.bottom) } : s;
+      },
+    });
+  }
   setTimeout(
     () => {
       if (ended) return;
