@@ -59,3 +59,40 @@ describe("the paper's own words (ref-lost on the original)", () => {
     expect(text.slice(got.start, got.end)).toBe("In contrast, context length scales language models.");
   });
 });
+
+describe("closestSpan, counted as runs grow (review: 1-7 s on a long page)", () => {
+  /** The plain way: every run, its Dice computed afresh. */
+  const reference = (quote: string, text: string) => {
+    let best = { start: 0, end: text.length };
+    let score = -1;
+    for (const s of spans(text)) {
+      if (text.slice(s.start, s.end).replace(/[，。；？！：、,.;:?!\s]/g, "").length > quote.replace(/[，。；？！：、,.;:?!\s]/g, "").length * 3 + 16) continue;
+      const v = dice(quote, text.slice(s.start, s.end));
+      if (v > score + 1e-9) {
+        score = v;
+        best = s;
+      }
+    }
+    return best;
+  };
+
+  it.each([
+    ["機器人學中的較長遠推理可以委託給外部記憶庫", NEWTR],
+    ["上下文長度已成為大型語言模型的重要擴展軸心。", NEWTR],
+    ["in contrast, context length has become a scaling axis", "Most models use short context. In contrast, context length scales language models. This raises a question."],
+    ["the learning rate is 0.001", "We train with Adam, a learning rate of 0.001, and batch 64. Then we test."],
+  ])("picks what every run tried afresh picks: %s", (quote, text) => {
+    expect(closestSpan(quote, text)).toEqual(reference(quote, text));
+  });
+
+  it("is fast on a long page and on many paragraphs", () => {
+    const sent = "We train the model with a learning rate of 0.001, using Adam; the batch size is 64, and we evaluate on held-out data. ";
+    const q = "the agents pose is predicted in advance by the forecasting module";
+    let t = performance.now();
+    closestSpan(q, sent.repeat(30));
+    expect(performance.now() - t).toBeLessThan(50);
+    t = performance.now();
+    for (let i = 0; i < 200; i++) closestSpan(q, sent.repeat(12));
+    expect(performance.now() - t).toBeLessThan(400);
+  });
+});

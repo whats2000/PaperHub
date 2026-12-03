@@ -10,6 +10,8 @@
  * before a space or the end ("0.001" and "e.g" do not end one). */
 const CLAUSE = /[^，。；？！：、]+?(?:[，。；？！：、]|[,.;:?!](?=\s|$)|$)/g;
 const DROP = /[，。；？！：、,.;:?!\s]/g;
+/** One character `DROP` leaves out. */
+const DROPPED = /[，。；？！：、,.;:?!\s]/;
 /** Only a pause is trimmed from a run's end; a full stop or a question mark
  * belongs to its sentence. */
 const PAUSE = /[，、；：,;:\s]/;
@@ -67,15 +69,60 @@ export function spans(text: string): Span[] {
 }
 
 /** The run of clauses closest to the marked words (the first of equals);
- * the whole text when it has none. */
+ * the whole text when it has none. Each run's score is the bigram Dice of
+ * `dice`, counted as the run grows clause by clause (one pass per first
+ * clause, not one per run), and runs over three times the quote's length
+ * (plus a few characters) are not tried: they cannot be close. So a long
+ * page costs clauses × the quote's length, not clauses² × the page. */
 export function closestSpan(quote: string, text: string): Span {
+  const clauses: Span[] = [];
+  CLAUSE.lastIndex = 0;
+  for (let m = CLAUSE.exec(text); m && m[0]; m = CLAUSE.exec(text)) clauses.push({ start: m.index, end: m.index + m[0].length });
+  const q = quote.replace(DROP, "");
+  const want = new Map<string, number>();
+  for (let i = 0; i < q.length - 1; i++) {
+    const b = q.slice(i, i + 2);
+    want.set(b, (want.get(b) ?? 0) + 1);
+  }
+  const nA = Math.max(0, q.length - 1);
+  const limit = q.length * 3 + 16;
+  const keep = (c: string) => !DROPPED.test(c);
   let best: Span = { start: 0, end: text.length };
   let score = -1;
-  for (const s of spans(text)) {
-    const v = dice(quote, text.slice(s.start, s.end));
-    if (v > score + 1e-9) {
-      score = v;
-      best = s;
+  for (let i = 0; i < clauses.length; i++) {
+    const used = new Map<string, number>();
+    let k = 0;
+    let nB = 0;
+    let kept = "";
+    let prev: string | null = null;
+    for (let j = i; j < clauses.length; j++) {
+      const c = clauses[j]!;
+      for (let x = c.start; x < c.end; x++) {
+        const ch = text[x]!;
+        if (!keep(ch)) continue;
+        if (prev !== null) {
+          const b = prev + ch;
+          nB++;
+          const u = used.get(b) ?? 0;
+          if (u < (want.get(b) ?? 0)) {
+            k++;
+            used.set(b, u + 1);
+          }
+        }
+        prev = ch;
+        if (kept.length <= limit) kept += ch;
+      }
+      if (kept.length > limit) break;
+      let start = clauses[i]!.start;
+      let end = c.end;
+      while (end > start && PAUSE.test(text[end - 1]!)) end--;
+      while (start < end && /\s/.test(text[start]!)) start++;
+      if (end <= start) continue;
+      const v = !nA || !nB ? (q !== "" && q === kept ? 1 : 0) : (2 * k) / (nA + nB);
+      if (v > score + 1e-9) {
+        score = v;
+        best = { start, end };
+      }
     }
   }
   return best;
