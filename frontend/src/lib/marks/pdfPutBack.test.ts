@@ -58,7 +58,7 @@ const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement
 describe("startPdfPutBack", () => {
   it("chooses the words on the page, puts the strip on the page, and 確認 hands over their range", async () => {
     const el = page("They saw empathy as selfless care and assistance to others.");
-    const onCommit = vi.fn(() => Promise.resolve(true));
+    const onCommit = vi.fn(() => Promise.resolve("moved" as const));
     const onEnd = vi.fn();
     handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, onCommit, onEnd });
     expect(handle.words()).toBe("empathy as selfless care");
@@ -73,7 +73,7 @@ describe("startPdfPutBack", () => {
 
   it("nothing close: no guess, the strip asks for a drag, 確認 waits; Esc changes nothing", () => {
     const el = page("Keywords: long term care facility; nursing assistant.");
-    const onCommit = vi.fn(() => Promise.resolve(true));
+    const onCommit = vi.fn(() => Promise.resolve("moved" as const));
     const onEnd = vi.fn();
     handle = startPdfPutBack({ page: el, mark: { ...MARK, pieces: [{ quote: "完全不相干的一句話" }] }, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, onCommit, onEnd });
     expect(handle.words()).toBe("");
@@ -82,5 +82,16 @@ describe("startPdfPutBack", () => {
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(onEnd).toHaveBeenCalledWith("cancel");
     expect(onCommit).not.toHaveBeenCalled();
+  });
+});
+
+describe("startPdfPutBack when the mark changed elsewhere", () => {
+  it("確認 answered `gone` ends it as cancelled, with nothing said", async () => {
+    const el = page("They saw empathy as selfless care and assistance to others.");
+    const onEnd = vi.fn();
+    handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, onCommit: () => Promise.resolve("gone"), onEnd });
+    button("確認").click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onEnd).toHaveBeenCalledWith("cancel");
   });
 });

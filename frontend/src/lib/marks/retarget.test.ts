@@ -262,3 +262,14 @@ describe("putting a mark back on the paper's own words (ref-lost)", () => {
     expect(button(doc, "確認").disabled).toBe(true);
   });
 });
+
+describe("a move the server finds stale (the mark or its block changed elsewhere)", () => {
+  it("ends it as cancelled; it is not offered again", async () => {
+    const doc = makeDoc();
+    const opts = await start(doc, { onCommit: vi.fn(() => Promise.resolve("gone" as const)) });
+    button(doc, "確認").click();
+    await settle();
+    expect(opts.onEnd).toHaveBeenCalledWith("cancel");
+    expect(opts.refresh).not.toHaveBeenCalled();
+  });
+});

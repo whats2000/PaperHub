@@ -21,6 +21,7 @@ import { guessSpan } from "@/lib/marks/findLostQuote";
 import { closestSpan, type Span } from "@/lib/marks/suggest";
 import { translationIndex } from "@/lib/marks/translationMarks";
 import { attachPicker, buildStrip, ensurePickStyle, OPEN_MS, type Picker, type PickerLabels, type StripLabels } from "@/lib/marks/wordPicker";
+import type { MoveResult } from "@/store/marks";
 import type { Mark, TrNow } from "@/types/notes";
 
 const CONTEXT = 16;
@@ -39,7 +40,9 @@ export interface RetargetOptions {
   open: () => Promise<HTMLElement | null>;
   /** Shows the paragraph's newest translation in `box`; false: none. */
   refresh: (box: HTMLElement) => Promise<boolean>;
-  onCommit: (now: TrNow) => Promise<"moved" | "stale" | "failed">;
+  /** `gone`: the mark or its block changed elsewhere (looked at again
+   * quietly): the move ends as if cancelled. */
+  onCommit: (now: TrNow) => Promise<MoveResult>;
   onEnd: (how: "commit" | "cancel") => void;
   /** On the paper's own words (a mark made there whose reference was
    * lost): `open` gives the paragraph itself, the strip goes above it, and
@@ -145,6 +148,10 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
     if (ended) return;
     if (got === "moved") {
       end("commit");
+      return;
+    }
+    if (got === "gone") {
+      end("cancel");
       return;
     }
     if (got === "stale" && box && !o.onPaper && (await o.refresh(box)) && !ended) {

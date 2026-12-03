@@ -80,6 +80,16 @@ function isStale(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 409 || err.status === 404);
 }
 
+/** How a move of a mark's words ended: saved; not saved because the
+ * translation changed meanwhile (`stale`: the newest text is offered);
+ * not saved because the mark or its block changed elsewhere (`gone`:
+ * looked at again quietly, the move ends); or a real failure (said). */
+export type MoveResult = "moved" | "stale" | "gone" | "failed";
+
+/** A move's answer: the mark, what it was just before, and (revived) the
+ * block id it had while deleted. */
+type Moved = Mark & { revived_from?: string; prior?: { pieces: MarkPiece[]; status: Mark["status"] } };
+
 /** One undoable mark action in the reader. A split is not one: the server
  * has no way to join two marks back (see the SRS). */
 export type MarkAction =
@@ -324,12 +334,12 @@ interface MarksState {
    * `now`, one history entry (Ctrl+Z, the notice's Undo). `stale`: those
    * words are not in the paragraph's translation any more (it was just
    * translated again), so nothing changed and nothing is said. */
-  moveMark: (markId: string, now: TrNow, opts?: { lost?: Mark }) => Promise<"moved" | "stale" | "failed">;
+  moveMark: (markId: string, now: TrNow, opts?: { lost?: Mark }) => Promise<MoveResult>;
   /** A mark on the paper's own words whose quote block lost its reference,
    * put on `pieces` (the words confirmed in the reader) as the same mark;
    * `lost`: it was deleted (its block's copy). One history entry, with the
    * notice's 復原. */
-  putBackWords: (markId: string, pieces: MarkPiece[], opts: { marked: string; lost?: Mark }) => Promise<boolean>;
+  putBackWords: (markId: string, pieces: MarkPiece[], opts: { marked: string; lost?: Mark }) => Promise<MoveResult>;
   /** Draws a mark another way: shown at once on the paper and in the notes,
    * saved in the order picked, undone with Ctrl+Z (no toast). A picked
    * colour is remembered. A highlight always has a colour: made one with
@@ -1112,15 +1122,15 @@ export const useMarksStore = create<MarksState>()(
         markId: string,
         pieces: MarkPiece[],
         opts: { marked: string; lost?: Mark },
-      ): Promise<boolean> => {
-        let ok = false;
+      ): Promise<MoveResult> => {
+        let result: MoveResult = "failed";
         await queueMarkOp(
           async (signal) => {
             const lost = find(markId) ? null : (opts.lost ?? null);
             const entry = find(markId) ?? (lost ? ([lost.paper_content_id, lost] as [number, Mark]) : null);
             if (!entry) return;
             const [paperId, mark] = entry;
-            let out: Mark & { revived_from?: string };
+            let out: Moved;
             try {
               out = await putPaperWords(
                 markId,
@@ -1129,7 +1139,11 @@ export const useMarksStore = create<MarksState>()(
               );
             } catch (err) {
               if (signal.aborted) return;
-              if (isStale(err)) resync(paperId);
+              if (isStale(err)) {
+                resync(paperId);
+                result = "gone";
+                return;
+              }
               toast.error(t("notes:marks.moveFailed", "Couldn't move the mark."));
               return;
             }
@@ -1140,13 +1154,14 @@ export const useMarksStore = create<MarksState>()(
               kind: "words",
               paperId,
               markId,
-              before: mark.pieces,
+              // What it was just before, as the server had it.
+              before: out.prior?.pieces ?? mark.pieces,
               after: pieces,
               marked: opts.marked,
               ...(lost ? { revived: { on: lost.block_id, from: out.revived_from ?? lost.block_id, mark: lost } } : {}),
             };
             record(action);
-            ok = true;
+            result = "moved";
             movedShown = true;
             toast(t("notes:refLost.done", "Marked on the paper again"), {
               id: MOVED_TOAST,
@@ -1155,11 +1170,11 @@ export const useMarksStore = create<MarksState>()(
           },
           { onTimeout: () => toast.error(t("notes:marks.moveFailed", "Couldn't move the mark.")), paperId: paperOf(markId) },
         ).catch(() => undefined);
-        return ok;
+        return result;
       };
 
-      const moveMark = async (markId: string, now: TrNow, opts: { lost?: Mark } = {}): Promise<"moved" | "stale" | "failed"> => {
-        let result: "moved" | "stale" | "failed" = "failed";
+      const moveMark = async (markId: string, now: TrNow, opts: { lost?: Mark } = {}): Promise<MoveResult> => {
+        let result: MoveResult = "failed";
         await queueMarkOp(
           async (signal) => {
             // A quote block whose mark was deleted: it is not in the store.
@@ -1173,7 +1188,7 @@ export const useMarksStore = create<MarksState>()(
             const changed = lostKind(mark) === "tr";
             const via = changed ? undefined : before ? before.via : "lost";
             const words: TrNow = via ? { ...now, via } : now;
-            let out: Mark & { revived_from?: string };
+            let out: Moved;
             try {
               out = await moveTranslationWords(markId, words, signal, false, lost ? { reviveOn: lost.block_id } : {});
             } catch (err) {
@@ -1182,10 +1197,19 @@ export const useMarksStore = create<MarksState>()(
                 result = "stale";
                 return;
               }
-              if (isStale(err)) resync(paperId);
+              // Changed elsewhere (deleted, back already, its block gone):
+              // stale state, not an error. Looked at again, quietly.
+              if (isStale(err)) {
+                resync(paperId);
+                result = "gone";
+                return;
+              }
               toast.error(t("notes:marks.moveFailed", "Couldn't move the mark."));
               return;
             }
+            // What it was just before, as the server had it: what 復原 puts back.
+            const prior = out.prior?.pieces.find((p) => !p.erased && !p.removed && !p.lost && p.tr_now)?.tr_now;
+            const was = out.prior ? (prior ?? null) : before;
             if (lost) put(paperId, (list) => [...list.filter((m) => m.id !== markId), withLooks(out)]);
             else replace(paperId, mark, out);
             refreshNote(mark.note_id);
@@ -1193,13 +1217,13 @@ export const useMarksStore = create<MarksState>()(
               kind: "move",
               paperId,
               markId,
-              before: before && {
-                quote: before.quote,
-                tr_start: before.tr_start,
-                tr_end: before.tr_end,
-                tr_prefix: before.tr_prefix,
-                tr_suffix: before.tr_suffix,
-                ...(before.via ? { via: before.via } : {}),
+              before: was && {
+                quote: was.quote,
+                tr_start: was.tr_start,
+                tr_end: was.tr_end,
+                tr_prefix: was.tr_prefix,
+                tr_suffix: was.tr_suffix,
+                ...(was.via ? { via: was.via } : {}),
               },
               after: words,
               ...(lost ? { revived: { on: lost.block_id, from: out.revived_from ?? lost.block_id, mark: lost } } : {}),

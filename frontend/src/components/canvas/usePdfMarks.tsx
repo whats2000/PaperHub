@@ -502,7 +502,7 @@ export function usePdfMarks({
         labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
         onCommit: async (range) => {
           const placed = await placeText(selectionFragments(range, root));
-          if (!placed || placed.missed) return false;
+          if (!placed || placed.missed) return "failed";
           const pieces = placed.placed.map(({ piece, at }) => storedPiece(piece, at));
           return useMarksStore.getState().putBackWords(mark.id, pieces, {
             marked: quote,

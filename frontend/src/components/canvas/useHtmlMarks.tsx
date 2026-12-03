@@ -900,8 +900,7 @@ export function useHtmlMarks({
           const range = rangeAt(buildTextIndexIn(para), now.tr_start, now.tr_end);
           const pieces = range ? selectionToPieces(doc, range, latest.current.chunks) : [];
           if (!pieces.length) return "failed";
-          const ok = await useMarksStore.getState().putBackWords(markId, pieces, { marked: quote, ...(lost ? { lost } : {}) });
-          return ok ? "moved" : "failed";
+          return useMarksStore.getState().putBackWords(markId, pieces, { marked: quote, ...(lost ? { lost } : {}) });
         },
         onEnd,
       });

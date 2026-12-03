@@ -1,5 +1,6 @@
 /** Moving a mark whose translated words are gone onto words of the new
  * translation (board item tr-many), and back (復原). */
+import { waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -233,7 +234,7 @@ describe("putBackWords (a mark on the paper's own words, its reference lost)", (
     useMarksStore.setState({ marksByPaper: { 3: [] } });
     resetMarkHistory();
     const now = [{ quote: "the agent's pose", chunk_start: 2, chunk_end: 2 }];
-    expect(await useMarksStore.getState().putBackWords("mk_p", now, { marked: "agent pose", lost })).toBe(true);
+    expect(await useMarksStore.getState().putBackWords("mk_p", now, { marked: "agent pose", lost })).toBe("moved");
     expect(bodies[0]).toEqual({ pieces: now, marked: "agent pose", revive_on: "b_live" });
     expect(useMarksStore.getState().marksByPaper[3]!.map((m) => [m.id, m.deleted_at])).toEqual([["mk_p", null]]);
     expect(toastFn.mock.calls.at(-1)![0]).toBe("Marked on the paper again");
@@ -242,5 +243,42 @@ describe("putBackWords (a mark on the paper's own words, its reference lost)", (
     await new Promise((r) => setTimeout(r, 30));
     expect(bodies[1]).toEqual({ pieces: old, delete_onto: "b_old" });
     expect(useMarksStore.getState().marksByPaper[3]).toEqual([]);
+  });
+});
+
+describe("a move the server refuses as stale (409)", () => {
+  it("is quiet: the paper's marks are fetched again, no error, and it says `gone`", async () => {
+    let refetched = 0;
+    server.use(
+      http.put(`${API_BASE_URL}/marks/mk_t/translation-words`, () => HttpResponse.json({ detail: "x" }, { status: 409 })),
+      http.get(`${API_BASE_URL}/marks`, () => {
+        refetched += 1;
+        return HttpResponse.json([]);
+      }),
+    );
+    useMarksStore.setState({ marksByPaper: { 3: [MARK] } });
+    expect(await useMarksStore.getState().moveMark("mk_t", NOW)).toBe("gone");
+    await waitFor(() => expect(refetched).toBe(1));
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("undo puts back what the server said it was just before, not the client's copy", async () => {
+    const bodies: { now: TrNow | null }[] = [];
+    const serverBefore = { quote: "其他新詞", tr_start: 2, tr_end: 6, tr_prefix: "", tr_suffix: "", hash: "h0" };
+    server.use(
+      http.put(`${API_BASE_URL}/marks/mk_t/translation-words`, async ({ request }) => {
+        const body = (await request.json()) as { now: TrNow | null };
+        bodies.push(body);
+        return HttpResponse.json({ ...MARK, status: "ok", prior: { pieces: [{ quote: "a", tr_now: serverBefore }], status: "ok" } });
+      }),
+      http.get(`${API_BASE_URL}/notes/:id`, () => HttpResponse.json({}, { status: 404 })),
+    );
+    useMarksStore.setState({ marksByPaper: { 3: [MARK] } });
+    resetMarkHistory();
+    await useMarksStore.getState().moveMark("mk_t", NOW);
+    const opts = toastFn.mock.calls.at(-1)![1] as { action: { onClick: () => void } };
+    opts.action.onClick();
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]!.now).toEqual({ quote: "其他新詞", tr_start: 2, tr_end: 6, tr_prefix: "", tr_suffix: "" });
   });
 });

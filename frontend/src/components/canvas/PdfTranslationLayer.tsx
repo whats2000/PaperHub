@@ -887,6 +887,11 @@ ${next.side}`;
                   endMoving(true);
                   return;
                 }
+                // Changed elsewhere: looked at again quietly, the move ends.
+                if (got === "gone") {
+                  endMoving(false);
+                  return;
+                }
                 if (got !== "stale") return;
                 // Translated again meanwhile: nothing saved; its newest
                 // text, and the words closest to the ones chosen.

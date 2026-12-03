@@ -11,6 +11,7 @@ import { TEXT_LAYER } from "@/lib/marks/pdfGeometry";
 import { markedQuote } from "@/lib/marks/retarget";
 import { attachPicker, buildStrip, ensurePickStyle, OPEN_MS, type Picker, type PickerLabels, type StripLabels } from "@/lib/marks/wordPicker";
 import { prefersReducedMotion } from "@/lib/motion";
+import type { MoveResult } from "@/store/marks";
 import type { Mark } from "@/types/notes";
 
 export interface PdfPutBackOptions {
@@ -21,7 +22,9 @@ export interface PdfPutBackOptions {
   handle: { color: string; ring: string };
   labels: { strip: StripLabels; picker: PickerLabels };
   /** 確認: the chosen words as a range of the page's text layer. */
-  onCommit: (range: Range) => Promise<boolean>;
+  /** `gone`: the mark or its block changed elsewhere: it ends as if
+   * cancelled. */
+  onCommit: (range: Range) => Promise<MoveResult>;
   onEnd: (how: "commit" | "cancel") => void;
 }
 
@@ -89,11 +92,15 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
     if (!range || ended || busy) return;
     busy = true;
     strip.setReady(false);
-    const ok = await o.onCommit(range);
+    const got = await o.onCommit(range);
     busy = false;
     if (ended) return;
-    if (ok) {
+    if (got === "moved") {
       end("commit");
+      return;
+    }
+    if (got === "gone") {
+      end("cancel");
       return;
     }
     strip.setReady(true);
