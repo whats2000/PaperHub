@@ -598,7 +598,6 @@
     "footer": "直接在這裡編輯 · 自動儲存",
     "openInNotes": "在筆記中開啟",
     "filedIn": "記在 {{note}}",
-    "openInNote": "在{{note}}中開啟",
     "trMarkedIn": "標記在{{lang}}上；論文目前顯示{{shown}}",
     "trOriginal": "原文",
     "trSwitch": "切換到{{lang}}",

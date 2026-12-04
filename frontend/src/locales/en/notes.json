@@ -598,7 +598,6 @@
     "footer": "Edit right here · saved automatically",
     "openInNotes": "Open in Notes",
     "filedIn": "Filed in {{note}}",
-    "openInNote": "Open in {{note}}",
     "trMarkedIn": "Marked in {{lang}}; the paper is showing {{shown}}",
     "trOriginal": "the original",
     "trSwitch": "Switch to {{lang}}",

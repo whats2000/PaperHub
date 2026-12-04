@@ -675,9 +675,8 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
         >
           <PanelRightOpen className="size-3 shrink-0" aria-hidden />
           <span className="min-w-0 truncate">
-            {elsewhere
-              ? t("noteCard.openInNote", { defaultValue: "Open in {{note}}", note: noteName })
-              : t("noteCard.openInNotes", "Open in Notes")}
+            {/* The title names the note already (記在 X 筆記). */}
+            {t("noteCard.openInNotes", "Open in Notes")}
           </span>
         </button>
       </div>

@@ -1075,7 +1075,9 @@ describe("a mark filed in another paper's note (H5b.1 drag to note)", () => {
     const openAt = vi.fn();
     useNotesPaneStore.setState({ openAt });
     await openCard();
-    fireEvent.click(screen.getByRole("button", { name: "Open in LoRA note" }));
+    // The title already names the note: the button reads as on any card.
+    expect(screen.queryByRole("button", { name: "Open in LoRA note" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open in Notes" }));
     expect(openAt).toHaveBeenCalledWith({ kind: "paper", id: 4, noteId: 8, blockId: "q1" });
   });
 
