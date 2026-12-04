@@ -357,10 +357,12 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
       if (block && id && ringedN.current !== target.n) {
         ringedN.current = target.n;
         ringBlock(body, id, block);
+        // A jump from the card: the keyboard is on the reference it went to.
+        if (target.focusRef) el.querySelector<HTMLElement>('[data-ref-action="source"]')?.focus({ preventScroll: true });
       }
     }, 60);
     return () => clearTimeout(timer);
-  }, [open, loaded, target.n, current?.id]);
+  }, [open, loaded, target.n, target.focusRef, current?.id]);
 
   // Another note of the section opened: it glides in where it was folded.
   const shownPart = current?.id ?? null;

@@ -29,6 +29,9 @@ export interface NoteCardTarget {
   partId: string | null;
   /** Tells two openings apart (the card re-points and glides). */
   n: number;
+  /** Opened by a jump from the card itself: the keyboard focus goes to
+   * the clicked reference's source chip. */
+  focusRef?: boolean;
 }
 
 /** A rectangle in window (client) coordinates. */
@@ -74,8 +77,9 @@ export interface CardBox {
 
 interface MarkNavState {
   card: NoteCardTarget | null;
-  /** Opens (or re-points) the note card at a mark. */
-  openCard: (paperId: number, markId: string) => void;
+  /** Opens (or re-points) the note card at a mark (`focusRef`: a jump from
+   * the card, focus to that reference's chip). */
+  openCard: (paperId: number, markId: string, opts?: { focusRef?: boolean }) => void;
   /** Shows another note of the card's section editable. */
   showPart: (partId: string) => void;
   closeCard: () => void;
@@ -91,7 +95,8 @@ let seq = 0;
 
 export const useMarkNavStore = create<MarkNavState>()((set) => ({
   card: null,
-  openCard: (paperId, markId) => set({ card: { paperId, markId, partId: null, n: ++seq } }),
+  openCard: (paperId, markId, opts) =>
+    set({ card: { paperId, markId, partId: null, n: ++seq, ...(opts?.focusRef ? { focusRef: true } : {}) } }),
   showPart: (partId) => set((s) => (s.card ? { card: { ...s.card, partId } } : {})),
   closeCard: () => set({ card: null }),
   cardBox: null,
@@ -377,11 +382,16 @@ export function activateMarker(paperId: number, markId: string): void {
 /** Opens the mark's card once the reader has shown the mark (or said why it
  * can't): opened earlier, while the reader still slides to the other view,
  * the card finds no anchor and falls back to a place over the chat. */
-function openCardAfterReveal(paperId: number, markId: string, still: () => boolean = () => true): void {
+function openCardAfterReveal(
+  paperId: number,
+  markId: string,
+  still: () => boolean = () => true,
+  opts?: { focusRef?: boolean },
+): void {
   const tr = useTranslationStore;
   const reveal = tr.getState().reveal;
   const open = () => {
-    if (still()) useMarkNavStore.getState().openCard(paperId, markId);
+    if (still()) useMarkNavStore.getState().openCard(paperId, markId, opts);
   };
   if (!reveal || reveal.markId !== markId) {
     open();
@@ -532,11 +542,16 @@ export function jumpToMark(paperId: number, markId: string): void {
   const still = () => !token || (following === token && useMarkNavStore.getState().card !== null);
   void openMarkInReader(markId, { paperId: own }).then((ok) => {
     if (ok && still()) {
-      openCardAfterReveal(own, markId, () => {
-        const go = still();
-        if (token && following === token) following = null;
-        return go;
-      });
+      openCardAfterReveal(
+        own,
+        markId,
+        () => {
+          const go = still();
+          if (token && following === token) following = null;
+          return go;
+        },
+        { focusRef: true },
+      );
     } else if (token && following === token) following = null;
   });
 }

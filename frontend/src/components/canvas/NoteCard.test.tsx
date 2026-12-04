@@ -364,7 +364,29 @@ describe("the note card", () => {
     reveal.mockRestore();
   });
 
+  it("a jump from the card puts focus on the clicked reference's source chip; opening from the paper does not", async () => {
+    seed();
+    await openCard();
+    const first = await screen.findByTestId("paper-ref-q1");
+    await new Promise((r) => setTimeout(r, 120));
+    // Opened from a click on the paper: focus is left where it was.
+    expect(first.contains(document.activeElement)).toBe(false);
+    const other = screen.getByTestId("paper-ref-q3");
+    const chip = within(other).getByRole("button", { name: /Open in the paper/ });
+    fireEvent.click(chip);
+    await waitFor(() => expect(useTranslationStore.getState().reveal?.markId).toBe("mk_3"));
+    act(() => useTranslationStore.getState().revealed(useTranslationStore.getState().reveal!.n));
+    await waitFor(() => expect(useMarkNavStore.getState().card?.markId).toBe("mk_3"));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(screen.getByTestId("paper-ref-q3")).getByRole("button", { name: /Open in the paper/ }),
+      ),
+    );
+  });
+
   it("rings its reference as the notes pane does, on opening and on each re-point", async () => {
+    // A ring an earlier test left (they outlive their card) ends first.
+    await waitFor(() => expect(isRinged("q1") || isRinged("q3")).toBe(false), { timeout: FLASH_MS + 1000 });
     seed();
     await openCard();
     await screen.findByTestId("paper-ref-q1");
