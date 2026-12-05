@@ -26,7 +26,7 @@ export interface CardMove {
   mark: Mark;
   /** The mark's colour, as drawn. */
   color: string;
-  handle: { color: string; ring: string };
+  handle: { color: string };
   labels: { strip: StripLabels; picker: PickerLabels };
   /** The translation was translated again while confirming: the words
    * chosen then (the newest text gets the closest to them), and the

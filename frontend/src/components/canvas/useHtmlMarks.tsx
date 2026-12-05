@@ -941,8 +941,8 @@ export function useHtmlMarks({
       return {
         color: v || layer?.style.getPropertyValue("--mk-neutral") || "#7b7b7b",
         handle: latest.current.isDark
-          ? { color: darkPreimage(HANDLE.dark), ring: "#ffffff" }
-          : { color: HANDLE.light, ring: "#ffffff" },
+          ? { color: darkPreimage(HANDLE.dark) }
+          : { color: HANDLE.light },
       };
     };
     const onEnd = (how: "commit" | "cancel") => {

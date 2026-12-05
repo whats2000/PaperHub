@@ -126,19 +126,31 @@ const STYLE = `
 .ph-rt-hd[data-on] { opacity: 1; pointer-events: auto; }
 .ph-rt-hd[data-on][data-quiet] { opacity: .75; }
 .ph-rt-hd[data-on][data-quiet]:hover, .ph-rt-hd[data-on][data-quiet]:focus-visible, .ph-rt-hd[data-drag] { opacity: 1; }
-.ph-rt-hd::after { content: ""; position: absolute; left: 6px; top: 6px; width: 12px; height: 12px; border-radius: 50%; background: var(--rt-hd);
-  box-shadow: 0 0 0 2px var(--rt-hd-ring, #fff); transition: left 150ms ease-out, top 150ms ease-out, width 150ms ease-out, height 150ms ease-out; }
-.ph-rt-hd[data-quiet]::after { left: 7px; top: 7px; width: 10px; height: 10px; }
-.ph-rt-hd[data-on]:hover::after, .ph-rt-hd[data-drag]::after, .ph-rt-hd:focus-visible::after { left: 4px; top: 4px; width: 16px; height: 16px; }
+/* A teardrop whose point meets the line: the start's above it, pointing
+   down; the end's below it, pointing up. */
+.ph-rt-hd::after { content: ""; position: absolute; left: 5px; top: 8px; width: 14px; height: 14px; border-radius: 50% 50% 0 50%;
+  transform: rotate(45deg); background: var(--rt-hd); transition: left 150ms ease-out, top 150ms ease-out, width 150ms ease-out, height 150ms ease-out; }
+.ph-rt-hd[data-end="end"]::after { top: 3px; border-radius: 0 50% 50% 50%; }
+.ph-rt-hd[data-quiet]::after { left: 6px; top: 10px; width: 12px; height: 12px; }
+.ph-rt-hd[data-end="end"][data-quiet]::after { top: 2px; }
+.ph-rt-hd[data-on]:hover::after, .ph-rt-hd[data-drag]::after, .ph-rt-hd:focus-visible::after { left: 3px; top: 3px; width: 18px; height: 18px; }
+.ph-rt-hd[data-end="end"][data-on]:hover::after, .ph-rt-hd[data-end="end"][data-drag]::after, .ph-rt-hd[data-end="end"]:focus-visible::after { top: 4px; }
 .ph-rt-hd[data-drag], .ph-rt-hd:active { cursor: grabbing; }
 .ph-rt-hd:focus { outline: none; }
-.ph-rt-hd:focus-visible::after { box-shadow: 0 0 0 2px var(--rt-hd-ring, #fff), 0 0 0 4px var(--rt-ring, #8f8f8f); }
+.ph-rt-hd:focus-visible::after { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--rt-ring, #8f8f8f); }
 .ph-rt-hb { position: absolute; z-index: 2; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--rt-hd); pointer-events: none;
   opacity: 0; transition: opacity ${FADE_MS}ms ease-out; }
 .ph-rt-hb[data-on] { opacity: 1; }
 .ph-rt-hb[data-on][data-quiet] { opacity: .4; }
+/* A light tint over the chosen words while the knobs show; fainter on a
+   mark just clicked. Over the mark's own colour, so it shows on a highlight. */
+.ph-rt-tints { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 1; pointer-events: none; opacity: 0;
+  transition: opacity ${FADE_MS}ms ease-out; }
+.ph-rt-tints[data-on] { opacity: 1; }
+.ph-rt-tint { position: absolute; border-radius: 2px; pointer-events: none; background: color-mix(in srgb, var(--rt-hd) 24%, transparent); }
+.ph-rt-tint[data-quiet] { background: color-mix(in srgb, var(--rt-hd) 18%, transparent); }
 .ph-rt-text { cursor: text; user-select: none; -webkit-user-select: none; }
-@media (prefers-reduced-motion: reduce) { .ph-rt, .ph-rt-stw, .ph-rt-hd, .ph-rt-hd::after, .ph-rt-hb, .ph-rt-bar button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .ph-rt, .ph-rt-stw, .ph-rt-hd, .ph-rt-hd::after, .ph-rt-hb, .ph-rt-tints, .ph-rt-bar button { transition: none; } }
 `;
 
 export function ensurePickStyle(doc: Document): void {
@@ -402,8 +414,8 @@ export interface PickerOptions {
   style: MarkStyle;
   /** The mark's colour, as drawn here. */
   color: string;
-  /** The handles' colour and the ring around their knobs, as drawn here. */
-  handle: { color: string; ring: string };
+  /** The handles' colour (knobs, lines and the tint), as drawn here. */
+  handle: { color: string };
   labels: PickerLabels;
   onChange?: (span: Span) => void;
   onEnter: () => void;
@@ -443,11 +455,13 @@ export function attachPicker(o: PickerOptions): Picker {
   const { doc, layer } = o;
   ensurePickStyle(doc);
   layer.style.setProperty("--rt-hd", o.handle.color);
-  layer.style.setProperty("--rt-hd-ring", o.handle.ring);
   const pre = el(doc, "div");
   pre.setAttribute("aria-hidden", "true");
   const under = o.under ?? layer;
   under.appendChild(pre);
+  const tints = el(doc, "div", "ph-rt-tints");
+  tints.setAttribute("aria-hidden", "true");
+  layer.appendChild(tints);
   const handle = (end: "start" | "end", label: string) => {
     const h = el(doc, "button", "ph-rt-hd");
     h.type = "button";
@@ -500,13 +514,24 @@ export function attachPicker(o: PickerOptions): Picker {
     const below = under.getBoundingClientRect();
     const rects = span ? lines(span) : [];
     const on = rects.length > 0 && !hidden;
-    for (const h of [hs, he, bs, be]) {
+    for (const h of [hs, he, bs, be, tints]) {
       if (on) h.setAttribute("data-on", "");
       else h.removeAttribute("data-on");
       if (quiet) h.setAttribute("data-quiet", "");
       else h.removeAttribute("data-quiet");
     }
     hs.tabIndex = he.tabIndex = on ? 0 : -1;
+    // Hidden: the tint fades with the knobs, its rectangles kept till then.
+    if (on) {
+      tints.replaceChildren(
+        ...rects.map((r) => {
+          const t = el(doc, "div", "ph-rt-tint");
+          if (quiet) t.setAttribute("data-quiet", "");
+          Object.assign(t.style, { left: `${r.left - at.left}px`, top: `${r.top - at.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+          return t;
+        }),
+      );
+    }
     if (!rects.length || !span) return;
     const a = rects[0]!;
     const z = rects[rects.length - 1]!;
@@ -778,10 +803,12 @@ export function attachPicker(o: PickerOptions): Picker {
       }
       bs.removeAttribute("data-on");
       be.removeAttribute("data-on");
+      tints.removeAttribute("data-on");
       pre.style.transition = `opacity ${FADE_MS}ms ease-out`;
       pre.style.opacity = "0";
       const remove = () => {
         pre.remove();
+        tints.remove();
         hs.remove();
         he.remove();
         bs.remove();

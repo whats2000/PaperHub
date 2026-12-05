@@ -894,7 +894,7 @@ ${next.side}`;
       ? {
           mark: movingMark,
           color: movingMark.color ? `var(--hl-${movingMark.color})` : "var(--muted-foreground)",
-          handle: { color: dark ? "oklch(0.72 0.14 255)" : "oklch(0.55 0.19 255)", ring: "var(--secondary)" },
+          handle: { color: dark ? "oklch(0.72 0.14 255)" : "oklch(0.55 0.19 255)" },
           labels: { strip: stripLabels(t, movingMark, useMarksStore.getState().colors), picker: pickLabels(t) },
           near: moving.near,
           compare: wordsLost(movingMark, moving.lost),

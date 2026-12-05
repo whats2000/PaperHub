@@ -34,7 +34,7 @@ export interface RetargetOptions {
   mark: Mark;
   /** The mark's colour, as the paper draws it. */
   color: string;
-  handle: { color: string; ring: string };
+  handle: { color: string };
   labels: { strip: StripLabels; picker: PickerLabels };
   /** The paragraph's translation in the mark's language, on screen once it
    * has loaded. Null: there is none to put it on. */

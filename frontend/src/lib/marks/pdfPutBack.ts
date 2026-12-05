@@ -17,8 +17,8 @@ import type { MoveResult } from "@/store/marks";
 import type { Mark } from "@/types/notes";
 
 /** The knobs on a PDF page: the page stays white paper in either theme,
- * so they keep the light reader's blue with a white ring. */
-const PAPER_HANDLE = { color: "#2f6be0", ring: "#ffffff" };
+ * so they keep the light reader's blue. */
+const PAPER_HANDLE = { color: "#2f6be0" };
 
 export interface PdfPutBackOptions {
   /** The page holding (or closest to) its words, its text layer drawn. */

@@ -78,7 +78,6 @@ describe("startPdfPutBack", () => {
       handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", labels: LABELS, compare: false, onCommit: vi.fn(), onEnd: vi.fn() });
       const layer = el.querySelector<HTMLElement>(".ph-rt-hd")!.parentElement!;
       expect(layer.style.getPropertyValue("--rt-hd")).toBe("#2f6be0");
-      expect(layer.style.getPropertyValue("--rt-hd-ring")).toBe("#ffffff");
     } finally {
       document.documentElement.classList.remove("dark");
     }

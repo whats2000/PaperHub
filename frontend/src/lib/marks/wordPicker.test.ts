@@ -137,7 +137,7 @@ describe("the handles", () => {
       layer,
       style: "underline",
       color: "blue",
-      handle: { color: "blue", ring: "#fff" },
+      handle: { color: "blue" },
       labels: {
         start: "標記起點",
         end: "標記終點",
@@ -201,7 +201,7 @@ describe("the handles follow the words when the page moves (user bug: they staye
       layer,
       style: "highlight",
       color: "blue",
-      handle: { color: "blue", ring: "#fff" },
+      handle: { color: "blue" },
       labels: { start: "s", end: "e", startText: (w) => w, endText: (w) => w },
       onEnter: vi.fn(),
     });
@@ -249,7 +249,7 @@ describe("only the knob takes the pointer (board item tr-replace: no accidental 
       layer,
       style: "highlight",
       color: "blue",
-      handle: { color: "blue", ring: "#fff" },
+      handle: { color: "blue" },
       labels: { start: "s", end: "e", startText: (w) => w, endText: (w) => w },
       onEnter: vi.fn(),
       ...o,
@@ -310,6 +310,33 @@ describe("only the knob takes the pointer (board item tr-replace: no accidental 
     expect(getComputedStyle(drawn).visibility).toBe("hidden");
     picker.destroy();
     expect(getComputedStyle(drawn).visibility).not.toBe("hidden");
+  });
+
+  it("a light tint over the chosen words while the knobs show, fainter when quiet; fades when hidden (board item tr-replace v5)", () => {
+    const { layer, picker } = setup({ quiet: true });
+    const tint = () => [...layer.querySelectorAll<HTMLElement>(".ph-rt-tint")];
+    const shown = () => layer.querySelector(".ph-rt-tints")!.hasAttribute("data-on");
+    expect(tint().map((t) => [t.style.left, t.style.top, t.style.width, t.style.height])).toEqual([["30px", "100px", "20px", "20px"]]);
+    expect(tint()[0]!.hasAttribute("data-quiet")).toBe(true);
+    expect(shown()).toBe(true);
+    // Hidden while typing: it fades with the knobs.
+    picker.setHidden(true);
+    expect(shown()).toBe(false);
+    picker.setHidden(false);
+    picker.wake();
+    expect(shown()).toBe(true);
+    expect(tint().length).toBe(1);
+    expect(tint()[0]!.hasAttribute("data-quiet")).toBe(false);
+    picker.destroy();
+    expect(shown()).toBe(false);
+  });
+
+  it("the knobs are teardrops whose point meets the line, with no ring", () => {
+    setup().picker.destroy();
+    const css = document.getElementById("ph-rt-style")!.textContent;
+    expect(css).toMatch(/\.ph-rt-hd::after \{(?=[^}]*transform: rotate\(45deg\))(?=[^}]*border-radius: 50% 50% 0 50%)/);
+    expect(css).toMatch(/\.ph-rt-hd\[data-end="end"\]::after \{[^}]*border-radius: 0 50% 50% 50%/);
+    expect(css).not.toMatch(/--rt-hd-ring/);
   });
 
   it("hidden while the user types (setHidden), back on (setHidden(false))", () => {
