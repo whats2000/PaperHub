@@ -348,6 +348,20 @@ describe("only the knob takes the pointer (board item tr-replace: no accidental 
     expect(getComputedStyle(drawn).boxShadow).not.toBe("none");
   });
 
+  it("a knob focused by the pointer shows no keyboard ring; a key on it brings the ring back", () => {
+    const { picker } = setup();
+    const [hs, he] = picker.handles;
+    he.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 50, clientY: 130, bubbles: true }));
+    he.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    expect([hs.hasAttribute("data-pointer"), he.hasAttribute("data-pointer")]).toEqual([true, true]);
+    he.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    expect([hs.hasAttribute("data-pointer"), he.hasAttribute("data-pointer")]).toEqual([false, false]);
+    const css = document.getElementById("ph-rt-style")!.textContent;
+    expect(css).not.toMatch(/\.ph-rt-hd:focus-visible::after/);
+    expect(css).toMatch(/\.ph-rt-hd:focus-visible:not\(\[data-pointer\]\)::after \{ box-shadow/);
+    picker.destroy();
+  });
+
   it("the knobs are teardrops whose point meets the line, with no ring", () => {
     setup().picker.destroy();
     const css = document.getElementById("ph-rt-style")!.textContent;

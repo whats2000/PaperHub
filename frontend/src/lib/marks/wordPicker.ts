@@ -125,7 +125,7 @@ const STYLE = `
   touch-action: none; pointer-events: none; opacity: 0; transition: opacity ${FADE_MS}ms ease-out; }
 .ph-rt-hd[data-on] { opacity: 1; pointer-events: auto; }
 .ph-rt-hd[data-on][data-quiet] { opacity: .75; }
-.ph-rt-hd[data-on][data-quiet]:hover, .ph-rt-hd[data-on][data-quiet]:focus-visible, .ph-rt-hd[data-drag] { opacity: 1; }
+.ph-rt-hd[data-on][data-quiet]:hover, .ph-rt-hd[data-on][data-quiet]:focus-visible:not([data-pointer]), .ph-rt-hd[data-drag] { opacity: 1; }
 /* A teardrop whose point meets the line: the start's above it, pointing
    down; the end's below it, pointing up. */
 .ph-rt-hd::after { content: ""; position: absolute; left: 5px; top: 8px; width: 14px; height: 14px; border-radius: 50% 50% 0 50%;
@@ -133,11 +133,13 @@ const STYLE = `
 .ph-rt-hd[data-end="end"]::after { top: 3px; border-radius: 0 50% 50% 50%; }
 .ph-rt-hd[data-quiet]::after { left: 6px; top: 10px; width: 12px; height: 12px; }
 .ph-rt-hd[data-end="end"][data-quiet]::after { top: 2px; }
-.ph-rt-hd[data-on]:hover::after, .ph-rt-hd[data-drag]::after, .ph-rt-hd:focus-visible::after { left: 3px; top: 3px; width: 18px; height: 18px; }
-.ph-rt-hd[data-end="end"][data-on]:hover::after, .ph-rt-hd[data-end="end"][data-drag]::after, .ph-rt-hd[data-end="end"]:focus-visible::after { top: 4px; }
+.ph-rt-hd[data-on]:hover::after, .ph-rt-hd[data-drag]::after, .ph-rt-hd:focus-visible:not([data-pointer])::after { left: 3px; top: 3px; width: 18px; height: 18px; }
+.ph-rt-hd[data-end="end"][data-on]:hover::after, .ph-rt-hd[data-end="end"][data-drag]::after, .ph-rt-hd[data-end="end"]:focus-visible:not([data-pointer])::after { top: 4px; }
 .ph-rt-hd[data-drag], .ph-rt-hd:active { cursor: grabbing; }
 .ph-rt-hd:focus { outline: none; }
-.ph-rt-hd:focus-visible::after { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--rt-ring, #8f8f8f); }
+/* The keyboard ring: a knob focused by the pointer (data-pointer, its
+   focus moved by code during a drag) never shows it. */
+.ph-rt-hd:focus-visible:not([data-pointer])::after { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--rt-ring, #8f8f8f); }
 .ph-rt-hb { position: absolute; z-index: 2; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--rt-hd); pointer-events: none;
   opacity: 0; transition: opacity ${FADE_MS}ms ease-out; }
 .ph-rt-hb[data-on] { opacity: 1; }
@@ -648,6 +650,7 @@ export function attachPicker(o: PickerOptions): Picker {
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
+      for (const k of handles) k.setAttribute("data-pointer", "");
       focus(h);
       h.setPointerCapture?.(e.pointerId);
       let which = h.dataset.end as "start" | "end";
@@ -667,7 +670,9 @@ export function attachPicker(o: PickerOptions): Picker {
         const w = setEnd(which, offsetAt(ev.clientX, ev.clientY + dy));
         if (w !== which) {
           which = w;
-          focus(w === "start" ? hs : he);
+          const k = w === "start" ? hs : he;
+          k.setAttribute("data-pointer", "");
+          focus(k);
         }
       };
       const up = () => {
@@ -681,6 +686,7 @@ export function attachPicker(o: PickerOptions): Picker {
       h.addEventListener("pointercancel", up);
     };
     const key = (e: KeyboardEvent) => {
+      for (const k of handles) k.removeAttribute("data-pointer");
       if (!span) return;
       if (e.key === "Enter") {
         e.preventDefault();
@@ -703,13 +709,17 @@ export function attachPicker(o: PickerOptions): Picker {
       e.preventDefault();
       e.stopPropagation();
     };
+    // Focus that leaves: a later Tab back is the keyboard's.
+    const blur = () => h.removeAttribute("data-pointer");
     h.addEventListener("pointerdown", down);
     h.addEventListener("keydown", key);
     h.addEventListener("click", click);
+    h.addEventListener("blur", blur);
     cleanups.push(() => {
       h.removeEventListener("pointerdown", down);
       h.removeEventListener("keydown", key);
       h.removeEventListener("click", click);
+      h.removeEventListener("blur", blur);
     });
   }
 
