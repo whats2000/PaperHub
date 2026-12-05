@@ -471,11 +471,13 @@ export function useHtmlMarks({
       },
     });
     const ours = () => useMarkNavStore.getState().card?.paperId === paperId;
+    // While a mark's words are chosen, clicks and Esc on the page are the
+    // edit's (its card stepped aside and comes back after).
     const onClick = (e: MouseEvent) => {
-      if (!e.defaultPrevented && ours()) useMarkNavStore.getState().closeCard();
+      if (!e.defaultPrevented && ours() && !editing(paperId)) useMarkNavStore.getState().closeCard();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && ours()) {
+      if (e.key === "Escape" && !e.defaultPrevented && ours() && !editing(paperId)) {
         e.preventDefault();
         useMarkNavStore.getState().closeCard();
       }
@@ -916,6 +918,7 @@ export function useHtmlMarks({
     // Quiet (a clicked mark's knobs): until a knob is dragged.
     const quiet = move.quiet
       ? {
+          hidden: move.hidden,
           onWake: () => {
             const card = useMarkNavStore.getState().card;
             useTrManyStore.getState().wakeMove(n, card?.paperId === paperId && card.markId === markId);
@@ -953,6 +956,8 @@ export function useHtmlMarks({
         if (!card) useMarkNavStore.getState().closeCard();
         useTrManyStore.getState().markDone(markId);
       } else if (!card && !focusBack(move)) doc.defaultView?.focus();
+      // Back on the card: its knobs, out of sight until the pointer nears an end.
+      if (card) useTrManyStore.getState().requestMove(paperId, markId, null, null, null, { quiet: true, hidden: true });
     };
     let ctl: { cancel: () => void; setHidden?: (h: boolean) => void } | null = null;
     // Quiet: it ends with the card it came with, a press elsewhere on the

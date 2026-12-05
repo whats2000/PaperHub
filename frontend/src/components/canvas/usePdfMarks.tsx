@@ -478,6 +478,7 @@ export function usePdfMarks({
     // dragged; from its open note card, the card steps aside meanwhile.
     const quiet = putBack.quiet
       ? {
+          hidden: putBack.hidden,
           onWake: () => {
             const card = useMarkNavStore.getState().card;
             useTrManyStore.getState().wakeMove(n, card?.paperId === paperId && card.markId === mark.id);
@@ -578,6 +579,8 @@ export function usePdfMarks({
             if (!card) useMarkNavStore.getState().closeCard();
             useTrManyStore.getState().markDone(mark.id);
           } else if (!card) focusBack(putBack);
+          // Back on the card: its knobs, out of sight until the pointer nears an end.
+          if (card) useTrManyStore.getState().requestMove(paperId, mark.id, null, null, null, { quiet: true, hidden: true });
         },
       });
     }, REVEAL_EVERY_MS);

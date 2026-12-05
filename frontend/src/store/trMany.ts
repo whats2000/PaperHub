@@ -34,6 +34,9 @@ export interface TrMove {
   /** Woken from the mark's open note card: the card steps aside while the
    * words are chosen and comes back as it was when it ends. */
   fromCard: boolean;
+  /** Quiet knobs that start hidden (back on the note card after an edit:
+   * shown when the pointer comes near an end). */
+  hidden: boolean;
 }
 
 interface TrManyState {
@@ -47,7 +50,7 @@ interface TrManyState {
     from: HTMLElement | null,
     lost?: Mark | null,
     back?: TrMove["back"],
-    opts?: { quiet?: boolean },
+    opts?: { quiet?: boolean; hidden?: boolean },
   ) => void;
   /** A knob of a quiet move was dragged: the edit starts. */
   wakeMove: (n: number, fromCard: boolean) => void;
@@ -128,7 +131,7 @@ export const useTrManyStore = create<TrManyState>()((set, get) => ({
   done: null,
   requestMove: (paperId, markId, from, lost = null, back = null, opts = {}) =>
     set({
-      move: { paperId, markId, from, again: againOf(from), lost, back, n: ++count, quiet: opts.quiet === true, fromCard: false },
+      move: { paperId, markId, from, again: againOf(from), lost, back, n: ++count, quiet: opts.quiet === true, fromCard: false, hidden: opts.hidden === true },
     }),
   wakeMove: (n, fromCard) => {
     const m = get().move;

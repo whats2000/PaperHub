@@ -34,7 +34,7 @@ export interface PdfPutBackOptions {
    * strip, nothing scrolled, Esc left to the page, until a knob is dragged
    * (`onWake`); hidden while the user types (`setHidden`), back near
    * either end. As `retarget.ts`. */
-  quiet?: { onWake: () => void };
+  quiet?: { onWake: () => void; hidden?: boolean };
 }
 
 export interface PdfPutBackHandle {
@@ -82,7 +82,7 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
   const handles = layerIn(o.page, 4, "ph-rt-layer");
 
   let quiet = !!o.quiet;
-  let hidden = false;
+  let hidden = o.quiet?.hidden === true;
   const end = (how: "commit" | "cancel", back = true) => {
     if (ended) return;
     ended = true;
@@ -208,6 +208,7 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
     return { cancel: () => undefined, setHidden: () => undefined, words: () => "" };
   }
   picker.set(guess);
+  if (hidden) picker.setHidden(true);
   strip.setNone(none);
   strip.setReady(!none);
   placeStrip();

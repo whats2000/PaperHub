@@ -17,11 +17,11 @@
  * nothing. Whichever way it ends, the translation stays on. */
 import { keepInView } from "@/lib/keepInView";
 import { prefersReducedMotion } from "@/lib/motion";
-import { buildTextIndexIn, type TextIndex } from "@/lib/marks/anchor";
+import { buildTextIndexIn, rangeAt, type TextIndex } from "@/lib/marks/anchor";
 import { guessFor, markedQuote } from "@/lib/marks/findLostQuote";
 import { closestSpan, type Span } from "@/lib/marks/suggest";
 import { translationIndex } from "@/lib/marks/translationMarks";
-import { attachPicker, buildStrip, ensurePickStyle, OPEN_MS, type Picker, type PickerLabels, type StripLabels } from "@/lib/marks/wordPicker";
+import { attachPicker, buildStrip, ensurePickStyle, KNOB, OPEN_MS, type Picker, type PickerLabels, type StripLabels } from "@/lib/marks/wordPicker";
 import type { MoveResult } from "@/store/marks";
 import type { Mark, TrNow } from "@/types/notes";
 
@@ -60,7 +60,7 @@ export interface RetargetOptions {
    * knob wakes it (`onWake`), then it goes on as any edit. Hidden while the
    * user types in the note card (`setHidden`), shown again when the
    * pointer comes near either end. */
-  quiet?: { onWake: () => void };
+  quiet?: { onWake: () => void; hidden?: boolean };
 }
 
 export interface RetargetHandle {
@@ -112,9 +112,36 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
   const handles = layerIn(doc, 3);
   const under = layerIn(doc, -1);
 
-  const redraw = () => picker?.redraw();
   let quiet = !!o.quiet;
-  let hidden = false;
+  let hidden = o.quiet?.hidden === true;
+  /** Woken from quiet knobs: the strip floats just above the words (below
+   * them when there is no room), over the lines above, so nothing under
+   * the pointer moves while a knob is dragged. */
+  let float: HTMLElement | null = null;
+  const placeFloat = () => {
+    if (!float) return;
+    const s = picker?.get();
+    const idx = index();
+    const range = idx && s ? rangeAt(idx, s.start, s.end) : null;
+    const rects = range ? Array.from(range.getClientRects()) : [];
+    const host = inner()?.getBoundingClientRect();
+    const win = doc.defaultView;
+    if (!rects.length || !host) return;
+    const sx = win?.scrollX ?? 0;
+    const sy = win?.scrollY ?? 0;
+    const first = rects[0]!;
+    const last = rects[rects.length - 1]!;
+    const h = float.offsetHeight || 90;
+    const above = first.top - KNOB - 2 - h >= 0;
+    float.style.left = `${host.left + sx}px`;
+    float.style.width = `${host.width}px`;
+    float.style.top = `${(above ? first.top - KNOB - 2 : last.bottom + KNOB + 2) + sy}px`;
+    float.style.transform = above ? "translateY(-100%)" : "";
+  };
+  const redraw = () => {
+    picker?.redraw();
+    placeFloat();
+  };
   const end = (how: "commit" | "cancel", back = true) => {
     if (ended) return;
     ended = true;
@@ -127,6 +154,8 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
     keep?.stop();
     picker?.destroy();
     strip.close();
+    const gone = float;
+    if (gone) setTimeout(() => gone.remove(), prefersReducedMotion() ? 0 : OPEN_MS + 40);
     setTimeout(() => {
       handles.remove();
       under.remove();
@@ -210,9 +239,21 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
 
   /** The strip in place (above the paragraph, or at the top of its
    * translation), opening. */
-  const showStrip = () => {
+  const showStrip = (floating = false) => {
     const at = inner();
     if (!at) return;
+    if (floating) {
+      float = doc.createElement("div");
+      float.setAttribute("data-ph-overlay", "");
+      float.style.cssText = "position:absolute;z-index:5;pointer-events:auto;";
+      float.appendChild(strip.el);
+      (doc.body ?? doc.documentElement).appendChild(float);
+      strip.open();
+      placeFloat();
+      // It grows: kept above the words while it does.
+      for (const ms of [16, 60, 120, 200, OPEN_MS + 30]) timers.push(setTimeout(placeFloat, ms));
+      return;
+    }
     if (o.onPaper) at.parentNode?.insertBefore(strip.el, at);
     else at.insertBefore(strip.el, at.firstChild);
     strip.open();
@@ -227,7 +268,7 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
     doc.removeEventListener("pointermove", onNear, true);
     doc.addEventListener("keydown", onKey, true);
     if (app) app.addEventListener("keydown", onAppKey);
-    showStrip();
+    showStrip(true);
     const s = picker?.get();
     if (s) strip.setNow((index()?.text ?? "").slice(s.start, s.end));
     strip.setNone(false);
@@ -277,6 +318,7 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
       quiet,
       onGrab: wake,
       onChange: (s) => {
+        placeFloat();
         strip.setNow((index()?.text ?? "").slice(s.start, s.end));
         // Nothing was close: the words the user dragged.
         if (!none) return;

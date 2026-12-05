@@ -535,8 +535,8 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
         "note-card note-card-sticky fixed z-50 flex flex-col text-[13px] text-foreground outline-none",
         "duration-150 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
         "data-[state=closed]:pointer-events-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-90",
-        // Stepped aside: it stays out of sight once its exit has played.
-        "data-[suspended]:opacity-0",
+        // Stepped aside: its exit plays and it stays out of sight after it.
+        "data-[suspended]:fill-mode-forwards",
         "motion-reduce:animate-none",
       )}
     >
