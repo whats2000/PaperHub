@@ -226,8 +226,9 @@ async def test_moving_a_translation_mark_via_api(client: AsyncClient, tmp_path: 
     assert r.status_code == 200, r.text
     out = r.json()
     assert out["status"] == "ok" and out["pieces"][0]["tr_now"]["hash"] == "h2"
-    assert out["block_props"]["quote"] == "貓坐著"
-    bad = await client.put(f"/marks/{mark['id']}/translation-words",
+    # One look: the block shows the words the mark is on now.
+    assert out["block_props"]["quote"] == "那隻貓"
+    bad =await client.put(f"/marks/{mark['id']}/translation-words",
                            json={"now": {**now, "quote": "狗"}})
     assert bad.status_code == 422
     # 復原 to words no longer there: back on its own words, not a 422.
