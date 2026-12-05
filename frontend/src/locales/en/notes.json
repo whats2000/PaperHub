@@ -82,9 +82,6 @@
     "undo": "Undo",
     "notice": "The translation has changed; this mark isn't on the paper for now",
     "confirm": "Confirm",
-    "was": "What you marked: ",
-    "more": "More",
-    "less": "Less",
     "tip": "Drag the dots at either end to change the words (keyboard: Tab to a dot, then the arrow keys)",
     "stale": "The translation was just updated; moved to the closest place in the new one",
     "handleStart": "Start of the mark",
@@ -670,6 +667,10 @@
     "blockTitle": "Block colour"
   },
   "markRange": {
-    "done": "Mark range updated"
+    "done": "Mark range updated",
+    "group": "Edit the mark's range",
+    "found": "The closest place found; compare them, then confirm",
+    "then": "Words marked then",
+    "now": "Words chosen now"
   }
 }

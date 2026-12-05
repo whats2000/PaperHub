@@ -32,6 +32,8 @@ export interface CardMove {
    * chosen then (the newest text gets the closest to them), and the
    * strip says so. Null: not. */
   near: string | null;
+  /** Its words were lost: the strip compares (`wordsLost`). */
+  compare: boolean;
   onCommit: (now: TrNow) => void;
   onCancel: () => void;
 }
@@ -334,6 +336,7 @@ export function TranslationCard({
     const strip = buildStrip(document, {
       labels: m.labels.strip,
       quote: markedQuote(m.mark),
+      compare: m.compare,
       color: m.color,
       app: true,
       onCancel: () => moveRef.current?.onCancel(),
@@ -376,7 +379,8 @@ export function TranslationCard({
       handle: m.handle,
       labels: m.labels.picker,
       onEnter: commitMove,
-      onChange: () => {
+      onChange: (s) => {
+        stripRef.current?.setNow((index()?.text ?? "").slice(s.start, s.end));
         // Nothing was close: the words the user dragged.
         if (!noneRef.current) return;
         noneRef.current = false;

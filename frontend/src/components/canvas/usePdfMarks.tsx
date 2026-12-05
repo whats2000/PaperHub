@@ -74,7 +74,7 @@ import { activateMark, hoverMark, registerMarkAnchors, useMarkNavStore } from "@
 import { useMarkFocusIds, useMarksStore } from "@/store/marks";
 import { REVEAL_EVERY_MS, REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
 import { focusBack, useTrManyStore } from "@/store/trMany";
-import { pickLabels, stripLabels } from "@/components/canvas/trManyLabels";
+import { pickLabels, stripLabels, wordsLost } from "@/components/canvas/trManyLabels";
 import { findLostQuoteAsync } from "@/lib/marks/findLostQuote";
 import { startPdfPutBack } from "@/lib/marks/pdfPutBack";
 import { markedQuote } from "@/lib/marks/retarget";
@@ -516,6 +516,7 @@ export function usePdfMarks({
         color: mark.color ? `var(--hl-${mark.color})` : "var(--muted-foreground)",
         handle: { color: dark ? "oklch(0.72 0.14 255)" : "oklch(0.55 0.19 255)", ring: "var(--secondary)" },
         labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
+        compare: wordsLost(mark, putBack.lost),
         onCommit: async (range) => {
           const placed = await placeText(selectionFragments(range, root));
           if (!placed || placed.missed) return "failed";

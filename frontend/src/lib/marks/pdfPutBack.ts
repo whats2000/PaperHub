@@ -28,6 +28,8 @@ export interface PdfPutBackOptions {
    * cancelled. */
   onCommit: (range: Range) => Promise<MoveResult>;
   onEnd: (how: "commit" | "cancel") => void;
+  /** Its words were lost: the strip compares (`wordsLost`). */
+  compare: boolean;
 }
 
 export interface PdfPutBackHandle {
@@ -63,6 +65,7 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
   const strip = buildStrip(doc, {
     labels: o.labels.strip,
     quote: markedQuote(o.mark),
+    compare: o.compare,
     color: o.color,
     app: true,
     onCancel: () => end("cancel"),
@@ -147,7 +150,8 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
     handle: o.handle,
     labels: o.labels.picker,
     onEnter: () => void commit(),
-    onChange: () => {
+    onChange: (s) => {
+      strip.setNow(idx.text.slice(s.start, s.end));
       if (!none) return;
       none = false;
       strip.setNone(false);

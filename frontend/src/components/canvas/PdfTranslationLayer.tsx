@@ -43,7 +43,7 @@ import { toast } from "sonner";
 import { useCanvasStore } from "@/store/canvas";
 import { useMarksStore } from "@/store/marks";
 import { focusBack, useTrManyStore, type TrMove } from "@/store/trMany";
-import { pickLabels, stripLabels } from "@/components/canvas/trManyLabels";
+import { pickLabels, stripLabels, wordsLost } from "@/components/canvas/trManyLabels";
 import type { CardMove } from "@/components/canvas/TranslationCard";
 
 /** The bottom of the open note card when it sits in the gutter. */
@@ -897,6 +897,7 @@ ${next.side}`;
           handle: { color: dark ? "oklch(0.72 0.14 255)" : "oklch(0.55 0.19 255)", ring: "var(--secondary)" },
           labels: { strip: stripLabels(t, movingMark, useMarksStore.getState().colors), picker: pickLabels(t) },
           near: moving.near,
+          compare: wordsLost(movingMark, moving.lost),
           onCommit: (now: TrNow) => {
             void useMarksStore
               .getState()

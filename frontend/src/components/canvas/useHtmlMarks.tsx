@@ -48,7 +48,7 @@ import {
   type PlacedTranslationPiece,
 } from "@/lib/marks/translationMarks";
 import { markedQuote, startRetarget } from "@/lib/marks/retarget";
-import { pickLabels, stripLabels } from "@/components/canvas/trManyLabels";
+import { pickLabels, stripLabels, wordsLost } from "@/components/canvas/trManyLabels";
 import { extractBlocks, renderTranslation, TR_LANG_ATTR } from "@/lib/htmlTranslation";
 import { dice, type Span } from "@/lib/marks/suggest";
 import { findLostQuoteAsync, SLICE_MS } from "@/lib/marks/findLostQuote";
@@ -939,6 +939,7 @@ export function useHtmlMarks({
           mark,
           ...looks(mark),
           labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
+          compare: wordsLost(mark, lost),
           onPaper: true,
           guess: () => span,
           // Scrolled to (and kept in view) by startRetarget.
@@ -1028,6 +1029,7 @@ export function useHtmlMarks({
       mark,
       ...looks(mark),
       labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
+      compare: wordsLost(mark, lost),
       open,
       refresh,
       onCommit: (now) => useMarksStore.getState().moveMark(markId, now, lost ? { lost } : {}),

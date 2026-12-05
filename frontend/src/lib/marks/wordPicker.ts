@@ -1,22 +1,26 @@
-/** Choosing the words a mark whose translated words are gone goes on
- * (board item tr-many), in the HTML reader's translation and in a PDF
- * paragraph's translation card alike. OVERLAY ONLY: the words are never
- * touched.
+/** Choosing the words a mark is on (board items tr-many, tr-replace): any
+ * mark's range, and a mark whose words are gone, in the HTML reader, a PDF
+ * page and a PDF paragraph's translation card alike. OVERLAY ONLY: the
+ * words are never touched.
  *
- * `buildStrip` is the confirm strip above the words: the mark's label and
- * style, 取消 and 確認; "what you marked" on one line (展開 for the rest);
- * a short line on the handles; a yellow line when the translation changed
- * while confirming. It opens and closes with its height.
+ * `buildStrip` is the one confirm strip: the mark's label and style, 取消
+ * and 確認, and a short line on the handles. A mark whose words were lost
+ * also says this is the closest place found and shows 當時標的字 beside
+ * 現在選到的字, the differences marked (`wordDiff`). A yellow line when the
+ * translation changed while confirming. It opens and closes with its
+ * height.
  *
- * `attachPicker` draws the chosen words in the mark's style with a blue
- * handle at each end (a 16px knob, 32px to grab). Dragging a handle moves
- * that end (past the other end, they swap); dragging across the words
- * chooses new ones; a plain click keeps them. On a handle: ←→ one
- * character, Ctrl+←→ to the next punctuation, Home / End to the paragraph's
- * ends, Enter confirms. */
-import { keepInView, type KeepInView } from "@/lib/keepInView";
+ * `attachPicker` puts a knob at each end of the words: the start knob above
+ * the first line, the end knob below the last (as Apple Books / iOS), each
+ * a 24px box off the text, the line to the words drawn but not taking the
+ * pointer, so words at either end stay selectable. Dragging a knob (past
+ * 4px) moves that end (past the other end, they swap). `quiet` (a mark just
+ * clicked): only the knobs, faint; the words keep the page's own selection.
+ * Once woken (`wake`): the chosen words drawn in the mark's style, and a
+ * drag across the words chooses new ones; a plain click keeps them. On a
+ * knob: ←→ one character, Ctrl+←→ to the next punctuation, Home / End to
+ * the paragraph's ends, Enter confirms. */
 import { prefersReducedMotion } from "@/lib/motion";
-import { verticalScroller } from "@/lib/scrollWithin";
 import { rangeAt, type TextIndex } from "@/lib/marks/anchor";
 import { rangeRects } from "@/lib/rangeRects";
 import type { Span } from "@/lib/marks/suggest";
@@ -24,8 +28,6 @@ import type { MarkStyle } from "@/types/notes";
 
 export const STYLE_ID = "ph-rt-style";
 export const OPEN_MS = 200;
-/** 展開 / 收起 of the words marked. */
-const GROW_MS = 200;
 const FADE_MS = 150;
 const PUNCT = /[，。；？！：、,.;:!?]/;
 
@@ -97,12 +99,13 @@ const STYLE = `
 .ph-rt-bar button.ph-rt-ok:hover { opacity: .9; }
 .ph-rt-bar button.ph-rt-ok:disabled { opacity: .45; cursor: not-allowed; }
 .ph-rt-bar button:focus-visible { outline: 2px solid var(--rt-ring); outline-offset: 1px; }
-.ph-rt-was { display: flex; gap: 4px; align-items: baseline; font-size: 12px; min-width: 0; }
-.ph-rt-was > span { flex: none; }
-.ph-rt-was b { font-weight: 500; color: var(--rt-fg); min-width: 0; }
-.ph-rt-was b.ph-rt-clamp { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
-.ph-rt-bar button.ph-rt-more { flex: none; border: 0; background: none; padding: 0; color: var(--rt-muted); text-decoration: underline; }
-.ph-rt-bar button.ph-rt-more:hover { background: none; color: var(--rt-fg); }
+.ph-rt-found { font-size: 12px; font-weight: 600; color: var(--rt-fg); }
+.ph-rt-cmp { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 12px; }
+.ph-rt-cmp .ph-rt-k { display: block; font-size: 11px; }
+.ph-rt-cmp p { margin: 2px 0 0; border-left: 3px solid var(--rt-mc, var(--rt-border)); padding-left: 7px; font-size: 13px; line-height: 1.6;
+  color: var(--rt-fg); max-height: 6.4em; overflow: auto; overflow-wrap: anywhere; }
+.ph-rt-cmp del { color: var(--rt-muted); text-decoration: line-through; background: color-mix(in srgb, #ec4899 22%, transparent); border-radius: 2px; }
+.ph-rt-cmp ins { text-decoration: none; background: color-mix(in srgb, #22c55e 30%, transparent); border-radius: 2px; }
 .ph-rt-tip { font-size: 11.5px; }
 .ph-rt-tip.ph-rt-none { color: var(--rt-fg); }
 .ph-rt-stw { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows ${OPEN_MS}ms ease-out, opacity ${OPEN_MS}ms ease-out; }
@@ -116,19 +119,26 @@ const STYLE = `
    paint containment would clip all of them. */
 .ph-rt-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none;
   content-visibility: visible; contain-intrinsic-size: none; }
-.ph-rt-hd { position: absolute; z-index: 3; width: 32px; margin: 0 0 0 -16px; padding: 0; border: 0; background: none; cursor: grab;
-  touch-action: none; pointer-events: auto; opacity: 0; transition: opacity ${FADE_MS}ms ease-out; }
-.ph-rt-hd[data-on] { opacity: 1; }
-.ph-rt-hd::before { content: ""; position: absolute; left: 15px; top: 0; bottom: 0; width: 2px; border-radius: 1px; background: var(--rt-hd); }
-.ph-rt-hd::after { content: ""; position: absolute; left: 8px; width: 16px; height: 16px; border-radius: 50%; background: var(--rt-hd);
-  box-shadow: 0 0 0 2px var(--rt-hd-ring, #fff); }
-.ph-rt-hd[data-end="start"]::after { top: -14px; }
-.ph-rt-hd[data-end="end"]::after { bottom: -14px; }
+/* The knob: a 24px box off the text (above the start, below the end); only
+   it takes the pointer. The line to the words (.ph-rt-hb) never does. */
+.ph-rt-hd { position: absolute; z-index: 3; width: 24px; height: 24px; margin: 0; padding: 0; border: 0; background: none; cursor: grab;
+  touch-action: none; pointer-events: none; opacity: 0; transition: opacity ${FADE_MS}ms ease-out; }
+.ph-rt-hd[data-on] { opacity: 1; pointer-events: auto; }
+.ph-rt-hd[data-on][data-quiet] { opacity: .75; }
+.ph-rt-hd[data-on][data-quiet]:hover, .ph-rt-hd[data-on][data-quiet]:focus-visible, .ph-rt-hd[data-drag] { opacity: 1; }
+.ph-rt-hd::after { content: ""; position: absolute; left: 6px; top: 6px; width: 12px; height: 12px; border-radius: 50%; background: var(--rt-hd);
+  box-shadow: 0 0 0 2px var(--rt-hd-ring, #fff); transition: left 150ms ease-out, top 150ms ease-out, width 150ms ease-out, height 150ms ease-out; }
+.ph-rt-hd[data-quiet]::after { left: 7px; top: 7px; width: 10px; height: 10px; }
+.ph-rt-hd[data-on]:hover::after, .ph-rt-hd[data-drag]::after, .ph-rt-hd:focus-visible::after { left: 4px; top: 4px; width: 16px; height: 16px; }
 .ph-rt-hd[data-drag], .ph-rt-hd:active { cursor: grabbing; }
 .ph-rt-hd:focus { outline: none; }
 .ph-rt-hd:focus-visible::after { box-shadow: 0 0 0 2px var(--rt-hd-ring, #fff), 0 0 0 4px var(--rt-ring, #8f8f8f); }
+.ph-rt-hb { position: absolute; z-index: 2; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--rt-hd); pointer-events: none;
+  opacity: 0; transition: opacity ${FADE_MS}ms ease-out; }
+.ph-rt-hb[data-on] { opacity: 1; }
+.ph-rt-hb[data-on][data-quiet] { opacity: .4; }
 .ph-rt-text { cursor: text; user-select: none; -webkit-user-select: none; }
-@media (prefers-reduced-motion: reduce) { .ph-rt, .ph-rt-stw, .ph-rt-hd, .ph-rt-bar button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .ph-rt, .ph-rt-stw, .ph-rt-hd, .ph-rt-hd::after, .ph-rt-hb, .ph-rt-bar button { transition: none; } }
 `;
 
 export function ensurePickStyle(doc: Document): void {
@@ -166,16 +176,18 @@ function toggle(w: HTMLElement, open: boolean, after?: () => void): void {
 // ---- the strip ---------------------------------------------------------------
 
 export interface StripLabels {
-  /** The strip's accessible name (重新標到新譯文). */
+  /** The strip's accessible name (編輯標記範圍). */
   group: string;
   /** The mark: its colour's label and its style. */
   label: string;
   cancel: string;
   confirm: string;
-  /** 當時標的： */
-  was: string;
-  more: string;
-  less: string;
+  /** Its words lost: 系統找到的最接近位置，請對照後確認. */
+  found: string;
+  /** 當時標的字 */
+  then: string;
+  /** 現在選到的字 */
+  now: string;
   tip: string;
   /** No words close to the marked ones: the user drags them. */
   none: string;
@@ -193,17 +205,85 @@ export interface Strip {
   setStale: (on: boolean) => void;
   /** Nothing chosen (no close words found): the tip asks for a drag. */
   setNone: (on: boolean) => void;
+  /** The words chosen now (compared with the words marked then). */
+  setNow: (words: string) => void;
+}
+
+export interface DiffPart {
+  text: string;
+  kind: "same" | "del" | "ins";
+}
+
+/** Latin words whole, every other character on its own (CJK). */
+const tokens = (t: string) => t.match(/[\p{L}\p{N}’'-]+(?<![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])|\s+|./gu) ?? [];
+
+/** The words marked then against the words chosen now: what was dropped
+ * (`del`, in `then`) and what was added (`ins`, in `now`), by the longest
+ * common run of tokens. Neighbouring parts of one kind are joined. */
+export function wordDiff(then: string, now: string): [DiffPart[], DiffPart[]] {
+  const split = (t: string) => {
+    const out: string[] = [];
+    for (const tok of tokens(t)) {
+      // A run of Han / kana is compared per character.
+      if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(tok) && tok.length > 1) out.push(...Array.from(tok));
+      else out.push(tok);
+    }
+    return out;
+  };
+  const A = split(then);
+  const B = split(now);
+  const n = A.length;
+  const m = B.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--) dp[i]![j] = A[i] === B[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+  const x: DiffPart[] = [];
+  const y: DiffPart[] = [];
+  const push = (to: DiffPart[], text: string, kind: DiffPart["kind"]) => {
+    const last = to[to.length - 1];
+    if (last && last.kind === kind) last.text += text;
+    else to.push({ text, kind });
+  };
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (A[i] === B[j]) {
+      push(x, A[i++]!, "same");
+      push(y, B[j++]!, "same");
+    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) push(x, A[i++]!, "del");
+    else push(y, B[j++]!, "ins");
+  }
+  while (i < n) push(x, A[i++]!, "del");
+  while (j < m) push(y, B[j++]!, "ins");
+  return [x, y];
+}
+
+function drawDiff(doc: Document, into: HTMLElement, parts: DiffPart[]): void {
+  into.replaceChildren(
+    ...parts.map((p) => (p.kind === "same" ? doc.createTextNode(p.text) : el(doc, p.kind, undefined, p.text))),
+  );
 }
 
 export function buildStrip(
   doc: Document,
-  o: { labels: StripLabels; quote: string; color: string; onCancel: () => void; onConfirm: () => void; app?: boolean },
+  o: {
+    labels: StripLabels;
+    /** The words the mark is on (its block's words). */
+    quote: string;
+    /** Its words were lost: the closest place found, compared with them. */
+    compare: boolean;
+    color: string;
+    onCancel: () => void;
+    onConfirm: () => void;
+    app?: boolean;
+  },
 ): Strip {
   ensurePickStyle(doc);
   const L = o.labels;
   const wrap = el(doc, "div", o.app ? "ph-rt ph-rt-app" : "ph-rt");
   wrap.setAttribute("data-ph-overlay", "");
   wrap.setAttribute("data-state", "closed");
+  wrap.style.setProperty("--rt-mc", o.color);
   const holder = el(doc, "div");
   const bar = el(doc, "div", "ph-rt-bar");
   bar.setAttribute("role", "group");
@@ -227,53 +307,24 @@ export function buildStrip(
   const ok = button(L.confirm, "ph-rt-ok", o.onConfirm);
   ok.disabled = true;
   row.append(chip, el(doc, "span", "ph-rt-sp"), cancel, ok);
-  const was = el(doc, "div", "ph-rt-was");
-  const words = el(doc, "b", "ph-rt-clamp", o.quote);
-  // 展開 grows the line down from one line to all of it, 收起 shrinks it
-  // back (the lines below glide with it); unclamped while it moves, so the
-  // ellipsis only comes back once it is one line again.
-  let settle: ReturnType<typeof setTimeout> | null = null;
-  let keep: KeepInView | null = null;
-  const fold = (open: boolean) => {
-    more.textContent = open ? L.less : L.more;
-    more.setAttribute("aria-expanded", String(open));
-    if (settle) clearTimeout(settle);
-    settle = null;
-    const s = words.style;
-    if (prefersReducedMotion()) {
-      s.transition = s.height = s.overflow = "";
-      words.classList.toggle("ph-rt-clamp", !open);
-    } else {
-      // Where it is now (mid-glide too), one line, and all of it.
-      const from = words.offsetHeight;
-      s.transition = s.height = "";
-      words.classList.add("ph-rt-clamp");
-      const one = words.offsetHeight;
-      words.classList.remove("ph-rt-clamp");
-      const all = words.offsetHeight;
-      s.overflow = "hidden";
-      s.height = `${from}px`;
-      void words.offsetHeight;
-      s.transition = `height ${GROW_MS}ms ease-out`;
-      s.height = `${open ? all : one}px`;
-      settle = setTimeout(() => {
-        settle = null;
-        s.transition = s.height = s.overflow = "";
-        if (!open) words.classList.add("ph-rt-clamp");
-      }, GROW_MS + 30);
-    }
-    // The strip's bottom, pushed down, stays in view (a user scroll ends it).
-    keep?.stop();
-    const scroller = verticalScroller(bar);
-    keep = scroller
-      ? keepInView({ scroller, block: "nearest", quietMs: GROW_MS * 3, reduced: prefersReducedMotion(),
-          target: () => (bar.isConnected ? bar.getBoundingClientRect() : null) })
-      : null;
-  };
-  const more = button(L.more, "ph-rt-more", () => fold(more.getAttribute("aria-expanded") !== "true"));
-  more.setAttribute("aria-expanded", "false");
-  more.hidden = true;
-  was.append(el(doc, "span", undefined, L.was), words, more);
+  bar.append(row);
+  // Its words lost: the closest place, 當時標的字 beside 現在選到的字.
+  let thenP: HTMLElement | null = null;
+  let nowP: HTMLElement | null = null;
+  if (o.compare) {
+    const cmp = el(doc, "div", "ph-rt-cmp");
+    const col = (label: string) => {
+      const d = el(doc, "div");
+      const p = el(doc, "p");
+      d.append(el(doc, "span", "ph-rt-k", label), p);
+      cmp.appendChild(d);
+      return p;
+    };
+    thenP = col(L.then);
+    nowP = col(L.now);
+    thenP.textContent = o.quote;
+    bar.append(el(doc, "div", "ph-rt-found", L.found), cmp);
+  }
   const tip = el(doc, "div", "ph-rt-tip", L.tip);
   tip.setAttribute("aria-live", "polite");
   const stw = el(doc, "div", "ph-rt-stw");
@@ -287,28 +338,18 @@ export function buildStrip(
   stale.appendChild(el(doc, "span", undefined, L.stale));
   stHold.appendChild(stale);
   stw.appendChild(stHold);
-  bar.append(row, was, tip, stw);
+  bar.append(tip, stw);
   holder.appendChild(bar);
   wrap.appendChild(holder);
-  // Only a quote that doesn't fit on its line offers 展開.
-  const measure = () => {
-    if (!words.classList.contains("ph-rt-clamp")) return;
-    more.hidden = words.scrollHeight <= words.clientHeight + 1;
-  };
   let closed = false;
   return {
     el: wrap,
     ok,
     cancel,
-    open: () => {
-      toggle(wrap, true);
-      setTimeout(measure, 0);
-      setTimeout(measure, OPEN_MS + 20);
-    },
+    open: () => toggle(wrap, true),
     close: () => {
       if (closed) return;
       closed = true;
-      keep?.stop();
       toggle(wrap, false, () => wrap.remove());
     },
     setReady: (ready) => {
@@ -324,6 +365,12 @@ export function buildStrip(
       if (on) stw.removeAttribute("aria-hidden");
       else stw.setAttribute("aria-hidden", "true");
       toggle(stw, on);
+    },
+    setNow: (words) => {
+      if (!thenP || !nowP) return;
+      const [a, b] = wordDiff(o.quote, words);
+      drawDiff(doc, thenP, a);
+      drawDiff(doc, nowP, b);
     },
   };
 }
@@ -360,6 +407,12 @@ export interface PickerOptions {
   labels: PickerLabels;
   onChange?: (span: Span) => void;
   onEnter: () => void;
+  /** A mark just clicked: only the knobs, faint; no preview, and a press on
+   * the words is the page's own (a selection). `wake` ends it. */
+  quiet?: boolean;
+  /** A knob was really dragged (past 4px) or moved by a key: the edit
+   * starts (the caller wakes it and opens the strip). */
+  onGrab?: () => void;
 }
 
 export interface Picker {
@@ -367,8 +420,17 @@ export interface Picker {
   get: () => Span | null;
   redraw: () => void;
   handles: [HTMLButtonElement, HTMLButtonElement];
+  /** Out of `quiet`: the chosen words drawn, a drag across them picks new ones. */
+  wake: () => void;
+  /** Hidden for now (the user is typing in the mark's note card). */
+  setHidden: (hidden: boolean) => void;
   destroy: () => void;
 }
+
+/** The knob's box: 24px, off the text (above the start, below the end). */
+export const KNOB = 24;
+/** A press moves this far before it is a drag. */
+const DRAG_PX = 4;
 
 const WAVY =
   "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='4'%3E%3Cpath d='M0 2Q2 0 4 2T8 2' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3C/svg%3E\") repeat-x 0 0/8px 4px";
@@ -395,8 +457,19 @@ export function attachPicker(o: PickerOptions): Picker {
   };
   const hs = handle("start", o.labels.start);
   const he = handle("end", o.labels.end);
+  // The lines from the knobs to the words: drawn, never taking the pointer.
+  const bar = () => {
+    const b = el(doc, "div", "ph-rt-hb");
+    b.setAttribute("aria-hidden", "true");
+    layer.appendChild(b);
+    return b;
+  };
+  const bs = bar();
+  const be = bar();
   let span: Span | null = null;
   let gone = false;
+  let quiet = o.quiet === true;
+  let hidden = false;
 
   const box = () => layer.getBoundingClientRect();
   const lines = (s: Span): DOMRect[] => {
@@ -411,13 +484,31 @@ export function attachPicker(o: PickerOptions): Picker {
     const at = box();
     const below = under.getBoundingClientRect();
     const rects = span ? lines(span) : [];
-    const on = rects.length > 0;
-    for (const h of [hs, he]) {
+    const on = rects.length > 0 && !hidden;
+    for (const h of [hs, he, bs, be]) {
       if (on) h.setAttribute("data-on", "");
       else h.removeAttribute("data-on");
-      h.tabIndex = on ? 0 : -1;
+      if (quiet) h.setAttribute("data-quiet", "");
+      else h.removeAttribute("data-quiet");
     }
-    if (!on || !span) return;
+    hs.tabIndex = he.tabIndex = on ? 0 : -1;
+    if (!rects.length || !span) return;
+    const a = rects[0]!;
+    const z = rects[rects.length - 1]!;
+    const px = (v: number) => `${v}px`;
+    Object.assign(hs.style, { left: px(a.left - at.left - KNOB / 2), top: px(a.top - at.top - KNOB), width: px(KNOB), height: px(KNOB) });
+    Object.assign(he.style, { left: px(z.right - at.left - KNOB / 2), top: px(z.bottom - at.top), width: px(KNOB), height: px(KNOB) });
+    Object.assign(bs.style, { left: px(a.left - at.left), top: px(a.top - at.top), height: px(a.height) });
+    Object.assign(be.style, { left: px(z.right - at.left), top: px(z.top - at.top), height: px(z.height) });
+    const text = o.index()?.text ?? "";
+    hs.setAttribute("aria-valuemax", String(text.length));
+    he.setAttribute("aria-valuemax", String(text.length));
+    hs.setAttribute("aria-valuenow", String(span.start));
+    he.setAttribute("aria-valuenow", String(span.end));
+    hs.setAttribute("aria-valuetext", o.labels.startText(text.slice(span.start, span.start + 8)));
+    he.setAttribute("aria-valuetext", o.labels.endText(text.slice(Math.max(0, span.end - 8), span.end), span.end - span.start));
+    // Quiet: the paper draws the mark itself.
+    if (quiet) return;
     const c = o.color;
     const dx = below.left - at.left;
     const dy = below.top - at.top;
@@ -450,17 +541,6 @@ export function attachPicker(o: PickerOptions): Picker {
         }
       }
     }
-    const a = rects[0]!;
-    const z = rects[rects.length - 1]!;
-    Object.assign(hs.style, { left: `${a.left - at.left}px`, top: `${a.top - at.top}px`, height: `${a.height}px` });
-    Object.assign(he.style, { left: `${z.right - at.left}px`, top: `${z.top - at.top}px`, height: `${z.height}px` });
-    const text = o.index()?.text ?? "";
-    hs.setAttribute("aria-valuemax", String(text.length));
-    he.setAttribute("aria-valuemax", String(text.length));
-    hs.setAttribute("aria-valuenow", String(span.start));
-    he.setAttribute("aria-valuenow", String(span.end));
-    hs.setAttribute("aria-valuetext", o.labels.startText(text.slice(span.start, span.start + 8)));
-    he.setAttribute("aria-valuetext", o.labels.endText(text.slice(Math.max(0, span.end - 8), span.end), span.end - span.start));
   };
 
   const set = (s: Span | null) => {
@@ -520,10 +600,19 @@ export function attachPicker(o: PickerOptions): Picker {
       focus(h);
       h.setPointerCapture?.(e.pointerId);
       let which = h.dataset.end as "start" | "end";
-      h.setAttribute("data-drag", "");
       // The knob sits above the start and below the end: aim at the line.
-      const dy = which === "start" ? 8 : -8;
+      const dy = which === "start" ? KNOB / 2 + 4 : -(KNOB / 2 + 4);
+      const x0 = e.clientX;
+      const y0 = e.clientY;
+      let going = false;
       const move = (ev: PointerEvent) => {
+        if (!going) {
+          // A press that hardly moves is not a drag.
+          if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < DRAG_PX) return;
+          going = true;
+          h.setAttribute("data-drag", "");
+          o.onGrab?.();
+        }
         const w = setEnd(which, offsetAt(ev.clientX, ev.clientY + dy));
         if (w !== which) {
           which = w;
@@ -553,6 +642,7 @@ export function attachPicker(o: PickerOptions): Picker {
       if (to === null) return;
       e.preventDefault();
       e.stopPropagation();
+      o.onGrab?.();
       const w = setEnd(which, to);
       if (w !== which) focus(w === "start" ? hs : he);
     };
@@ -566,6 +656,8 @@ export function attachPicker(o: PickerOptions): Picker {
 
   // Dragging across the words picks new ones; a plain click keeps them.
   const onText = (e: PointerEvent) => {
+    // Quiet: a press on the words is the page's own (a new selection).
+    if (quiet) return;
     const t = o.text();
     // Nothing chosen yet (no words close to the marked ones): a drag picks the first.
     if (!t || e.button !== 0 || !t.contains(e.target as Node) || o.ignore?.(e.target as Node)) return;
@@ -630,13 +722,24 @@ export function attachPicker(o: PickerOptions): Picker {
     win?.removeEventListener("resize", follow);
   });
   const t0 = o.text();
-  t0?.classList.add("ph-rt-text");
+  if (!quiet) t0?.classList.add("ph-rt-text");
 
   return {
     set,
     get: () => span,
     redraw,
     handles: [hs, he],
+    wake: () => {
+      if (!quiet || gone) return;
+      quiet = false;
+      o.text()?.classList.add("ph-rt-text");
+      redraw();
+    },
+    setHidden: (h) => {
+      if (hidden === h) return;
+      hidden = h;
+      redraw();
+    },
     destroy: () => {
       if (gone) return;
       gone = true;
@@ -648,12 +751,16 @@ export function attachPicker(o: PickerOptions): Picker {
         h.removeAttribute("data-on");
         h.tabIndex = -1;
       }
+      bs.removeAttribute("data-on");
+      be.removeAttribute("data-on");
       pre.style.transition = `opacity ${FADE_MS}ms ease-out`;
       pre.style.opacity = "0";
       const remove = () => {
         pre.remove();
         hs.remove();
         he.remove();
+        bs.remove();
+        be.remove();
       };
       if (prefersReducedMotion()) remove();
       else setTimeout(remove, FADE_MS + 20);

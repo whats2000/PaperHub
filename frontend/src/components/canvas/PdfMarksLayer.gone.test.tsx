@@ -254,7 +254,7 @@ describe("putting it on the new translation (tr-many)", () => {
     act(() => useTrManyStore.getState().requestMove(3, "mt", null));
     expect(useTranslationStore.getState()).toMatchObject({ enabledByPaper: { 3: true }, language: LANG });
     await waitFor(() => expect(strip()).not.toBeNull(), { timeout: 3000 });
-    expect(strip()!.querySelector(".ph-rt-was")!.textContent).toContain("從示範學習");
+    expect(strip()!.querySelector(".ph-rt-cmp p")!.textContent).toContain("從示範學習");
     await waitFor(() => expect(document.querySelectorAll(".ph-rt-hd[data-on]")).toHaveLength(2));
     expect(toastFn.mock.calls[0]![0]).toBe("Translation turned on (繁中) to show this mark");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));

@@ -1,7 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { buildTextIndexIn } from "@/lib/marks/anchor";
-import { attachPicker, buildStrip, keyTarget, moveEnd, stops, type StripLabels } from "./wordPicker";
+import { attachPicker, buildStrip, keyTarget, moveEnd, stops, wordDiff, type StripLabels } from "./wordPicker";
 
 const TEXT = "甲乙，丙丁。戊己";
 
@@ -34,27 +34,42 @@ describe("keys on a handle", () => {
 });
 
 const LABELS: StripLabels = {
-  group: "重新標到新譯文",
+  group: "編輯標記範圍",
   label: "方法 · 底線",
   cancel: "取消",
   confirm: "確認",
-  was: "當時標的：",
-  more: "展開",
-  less: "收起",
+  found: "系統找到的最接近位置，請對照後確認",
+  then: "當時標的字",
+  now: "現在選到的字",
   tip: "拖曳兩端的圓點調整範圍（鍵盤：Tab 到圓點，用方向鍵）",
   none: "論文裡找不到相近的句子，請在論文上拖曳選字",
   stale: "譯文剛又更新，已改到新版裡最接近的位置",
 };
 
+describe("the words marked then and the words chosen now, compared", () => {
+  it("marks what was dropped and what was added (CJK per character, words whole)", () => {
+    expect(wordDiff("甲乙丙", "乙丙丁")).toEqual([
+      [{ text: "甲", kind: "del" }, { text: "乙丙", kind: "same" }],
+      [{ text: "乙丙", kind: "same" }, { text: "丁", kind: "ins" }],
+    ]);
+    expect(wordDiff("the cat sat", "the cat")).toEqual([
+      [{ text: "the cat", kind: "same" }, { text: " sat", kind: "del" }],
+      [{ text: "the cat", kind: "same" }],
+    ]);
+  });
+});
+
 describe("the confirm strip", () => {
-  it("says what was marked, with 取消 and 確認 (only once the words are there) and the handle tip", () => {
+  it("one strip for every re-range: the mark, 取消 and 確認 (only once the words are there) and the handle tip", () => {
     const onCancel = vi.fn();
     const onConfirm = vi.fn();
-    const s = buildStrip(document, { labels: LABELS, quote: "舊的字", color: "red", onCancel, onConfirm });
+    const s = buildStrip(document, { labels: LABELS, quote: "舊的字", compare: false, color: "red", onCancel, onConfirm });
     document.body.appendChild(s.el);
-    expect(s.el.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("重新標到新譯文");
+    expect(s.el.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("編輯標記範圍");
     expect(s.el.textContent).toContain("方法 · 底線");
-    expect(s.el.querySelector(".ph-rt-was")?.textContent).toContain("當時標的：舊的字");
+    // A mark whose words are all there: no comparison, only the tip.
+    expect(s.el.querySelector(".ph-rt-cmp")).toBeNull();
+    expect(s.el.textContent).not.toContain("舊的字");
     expect(s.el.querySelector(".ph-rt-tip")?.textContent).toBe(LABELS.tip);
     expect(s.ok.disabled).toBe(true);
     s.setReady(true);
@@ -62,99 +77,29 @@ describe("the confirm strip", () => {
     s.cancel.click();
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onCancel).toHaveBeenCalledTimes(1);
+    s.el.remove();
+  });
+
+  it("its words lost: says it is the closest place and shows 當時標的字 beside 現在選到的字, the differences marked", () => {
+    const s = buildStrip(document, { labels: LABELS, quote: "甲乙丙", compare: true, color: "red", onCancel: vi.fn(), onConfirm: vi.fn() });
+    expect(s.el.textContent).toContain(LABELS.found);
+    const cmp = s.el.querySelector(".ph-rt-cmp")!;
+    expect(cmp.textContent).toContain("當時標的字");
+    expect(cmp.textContent).toContain("現在選到的字");
+    s.setNow("乙丙丁");
+    expect([...cmp.querySelectorAll("del")].map((e) => e.textContent)).toEqual(["甲"]);
+    expect([...cmp.querySelectorAll("ins")].map((e) => e.textContent)).toEqual(["丁"]);
+    s.setNow("甲乙丙");
+    expect(cmp.querySelectorAll("del, ins").length).toBe(0);
   });
 
   it("asks for a drag when nothing close was found, and says the handle tip again once there are words", () => {
-    const strip = buildStrip(document, { labels: LABELS, quote: "x", color: "#000", onCancel: vi.fn(), onConfirm: vi.fn() });
+    const strip = buildStrip(document, { labels: LABELS, quote: "x", compare: true, color: "#000", onCancel: vi.fn(), onConfirm: vi.fn() });
     const tip = strip.el.querySelector(".ph-rt-tip")!;
     strip.setNone(true);
     expect([tip.textContent, tip.classList.contains("ph-rt-none")]).toEqual([LABELS.none, true]);
     strip.setNone(false);
     expect([tip.textContent, tip.classList.contains("ph-rt-none")]).toEqual([LABELS.tip, false]);
-  });
-
-  it("展開 / 收起 the words marked", () => {
-    const s = buildStrip(document, { labels: LABELS, quote: "x", color: "red", onCancel: vi.fn(), onConfirm: vi.fn() });
-    const more = s.el.querySelector<HTMLButtonElement>(".ph-rt-more")!;
-    more.hidden = false;
-    more.click();
-    expect(more.textContent).toBe("收起");
-    expect(s.el.querySelector(".ph-rt-was b")!.classList.contains("ph-rt-clamp")).toBe(false);
-    more.click();
-    expect(more.textContent).toBe("展開");
-  });
-
-  describe("展開 / 收起 glide (no jump)", () => {
-    /** One line is 18 px, the whole quote 72 px (jsdom has no layout). */
-    function strip(reduced = false) {
-      const was = window.matchMedia;
-      window.matchMedia = ((q: string) => ({ matches: reduced && q.includes("reduce"), media: q })) as unknown as typeof window.matchMedia;
-      onTestFinished(() => {
-        window.matchMedia = was;
-      });
-      const s = buildStrip(document, { labels: LABELS, quote: "很長的當時標的文字".repeat(20), color: "red", onCancel: vi.fn(), onConfirm: vi.fn() });
-      document.body.appendChild(s.el);
-      onTestFinished(() => s.el.remove());
-      const words = s.el.querySelector<HTMLElement>(".ph-rt-was b")!;
-      const full = () => !words.classList.contains("ph-rt-clamp");
-      Object.defineProperty(words, "scrollHeight", { get: () => 72, configurable: true });
-      Object.defineProperty(words, "offsetHeight", {
-        get: () => (words.style.height ? parseFloat(words.style.height) : full() ? 72 : 18),
-        configurable: true,
-      });
-      const more = s.el.querySelector<HTMLButtonElement>(".ph-rt-more")!;
-      more.hidden = false;
-      return { s, words, more };
-    }
-
-    it("展開 grows the line from one line to its full height, then lets go", () => {
-      vi.useFakeTimers();
-      onTestFinished(() => {
-        vi.useRealTimers();
-      });
-      const { words, more } = strip();
-      more.focus();
-      more.click();
-      // From one line, growing to all of it, with an eased height transition.
-      expect(words.style.transition).toMatch(/height 200ms ease-out/);
-      vi.advanceTimersByTime(20);
-      expect(words.style.height).toBe("72px");
-      expect(words.style.overflow).toBe("hidden");
-      expect([more.textContent, more.getAttribute("aria-expanded")]).toEqual(["收起", "true"]);
-      expect(document.activeElement).toBe(more);
-      vi.advanceTimersByTime(300);
-      // Done: no fixed height left behind, unclamped.
-      expect([words.style.height, words.style.overflow, words.style.transition]).toEqual(["", "", ""]);
-      expect(words.classList.contains("ph-rt-clamp")).toBe(false);
-    });
-
-    it("收起 shrinks it back to one line, and clamps it only once there", () => {
-      vi.useFakeTimers();
-      onTestFinished(() => {
-        vi.useRealTimers();
-      });
-      const { words, more } = strip();
-      more.click();
-      vi.advanceTimersByTime(400);
-      more.click();
-      expect([more.textContent, more.getAttribute("aria-expanded")]).toEqual(["展開", "false"]);
-      // Still the full text while it shrinks (no reflow at the start) ...
-      expect(words.classList.contains("ph-rt-clamp")).toBe(false);
-      vi.advanceTimersByTime(20);
-      expect(words.style.height).toBe("18px");
-      // ... and the ellipsis once it is one line.
-      vi.advanceTimersByTime(300);
-      expect(words.classList.contains("ph-rt-clamp")).toBe(true);
-      expect(words.style.height).toBe("");
-    });
-
-    it("with reduced motion it switches at once", () => {
-      const { words, more } = strip(true);
-      more.click();
-      expect([words.classList.contains("ph-rt-clamp"), words.style.height, words.style.transition]).toEqual([false, "", ""]);
-      more.click();
-      expect([words.classList.contains("ph-rt-clamp"), words.style.height]).toEqual([true, ""]);
-    });
   });
 
   it("opens the yellow line when the translation changed while confirming", () => {
@@ -163,7 +108,7 @@ describe("the confirm strip", () => {
     onTestFinished(() => {
       window.matchMedia = was;
     });
-    const s = buildStrip(document, { labels: LABELS, quote: "x", color: "red", onCancel: vi.fn(), onConfirm: vi.fn() });
+    const s = buildStrip(document, { labels: LABELS, quote: "x", compare: true, color: "red", onCancel: vi.fn(), onConfirm: vi.fn() });
     s.setStale(true);
     expect(s.el.querySelector(".ph-rt-stw")?.getAttribute("data-state")).toBe("open");
     expect(s.el.querySelector('[role="status"]')?.textContent).toBe(LABELS.stale);
@@ -262,18 +207,106 @@ describe("the handles follow the words when the page moves (user bug: they staye
     });
     picker.set({ start: 3, end: 5 });
     const [hs] = picker.handles;
-    expect(hs.style.top).toBe("100px");
+    // The start knob sits above the first line (24px tall, off the text).
+    expect(hs.style.top).toBe("76px");
     // The whole document is watched, not only the paragraph.
     expect(watched).toContain(document.documentElement);
     // Translations arrive above it: the words are 684 px lower now.
     y = 784;
     observers.forEach((cb) => cb());
-    expect(hs.style.top).toBe("784px");
+    expect(hs.style.top).toBe("760px");
     // An image loading moves them too (on the next frame).
     y = 900;
     document.dispatchEvent(new Event("load"));
     await new Promise((r) => requestAnimationFrame(() => r(undefined)));
-    expect(hs.style.top).toBe("900px");
+    expect(hs.style.top).toBe("876px");
+    picker.destroy();
+  });
+});
+
+describe("only the knob takes the pointer (board item tr-replace: no accidental drags)", () => {
+  function setup(o: { quiet?: boolean; onGrab?: () => void } = {}) {
+    const p = document.createElement("p");
+    p.textContent = TEXT;
+    const layer = document.createElement("div");
+    document.body.append(p, layer);
+    // Each character 10px wide on one 20px line at y=100.
+    const rects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects")!;
+    const bounding = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
+    Range.prototype.getClientRects = function (this: Range) {
+      return [new DOMRect(this.startOffset * 10, 100, (this.endOffset - this.startOffset) * 10, 20)] as unknown as DOMRectList;
+    };
+    onTestFinished(() => {
+      Object.defineProperty(Range.prototype, "getClientRects", rects);
+      if (bounding) Object.defineProperty(Range.prototype, "getBoundingClientRect", bounding);
+      p.remove();
+      layer.remove();
+    });
+    const picker = attachPicker({
+      doc: document,
+      text: () => p,
+      index: () => buildTextIndexIn(p),
+      layer,
+      style: "highlight",
+      color: "blue",
+      handle: { color: "blue", ring: "#fff" },
+      labels: { start: "s", end: "e", startText: (w) => w, endText: (w) => w },
+      onEnter: vi.fn(),
+      ...o,
+    });
+    picker.set({ start: 3, end: 5 });
+    return { p, layer, picker };
+  }
+
+  it("the start knob is a 24px box above the first line, the end knob one below the last; the bars don't take the pointer", () => {
+    const { layer, picker } = setup();
+    const [hs, he] = picker.handles;
+    expect([hs.style.left, hs.style.top, hs.style.width, hs.style.height]).toEqual(["18px", "76px", "24px", "24px"]);
+    expect([he.style.left, he.style.top]).toEqual(["38px", "120px"]);
+    const bars = layer.querySelectorAll<HTMLElement>(".ph-rt-hb");
+    expect(bars.length).toBe(2);
+    expect([bars[0]!.style.top, bars[0]!.style.height]).toEqual(["100px", "20px"]);
+    picker.destroy();
+  });
+
+  it("moving a knob less than 4px is not a drag", () => {
+    const { picker } = setup();
+    const [, he] = picker.handles;
+    he.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 50, clientY: 130, bubbles: true }));
+    he.dispatchEvent(new PointerEvent("pointermove", { clientX: 52, clientY: 131, bubbles: true }));
+    he.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    expect(picker.get()).toEqual({ start: 3, end: 5 });
+    picker.destroy();
+  });
+
+  it("quiet (a mark just clicked): no preview, words selectable as usual; a real drag of a knob calls onGrab and moves the end", () => {
+    const onGrab = vi.fn();
+    const { p, layer, picker } = setup({ quiet: true, onGrab });
+    const [hs, he] = picker.handles;
+    expect(hs.hasAttribute("data-quiet")).toBe(true);
+    expect(layer.querySelector(".ph-rt-pre")).toBeNull();
+    // A press on the words is the page's own (a selection), not the picker's.
+    const down = new PointerEvent("pointerdown", { button: 0, clientX: 45, clientY: 110, bubbles: true, cancelable: true });
+    p.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(false);
+    he.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 50, clientY: 130, bubbles: true }));
+    he.dispatchEvent(new PointerEvent("pointermove", { clientX: 72, clientY: 130, bubbles: true }));
+    expect(onGrab).toHaveBeenCalledTimes(1);
+    expect(picker.get()).toEqual({ start: 3, end: 7 });
+    picker.wake();
+    expect(hs.hasAttribute("data-quiet")).toBe(false);
+    expect(layer.querySelector(".ph-rt-pre")).not.toBeNull();
+    picker.destroy();
+  });
+
+  it("hidden while the user types (setHidden), back on (setHidden(false))", () => {
+    const { picker } = setup({ quiet: true });
+    const [hs] = picker.handles;
+    picker.setHidden(true);
+    expect(hs.hasAttribute("data-on")).toBe(false);
+    expect(hs.tabIndex).toBe(-1);
+    picker.setHidden(false);
+    expect(hs.hasAttribute("data-on")).toBe(true);
     picker.destroy();
   });
 });

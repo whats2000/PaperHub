@@ -9,13 +9,13 @@ const NEWTR = "目前最先進的機器人基礎模型，大多只使用短期�
 const NEWER = "當前最先進的機器人基礎模型，多半只用短歷史。機器人較長期的推理雖可交由外部記憶庫處理，但長上下文依然重要。";
 const LABELS: RetargetOptions["labels"] = {
   strip: {
-    group: "重新標到新譯文",
+    group: "編輯標記範圍",
     label: "方法 · 底線",
     cancel: "取消",
     confirm: "確認",
-    was: "當時標的：",
-    more: "展開",
-    less: "收起",
+    found: "系統找到的最接近位置，請對照後確認",
+    then: "當時標的字",
+    now: "現在選到的字",
     tip: "拖曳兩端的圓點調整範圍（鍵盤：Tab 到圓點，用方向鍵）",
     none: "論文裡找不到相近的句子，請在論文上拖曳選字",
     stale: "譯文剛又更新，已改到新版裡最接近的位置",
@@ -70,6 +70,7 @@ async function start(doc: Document, over: Partial<RetargetOptions> = {}) {
     refresh: vi.fn(() => Promise.resolve(false)),
     onCommit: vi.fn(() => Promise.resolve("moved" as const)),
     onEnd: vi.fn(),
+    compare: true,
     ...over,
   };
   handle = startRetarget(doc, opts);
@@ -88,13 +89,18 @@ afterEach(() => {
 });
 
 describe("putting a changed mark on the new translation", () => {
-  it("shows the strip over the translation: label, 取消 確認, what was marked, the handle tip", async () => {
+  it("shows the strip over the translation: label, 取消 確認, the words marked then beside the words chosen now, the handle tip", async () => {
     const doc = makeDoc();
     await start(doc);
     const s = strip(doc)!;
     expect(doc.querySelector(".ph-tr-inner")!.firstElementChild!.classList.contains("ph-rt")).toBe(true);
     expect(s.textContent).toContain("方法 · 底線");
-    expect(s.querySelector(".ph-rt-was")!.textContent).toContain("當時標的：機器人學中的較長遠推理可以委託給外部記憶庫");
+    const cmp = s.querySelector(".ph-rt-cmp")!;
+    expect(cmp.textContent).toContain("當時標的字機器人學中的較長遠推理可以委託給外部記憶庫".slice(0, 5));
+    expect(cmp.querySelectorAll("p")[0]!.textContent).toBe("機器人學中的較長遠推理可以委託給外部記憶庫");
+    // The closest words chosen: compared, the differences marked.
+    expect(cmp.querySelectorAll("p")[1]!.textContent).toBe("雖然機器人較長期的推理可以交給外部記憶體處理");
+    expect(cmp.querySelectorAll("ins, del").length).toBeGreaterThan(0);
     expect(s.querySelector(".ph-rt-tip")!.textContent).toBe(LABELS.strip.tip);
     expect(button(doc, "確認").disabled).toBe(false);
   });
@@ -324,6 +330,7 @@ describe("the strip and the guess stay in view while the page above them loads",
         refresh: () => Promise.resolve(false),
         onCommit: () => Promise.resolve("moved" as const),
         onEnd: () => undefined,
+        compare: true,
       });
       await vi.advanceTimersByTimeAsync(1500);
       expect(L.inView(".ph-rt-bar")).toBe(true);

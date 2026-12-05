@@ -148,7 +148,8 @@ describe("重新標到新譯文 in the reader", () => {
     expect(calls.filter((c) => c.url.includes("/translations"))).toEqual([]);
     const bar = doc.querySelector(".ph-rt-bar")!;
     expect(bar.textContent).toContain("green · Highlight");
-    expect(bar.querySelector(".ph-rt-was")!.textContent).toContain("預測代理的姿態");
+    // Its words lost: the words marked then, beside the closest ones chosen now.
+    expect(bar.querySelector(".ph-rt-cmp p")!.textContent).toContain("預測代理的姿態");
     expect(bar.querySelector(".ph-rt-tip")!.textContent).toContain("Drag the dots");
     expect(doc.querySelectorAll(".ph-rt-hd[data-on]").length).toBe(2);
     expect(doc.activeElement).toBe(barButton(doc, "Confirm"));

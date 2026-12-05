@@ -52,6 +52,9 @@ export interface RetargetOptions {
   /** Where its words go in the text (else `guessFor`): the caller found
    * them already (the paper's own words, by their stored place). */
   guess?: (text: string) => Span | null;
+  /** Its words were lost: the strip shows the closest place beside the
+   * words marked then (`wordsLost`). */
+  compare: boolean;
 }
 
 export interface RetargetHandle {
@@ -92,6 +95,7 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
   const strip = buildStrip(doc, {
     labels: o.labels.strip,
     quote: markedQuote(o.mark),
+    compare: o.compare,
     color: o.color,
     onCancel: () => end("cancel"),
     onConfirm: () => void commit(),
@@ -218,7 +222,8 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
       handle: o.handle,
       labels: o.labels.picker,
       onEnter: () => void commit(),
-      onChange: () => {
+      onChange: (s) => {
+        strip.setNow((index()?.text ?? "").slice(s.start, s.end));
         // Nothing was close: the words the user dragged.
         if (!none) return;
         none = false;

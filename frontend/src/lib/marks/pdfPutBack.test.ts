@@ -7,13 +7,13 @@ import type { Mark } from "@/types/notes";
 
 const LABELS = {
   strip: {
-    group: "重新標回論文",
-    label: "方法 · 螢光",
+    group: "編輯標記範圍",
+    label: "方法 · 底線",
     cancel: "取消",
     confirm: "確認",
-    was: "當時標的：",
-    more: "展開",
-    less: "收起",
+    found: "系統找到的最接近位置，請對照後確認",
+    then: "當時標的字",
+    now: "現在選到的字",
     tip: "拖曳兩端的圓點調整範圍（鍵盤：Tab 到圓點，用方向鍵）",
     none: "論文裡找不到相近的句子，請在論文上拖曳選字",
     stale: "",
@@ -60,7 +60,7 @@ describe("startPdfPutBack", () => {
     const el = page("They saw empathy as selfless care and assistance to others.");
     const onCommit = vi.fn(() => Promise.resolve("moved" as const));
     const onEnd = vi.fn();
-    handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, onCommit, onEnd });
+    handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, compare: true, onCommit, onEnd });
     expect(handle.words()).toBe("empathy as selfless care");
     expect(el.querySelector(".ph-rt-pdf .ph-rt")).not.toBeNull();
     expect(document.querySelectorAll(".ph-rt-hd[data-on]").length).toBe(2);
@@ -75,7 +75,7 @@ describe("startPdfPutBack", () => {
     const el = page("Keywords: long term care facility; nursing assistant.");
     const onCommit = vi.fn(() => Promise.resolve("moved" as const));
     const onEnd = vi.fn();
-    handle = startPdfPutBack({ page: el, mark: { ...MARK, pieces: [{ quote: "完全不相干的一句話" }] }, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, onCommit, onEnd });
+    handle = startPdfPutBack({ page: el, mark: { ...MARK, pieces: [{ quote: "完全不相干的一句話" }] }, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, compare: true, onCommit, onEnd });
     expect(handle.words()).toBe("");
     expect(document.querySelector(".ph-rt-tip")!.textContent).toBe(LABELS.strip.none);
     expect(button("確認").disabled).toBe(true);
@@ -89,7 +89,7 @@ describe("startPdfPutBack when the mark changed elsewhere", () => {
   it("確認 answered `gone` ends it as cancelled, with nothing said", async () => {
     const el = page("They saw empathy as selfless care and assistance to others.");
     const onEnd = vi.fn();
-    handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, onCommit: () => Promise.resolve("gone"), onEnd });
+    handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, compare: true, onCommit: () => Promise.resolve("gone"), onEnd });
     button("確認").click();
     await new Promise((r) => setTimeout(r, 0));
     expect(onEnd).toHaveBeenCalledWith("cancel");
@@ -124,7 +124,7 @@ describe("the strip and the guess stay in view while the pages above settle", ()
         const s = document.querySelector(".ph-rt-bar")!.getBoundingClientRect();
         return s.top >= 0 && s.bottom <= 600;
       };
-      handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, onCommit: vi.fn(), onEnd: vi.fn() });
+      handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, compare: true, onCommit: vi.fn(), onEnd: vi.fn() });
       await vi.advanceTimersByTimeAsync(1500);
       expect(inView()).toBe(true);
       at.y += 3000;
