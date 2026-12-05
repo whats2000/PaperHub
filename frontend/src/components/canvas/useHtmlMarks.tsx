@@ -924,7 +924,6 @@ export function useHtmlMarks({
     if (mark && !lang) {
       // A mark on the paper's own words whose reference was lost: put back
       // where its words are now (ref-lost), found without holding the page.
-      const quote = markedQuote(mark);
       let stopped = false;
       let ctl: { cancel: () => void } | null = null;
       void ownPlace(doc, mark, latest.current.chunks, () => stopped).then((place) => {
@@ -949,7 +948,7 @@ export function useHtmlMarks({
             const range = rangeAt(buildTextIndexIn(para), now.tr_start, now.tr_end);
             const pieces = range ? selectionToPieces(doc, range, latest.current.chunks) : [];
             if (!pieces.length) return "failed";
-            return useMarksStore.getState().putBackWords(markId, pieces, { marked: quote, ...(lost ? { lost } : {}) });
+            return useMarksStore.getState().putBackWords(markId, pieces, lost ? { lost } : {});
           },
           onEnd,
         });

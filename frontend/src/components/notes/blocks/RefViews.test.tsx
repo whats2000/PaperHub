@@ -398,13 +398,14 @@ describe("putting a changed mark on the new translation, from its block (tr-many
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /Open in the paper/ }));
   });
 
-  it("once on new words: the box goes, the note keeps what was marked, and a line says the new words", () => {
+  it("once on new words: the box goes and the block shows only those words (tr-replace)", () => {
     const now = { quote: "預先估計代理的姿勢", tr_start: 0, tr_end: 9, tr_prefix: "", tr_suffix: "" };
     useMarksStore.setState({ marksByPaper: { 3: [{ ...base, status: "ok", pieces: [{ quote: "預測代理的姿態", tr_now: now }] }] } });
     inNote(<PaperQuoteView id="b1" props={props(tr)} />);
     expect(screen.queryByTestId("translation-changed-b1")).toBeNull();
-    expect(screen.getByText("預測代理的姿態")).toBeTruthy();
-    expect(screen.getByTestId("translation-now-b1")).toHaveTextContent("New translation: “預先估計代理的姿勢”");
+    expect(screen.getByText("預先估計代理的姿勢")).toBeTruthy();
+    expect(screen.queryByText("預測代理的姿態")).toBeNull();
+    expect(screen.queryByText(/New translation/)).toBeNull();
   });
 });
 
@@ -472,16 +473,13 @@ describe("a quote block whose original reference is lost (board item ref-lost)",
     expect(within(box).getByRole("button", { name: "Mark it on the new translation" })).toBeTruthy();
   });
 
-  it("put back: on the same words, no line; on other words, the line says where it is now", () => {
+  it("put back on other words: the block shows only those words, no second line (tr-replace)", () => {
     const at = (quote: string) => ({ quote, tr_start: 0, tr_end: quote.length, tr_prefix: "", tr_suffix: "", via: "lost" as const });
-    useMarksStore.setState({ marksByPaper: { 3: [{ ...base, status: "ok", pieces: [{ quote: "預測代理的姿態", tr_now: at("預測代理的姿態") }] }] } });
-    const { unmount } = inNote(<PaperQuoteView id="b1" props={props(tr)} />);
-    expect(screen.queryByTestId("translation-changed-b1")).toBeNull();
-    expect(screen.queryByTestId("translation-now-b1")).toBeNull();
-    unmount();
     useMarksStore.setState({ marksByPaper: { 3: [{ ...base, status: "ok", pieces: [{ quote: "預測代理的姿態", tr_now: at("代理的姿勢") }] }] } });
     inNote(<PaperQuoteView id="b1" props={props(tr)} />);
-    expect(screen.getByTestId("translation-now-b1")).toHaveTextContent("Now on: “代理的姿勢”");
+    expect(screen.queryByTestId("translation-changed-b1")).toBeNull();
+    expect(screen.getByText("代理的姿勢")).toBeTruthy();
+    expect(screen.queryByText(/Now on/)).toBeNull();
   });
 });
 
@@ -490,14 +488,10 @@ describe("a mark on the paper's own words put back from a lost reference", () =>
   const base = { id: "mk_1", paper_content_id: 3, lang: null, view: "html", deleted_at: null, note_id: 1, status: "ok" } as unknown as Mark;
   afterEach(() => useMarksStore.setState({ marksByPaper: {} }));
 
-  it("says where it is now only when that is not what the block keeps", () => {
-    useMarksStore.setState({ marksByPaper: { 3: [{ ...base, pieces: [{ quote: "agent pose", marked: "agent pose", via: "lost" }] }] } });
-    const { unmount } = inNote(<PaperQuoteView id="b1" props={props(own)} />);
-    expect(screen.queryByTestId("translation-now-b1")).toBeNull();
-    unmount();
+  it("shows one quote and never a second 'now on' line (tr-replace)", () => {
     useMarksStore.setState({ marksByPaper: { 3: [{ ...base, pieces: [{ quote: "the agent's pose", marked: "agent pose", via: "lost" }] }] } });
-    inNote(<PaperQuoteView id="b1" props={props(own)} />);
-    expect(screen.getByTestId("translation-now-b1")).toHaveTextContent("Now on: “the agent's pose”");
-    expect(screen.getByText("agent pose")).toBeTruthy();
+    inNote(<PaperQuoteView id="b1" props={props({ ...own, quote: "the agent's pose" })} />);
+    expect(screen.getByText("the agent's pose")).toBeTruthy();
+    expect(screen.queryByText(/Now on/)).toBeNull();
   });
 });

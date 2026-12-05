@@ -9,23 +9,21 @@
  * A mark made on a translation whose words are gone (board item tr-many)
  * says so in one yellow box with 重新標到新譯文; that, or its source link,
  * puts it on words of the new translation in the reader, the block lit up
- * meanwhile. Once it is there, the box folds away, the block flashes, its
- * source link takes the focus, and a grey line under what was marked says
- * which words of the new translation it is on. */
+ * meanwhile. Once it is there, the box folds away, the block flashes and
+ * its source link takes the focus. The block shows only the words the mark
+ * is on now (board item tr-replace): no second line. */
 import { forwardRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { FileText, Languages, Quote, Unlink } from "lucide-react";
 
 import { MarkStylePill } from "@/components/canvas/MarkStylePill";
-import { TrChangedNotice, TrNowLine } from "@/components/canvas/TrMoveNotice";
+import { TrChangedNotice } from "@/components/canvas/TrMoveNotice";
 import { TranslationKept } from "@/components/notes/TranslationChanged";
-import { useMarkById, useMarkGone, useMarkLook, useWordsState } from "@/hooks/useMarkLook";
+import { useMarkGone, useMarkLook, useWordsState } from "@/hooks/useMarkLook";
 import { cn } from "@/lib/utils";
 import { truncatedTitle } from "@/lib/truncatedTitle";
 import { getMark } from "@/lib/api";
 import { useCanvasStore } from "@/store/canvas";
-import { movedWords } from "@/lib/marks/translationMarks";
-import { markedQuote } from "@/lib/marks/retarget";
 import type { Mark, MarkKind, MarkStyle } from "@/types/notes";
 import { openMarkInReader, useMarkNavStore } from "@/store/markNav";
 import { useTrManyStore } from "@/store/trMany";
@@ -93,21 +91,6 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
   // Being put on words of the new translation (lit), or just put (a flash).
   const moving = useTrManyStore((s) => !!props.markId && s.move?.markId === props.markId);
   const done = useTrManyStore((s) => (props.markId && s.done?.markId === props.markId ? s.done.n : null));
-  const mark = useMarkById(props.markId);
-  // Put on other words than it marked: those words (the same ones: no line).
-  const moved = props.lang && words === "there" && mark ? movedWords(mark) : null;
-  const nowWords = moved !== null && mark && same(moved, markedQuote(mark)) ? null : moved;
-  const nowKind = mark?.pieces.some((p) => p.tr_now?.via === "lost") ? "paper" : "tr";
-  // A mark on the paper's own words put back from a lost reference: where
-  // it is now, when that is not what its block keeps.
-  const ownNow = useMemo(() => {
-    if (props.lang || !mark) return null;
-    const live = mark.pieces.filter((p) => !p.erased && !p.removed);
-    const kept = live.find((p) => typeof p.marked === "string")?.marked;
-    if (kept === undefined) return null;
-    const now = live.map((p) => p.quote).join("");
-    return same(now, kept) ? null : now;
-  }, [props.lang, mark]);
   // Its mark is not on the paper any more (deleted): this block keeps its words.
   const deleted = gone && paperId !== null && props.markId !== "";
   // The mark as stored (its paragraph key moves with the paper; this
@@ -244,11 +227,6 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
         </div>
       )}
       {children}
-      <TrNowLine
-        words={props.lang ? nowWords : ownNow}
-        kind={props.lang ? nowKind : "paper"}
-        testId={`translation-now-${blockId}`}
-      />
       <RefFooter
         blockId={blockId}
         props={props}
@@ -378,7 +356,6 @@ function useStoredMark(markId: string, on: boolean): Mark | null {
 }
 
 /** Two runs of words that read the same, spacing aside. */
-const same = (a: string, b: string) => a.replace(/\s+/g, "") === b.replace(/\s+/g, "");
 
 /** A deleted mark as its quote block keeps it: what the reader looks for
  * in the paper, and what comes back as the same mark. */

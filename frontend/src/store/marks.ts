@@ -139,7 +139,6 @@ export type MarkAction =
       markId: string;
       before: MarkPiece[];
       after: MarkPiece[];
-      marked: string;
       /** `at`: when it was deleted, put back by its undo (a paste after a
        * cut matches a mark to its block's delete by it). */
       revived?: { on: string; from: string; mark: Mark; at?: string | null };
@@ -356,7 +355,7 @@ interface MarksState {
    * put on `pieces` (the words confirmed in the reader) as the same mark;
    * `lost`: it was deleted (its block's copy). One history entry, with the
    * notice's 復原. */
-  putBackWords: (markId: string, pieces: MarkPiece[], opts: { marked: string; lost?: Mark }) => Promise<MoveResult>;
+  putBackWords: (markId: string, pieces: MarkPiece[], opts?: { lost?: Mark }) => Promise<MoveResult>;
   /** Draws a mark another way: shown at once on the paper and in the notes,
    * saved in the order picked, undone with Ctrl+Z (no toast). A picked
    * colour is remembered. A highlight always has a colour: made one with
@@ -1129,7 +1128,7 @@ export const useMarksStore = create<MarksState>()(
             action.markId,
             undo
               ? { pieces: action.before, ...(r ? { deleteOnto: r.from, deletedAt: r.at } : {}) }
-              : { pieces: action.after, marked: action.marked, ...(r ? { reviveOn: r.on } : {}) },
+              : { pieces: action.after, ...(r ? { reviveOn: r.on } : {}) },
             signal,
           );
           const keep = find(action.markId)?.[1];
@@ -1142,7 +1141,7 @@ export const useMarksStore = create<MarksState>()(
       const putBackWords = async (
         markId: string,
         pieces: MarkPiece[],
-        opts: { marked: string; lost?: Mark },
+        opts: { lost?: Mark } = {},
       ): Promise<MoveResult> => {
         let result: MoveResult = "failed";
         await queueMarkOp(
@@ -1155,7 +1154,7 @@ export const useMarksStore = create<MarksState>()(
             try {
               out = await putPaperWords(
                 markId,
-                { pieces, marked: opts.marked, ...(lost ? { reviveOn: lost.block_id } : {}) },
+                { pieces, ...(lost ? { reviveOn: lost.block_id } : {}) },
                 signal,
               );
             } catch (err) {
@@ -1178,13 +1177,12 @@ export const useMarksStore = create<MarksState>()(
               // What it was just before, as the server had it.
               before: out.prior?.pieces ?? mark.pieces,
               after: pieces,
-              marked: opts.marked,
               ...(lost ? { revived: { on: lost.block_id, from: out.revived_from ?? lost.block_id, mark: lost, at: out.prior?.deleted_at ?? null } } : {}),
             };
             record(action);
             result = "moved";
             movedShown = true;
-            toast(t("notes:refLost.done", "Marked on the paper again"), {
+            toast(t("notes:markRange.done", "Mark range updated"), {
               id: MOVED_TOAST,
               action: { label: t("notes:trMany.undo", "Undo"), onClick: () => undoAction(action) },
             });
@@ -1252,7 +1250,7 @@ export const useMarksStore = create<MarksState>()(
             record(action);
             result = "moved";
             movedShown = true;
-            toast(changed ? t("notes:trMany.moved", "Marked on the new translation") : t("notes:refLost.done", "Marked on the paper again"), {
+            toast(t("notes:markRange.done", "Mark range updated"), {
               id: MOVED_TOAST,
               action: { label: t("notes:trMany.undo", "Undo"), onClick: () => undoAction(action) },
             });

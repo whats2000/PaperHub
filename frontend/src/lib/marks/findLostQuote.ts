@@ -208,10 +208,11 @@ export function guessSpan(quote: string, text: string, ctx: Omit<LostQuote, "quo
   return findLostQuote({ quote, ...ctx }, [{ key: "", text }])?.span ?? null;
 }
 
-/** What the user marked: every live piece's words (put back on other
- * words before: the words its block keeps). */
+/** The words the mark is on now, as its block shows them (board item
+ * tr-replace): moved onto words of a translation, those; else every live
+ * piece's words. */
 export const markedQuote = (m: Pick<Mark, "pieces">) =>
-  m.pieces.find((p) => !p.erased && !p.removed && typeof p.marked === "string")?.marked ??
+  m.pieces.find((p) => !p.erased && !p.removed && !p.lost && p.tr_now)?.tr_now?.quote ??
   m.pieces
     .filter((p) => !p.erased && !p.removed)
     .map((p) => p.quote)

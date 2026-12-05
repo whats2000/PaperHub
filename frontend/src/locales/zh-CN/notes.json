@@ -73,18 +73,12 @@
   "refLost": {
     "notice": "论文上暂时没有这个标记",
     "move": "重新标回论文",
-    "nowLine": "现在标在：「{{words}}」",
-    "done": "已重新标回论文",
     "none": "论文里找不到相近的句子，请在论文上拖曳选字"
   },
   "trMany": {
-    "youMarked": "你当时标的",
-    "nowOn": "现在标在新译文",
     "move": "重新标到新译文",
-    "moveAgain": "改标别的字",
     "cancel": "取消",
     "noTranslation": "无法取得这一段的译文，所以无法把标记标上去。",
-    "moved": "已重新标到新译文",
     "undo": "撤销",
     "notice": "译文已变更，论文上暂时没有这个标记",
     "confirm": "确认",
@@ -97,7 +91,6 @@
     "handleEnd": "标记终点",
     "handleStartText": "从「{{words}}…」开始",
     "handleEndText": "到「…{{words}}」结束，共 {{count}} 字",
-    "nowLine": "新译文：「{{words}}」",
     "undoneGone": "已撤销，但上次标的字已不在新译文里"
   },
   "table": {
@@ -675,5 +668,8 @@
     "red": "红",
     "blockItem": "颜色…",
     "blockTitle": "区块颜色"
+  },
+  "markRange": {
+    "done": "已更新标记范围"
   }
 }

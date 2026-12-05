@@ -521,7 +521,6 @@ export function usePdfMarks({
           if (!placed || placed.missed) return "failed";
           const pieces = placed.placed.map(({ piece, at }) => storedPiece(piece, at));
           return useMarksStore.getState().putBackWords(mark.id, pieces, {
-            marked: quote,
             ...(putBack.lost ? { lost: putBack.lost } : {}),
           });
         },

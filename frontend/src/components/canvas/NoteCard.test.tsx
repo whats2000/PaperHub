@@ -515,7 +515,7 @@ describe("a mark whose translated words are gone", () => {
     expect(useMarkNavStore.getState().card).toBeNull();
   });
 
-  it("a mark moved onto the new translation lists what was marked and what it is on now", async () => {
+  it("a mark moved onto the new translation shows only its block, no old/new notice (tr-replace)", async () => {
     const moved = mark("mk_1", "q1", {
       lang: "繁體中文",
       view: "html",
@@ -523,12 +523,9 @@ describe("a mark whose translated words are gone", () => {
     });
     seed([moved, mark("mk_3", "q3")]);
     const card = await openCard();
-    const notice = within(card).getByTestId("tr-move-notice");
-    expect(notice.dataset.kind).toBe("moved");
-    expect(notice).toHaveTextContent("What you marked");
-    expect(notice).toHaveTextContent("舊的字");
-    expect(within(notice).getByTestId("tr-move-now")).toHaveTextContent("Now on the new translation: 新的字");
-    expect(within(notice).getByRole("button", { name: "Mark other words" })).toBeTruthy();
+    expect(within(card).queryByTestId("tr-move-notice")).toBeNull();
+    expect(within(card).queryByText("What you marked")).toBeNull();
+    expect(within(card).queryByRole("button", { name: "Mark other words" })).toBeNull();
     expect(within(card).queryByTestId("note-card-changed")?.closest<HTMLElement>("[data-state]")?.dataset.state).not.toBe("open");
   });
 

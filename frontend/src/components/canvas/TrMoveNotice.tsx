@@ -6,17 +6,14 @@
  *   mark isn't on the paper for now"), and on its right the one way back,
  *   重新標到新譯文 (under the text when narrow). It folds away with its
  *   height once the mark is on the new words.
- * - `TrNowLine`: the grey line under the words the user marked once it was
- *   put on words of the new translation — those words (the note keeps what
- *   was marked). It unfolds with its height.
- * - `TrMovedNotice`: a moved mark's note card says both, with 改標別的字. */
+ *
+ * Once it is on other words, its block shows those words only, as if it had
+ * been marked there (board item tr-replace): no second line. */
 import { TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { usePresence } from "@/hooks/usePresence";
-import { movedWords } from "@/lib/marks/translationMarks";
 import { cn } from "@/lib/utils";
-import type { Mark } from "@/types/notes";
 
 const FOLD = "grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none";
 
@@ -78,82 +75,6 @@ export function TrChangedNotice({
             ? t("notes:trMany.move", "Mark it on the new translation")
             : t("notes:refLost.move", "Mark it on the paper again")}
         </button>
-      </div>
-    </Fold>
-  );
-}
-
-export function TrNowLine({
-  words,
-  testId,
-  className,
-  kind = "tr",
-}: {
-  words: string | null;
-  testId: string;
-  className?: string;
-  /** Moved off a changed translation ("tr"), or put back from a lost
-   * reference ("paper"). */
-  kind?: "tr" | "paper";
-}) {
-  const { t } = useTranslation();
-  return (
-    <Fold open={words !== null}>
-      <p data-testid={testId} className={cn("mt-0.5 font-sans text-xs text-muted-foreground", className)}>
-        {kind === "tr"
-          ? t("notes:trMany.nowLine", { defaultValue: "New translation: “{{words}}”", words: words ?? "" })
-          : t("notes:refLost.nowLine", { defaultValue: "Now on: “{{words}}”", words: words ?? "" })}
-      </p>
-    </Fold>
-  );
-}
-
-/** The words a mark was made on, as the user marked them. */
-const markedWords = (m: Mark) =>
-  m.pieces
-    .filter((p) => !p.erased && !p.removed)
-    .map((p) => p.quote)
-    .join(" … ");
-
-export function TrMovedNotice({
-  mark,
-  open,
-  onMove,
-  className,
-}: {
-  mark: Mark;
-  open: boolean;
-  /** 改標別的字 (the button it was pressed on). */
-  onMove: (from: HTMLElement) => void;
-  className?: string;
-}) {
-  const { t } = useTranslation();
-  const now = movedWords(mark);
-  return (
-    <Fold open={open && now !== null}>
-      <div data-testid="tr-move-notice" data-kind="moved" className={cn("font-sans text-xs", className)}>
-        <p className="text-muted-foreground">{t("notes:trMany.youMarked", "What you marked")}</p>
-        <p
-          className="mt-0.5 border-l-[3px] border-(--mc) pl-2 font-serif text-[13px] leading-relaxed text-foreground"
-          style={{ ["--mc" as string]: mark.color ? `var(--hl-${mark.color})` : "var(--muted-foreground)" }}
-        >
-          {markedWords(mark)}
-        </p>
-        <p data-testid="tr-move-now" className="mt-1.5 text-muted-foreground">
-          {t("notes:trMany.nowOn", "Now on the new translation")}
-          {": "}
-          <q className="text-foreground [quotes:'「'_'」']">{now}</q>
-        </p>
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            tabIndex={open ? 0 : -1}
-            onClick={(e) => onMove(e.currentTarget)}
-            className="inline-flex items-center rounded-md border border-border bg-background px-2 py-0.5 text-xs text-foreground transition-colors duration-150 hover:bg-accent motion-reduce:transition-none"
-          >
-            {t("notes:trMany.moveAgain", "Mark other words")}
-          </button>
-        </div>
       </div>
     </Fold>
   );

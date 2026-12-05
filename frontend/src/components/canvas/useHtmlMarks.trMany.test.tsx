@@ -184,7 +184,7 @@ describe("重新標到新譯文 in the reader", () => {
     expect(groupEls(doc, "a").length).toBeGreaterThan(0);
     expect(wens(doc).length).toBe(0);
     const [message, opts] = toastFn.mock.calls.at(-1)! as [string, { action: { label: string; onClick: () => void } }];
-    expect(message).toBe("Marked on the new translation");
+    expect(message).toBe("Mark range updated");
     expect(opts.action.label).toBe("Undo");
     await act(async () => {
       opts.action.onClick();

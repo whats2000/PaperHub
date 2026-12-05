@@ -6,7 +6,9 @@ import { Image, ScanText, Sigma, Sparkles, SquareDashed, TextQuote } from "lucid
 import "katex/dist/katex.min.css";
 
 import { renderDisplayMath } from "@/lib/displayMath";
+import { useMarkById } from "@/hooks/useMarkLook";
 import { joinedQuote } from "@/lib/marks/pieces";
+import { movedWords } from "@/lib/marks/translationMarks";
 import { quoteToKatexHtml } from "@/lib/quoteMath";
 
 import { CropImage } from "./CropImage";
@@ -25,7 +27,11 @@ export function PaperQuoteView({ id, props }: ViewProps) {
   // Several pieces: "…" for words skipped between strokes, a paragraph
   // break within one stroke.
   const pieces = markPieces(props);
-  const quote = pieces.length > 1 ? joinedQuote(pieces) || props.quote : props.quote;
+  // Only the words the mark is on now (board item tr-replace): moved onto
+  // other words of a translation, those, as its mark has them.
+  const mark = useMarkById(props.markId);
+  const moved = mark ? movedWords(mark) : null;
+  const quote = moved ?? (pieces.length > 1 ? joinedQuote(pieces) || props.quote : props.quote);
   const quoteHtml = useMemo(() => quoteToKatexHtml(quote), [quote]);
   return (
     <PaperRefFrame

@@ -124,7 +124,7 @@ describe("moveMark (確認 in the reader)", () => {
     expect(await useMarksStore.getState().moveMark("mk_t", NOW)).toBe("moved");
     expect(sent).toEqual([{ now: NOW }]);
     const [message, opts] = toastFn.mock.calls[0]! as [string, { action: { label: string } }];
-    expect([message, opts.action.label]).toEqual(["Marked on the new translation", "Undo"]);
+    expect([message, opts.action.label]).toEqual(["Mark range updated", "Undo"]);
   });
 
   it("the translation just changed (422): nothing saved, no error", async () => {
@@ -214,7 +214,7 @@ describe("moveMark for a deleted mark whose translation did not change", () => {
     resetMarkHistory();
     expect(await useMarksStore.getState().moveMark("mk_ok", NOW, { lost })).toBe("moved");
     expect(bodies[0]).toEqual({ now: { ...NOW, via: "lost" }, revive_on: "b_live" });
-    expect(toastFn.mock.calls.at(-1)![0]).toBe("Marked on the paper again");
+    expect(toastFn.mock.calls.at(-1)![0]).toBe("Mark range updated");
   });
 });
 
@@ -237,10 +237,11 @@ describe("putBackWords (a mark on the paper's own words, its reference lost)", (
     useMarksStore.setState({ marksByPaper: { 3: [] } });
     resetMarkHistory();
     const now = [{ quote: "the agent's pose", chunk_start: 2, chunk_end: 2 }];
-    expect(await useMarksStore.getState().putBackWords("mk_p", now, { marked: "agent pose", lost })).toBe("moved");
-    expect(bodies[0]).toEqual({ pieces: now, marked: "agent pose", revive_on: "b_live" });
+    expect(await useMarksStore.getState().putBackWords("mk_p", now, { lost })).toBe("moved");
+    // Only the chosen words are kept (tr-replace): no `marked`.
+    expect(bodies[0]).toEqual({ pieces: now, revive_on: "b_live" });
     expect(useMarksStore.getState().marksByPaper[3]!.map((m) => [m.id, m.deleted_at])).toEqual([["mk_p", null]]);
-    expect(toastFn.mock.calls.at(-1)![0]).toBe("Marked on the paper again");
+    expect(toastFn.mock.calls.at(-1)![0]).toBe("Mark range updated");
     const opts = toastFn.mock.calls.at(-1)![1] as { action: { onClick: () => void } };
     opts.action.onClick();
     await new Promise((r) => setTimeout(r, 30));

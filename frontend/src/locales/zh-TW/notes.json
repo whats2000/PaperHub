@@ -73,18 +73,12 @@
   "refLost": {
     "notice": "論文上暫時沒有這個標記",
     "move": "重新標回論文",
-    "nowLine": "現在標在：「{{words}}」",
-    "done": "已重新標回論文",
     "none": "論文裡找不到相近的句子，請在論文上拖曳選字"
   },
   "trMany": {
-    "youMarked": "你當時標的",
-    "nowOn": "現在標在新譯文",
     "move": "重新標到新譯文",
-    "moveAgain": "改標別的字",
     "cancel": "取消",
     "noTranslation": "無法取得這一段的譯文，所以無法把標記標上去。",
-    "moved": "已重新標到新譯文",
     "undo": "復原",
     "notice": "譯文已變更，論文上暫時沒有這個標記",
     "confirm": "確認",
@@ -97,7 +91,6 @@
     "handleEnd": "標記終點",
     "handleStartText": "從「{{words}}…」開始",
     "handleEndText": "到「…{{words}}」結束，共 {{count}} 字",
-    "nowLine": "新譯文：「{{words}}」",
     "undoneGone": "已復原，但上次標的字已不在新譯文裡"
   },
   "table": {
@@ -675,5 +668,8 @@
     "red": "紅",
     "blockItem": "顏色…",
     "blockTitle": "區塊顏色"
+  },
+  "markRange": {
+    "done": "已更新標記範圍"
   }
 }

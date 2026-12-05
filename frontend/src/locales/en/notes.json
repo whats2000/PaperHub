@@ -73,18 +73,12 @@
   "refLost": {
     "notice": "This mark isn't on the paper for now",
     "move": "Mark it on the paper again",
-    "nowLine": "Now on: “{{words}}”",
-    "done": "Marked on the paper again",
     "none": "No similar sentence found in the paper; drag across the paper to choose the words"
   },
   "trMany": {
-    "youMarked": "What you marked",
-    "nowOn": "Now on the new translation",
     "move": "Mark it on the new translation",
-    "moveAgain": "Mark other words",
     "cancel": "Cancel",
     "noTranslation": "This paragraph's translation isn't available, so the mark can't be put on it.",
-    "moved": "Marked on the new translation",
     "undo": "Undo",
     "notice": "The translation has changed; this mark isn't on the paper for now",
     "confirm": "Confirm",
@@ -97,7 +91,6 @@
     "handleEnd": "End of the mark",
     "handleStartText": "Starts at “{{words}}…”",
     "handleEndText": "Ends at “…{{words}}”, {{count}} characters",
-    "nowLine": "New translation: “{{words}}”",
     "undoneGone": "Undone, but the words it was on last time are no longer in the new translation"
   },
   "table": {
@@ -675,5 +668,8 @@
     "red": "Red",
     "blockItem": "Colours…",
     "blockTitle": "Block colour"
+  },
+  "markRange": {
+    "done": "Mark range updated"
   }
 }
