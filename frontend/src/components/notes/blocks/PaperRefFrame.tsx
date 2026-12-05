@@ -14,7 +14,7 @@
  * is on now (board item tr-replace): no second line. */
 import { forwardRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { FileText, Languages, Quote, Unlink } from "lucide-react";
+import { FileText, Languages, MoveHorizontal, Quote, Unlink } from "lucide-react";
 
 import { MarkStylePill } from "@/components/canvas/MarkStylePill";
 import { TrChangedNotice } from "@/components/canvas/TrMoveNotice";
@@ -114,6 +114,8 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
     if (paperId === null || !props.markId) return;
     void openMarkInReader(props.markId, { paperId, move: from, ...(lostMark ? { lost: lostMark } : {}) });
   };
+  // Any text mark on the paper, from the notes pane (a lost one has its own way back).
+  const editRange = !card && !lost && restylable;
   const several = pieces.length > 1;
   // Before the number of pieces, in what comes before it (it never starts
   // a line). The margins are the row's gap, on this side of the dot.
@@ -188,12 +190,16 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
         {/* [user, 2026-11-21] Hover: the other form of the same mark. It
             fades in on hover or keyboard focus and keeps its own room at
             the end of the first line, so it never covers words. */}
-        {turnIntoCite && props.kind === "text" && props.markId && (
+        {props.kind === "text" && props.markId && (turnIntoCite || editRange) && (
           <span
             data-head-act=""
             className="order-3 ml-auto flex rounded opacity-0 transition-opacity duration-150 group-hover/ref:opacity-100 has-[:focus-visible]:opacity-100 motion-reduce:transition-none"
           >
-            <CiteButton onClick={() => turnIntoCite(blockId, props.markId)} />
+            {turnIntoCite && <CiteButton onClick={() => turnIntoCite(blockId, props.markId)} />}
+            {/* Board item tr-replace: back at the notes, the range is edited
+                on the paper with the same strip as the knobs there. The
+                note card has the knobs on the paper instead. */}
+            {editRange && <EditRangeButton onClick={startMove} />}
           </span>
         )}
       </div>
@@ -426,6 +432,23 @@ function CiteButton({ onClick }: { onClick: () => void }) {
     >
       <Quote className="size-3" aria-hidden />
       {t("notes:ref.toCiteShort", "Inline citation")}
+    </button>
+  );
+}
+
+/** Edit the mark's range on the paper (board item tr-replace). */
+function EditRangeButton({ onClick }: { onClick: (from: HTMLElement) => void }) {
+  const { t } = useTranslation();
+  return (
+    <button
+      type="button"
+      data-ref-action="range"
+      title={t("notes:markRange.editTitle", "Drag either end on the paper to change this mark's words")}
+      onClick={(e) => onClick(e.currentTarget)}
+      className="inline-flex items-center gap-0.5 rounded px-1 whitespace-nowrap text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground motion-reduce:transition-none"
+    >
+      <MoveHorizontal className="size-3" aria-hidden />
+      {t("notes:markRange.edit", "Edit range")}
     </button>
   );
 }

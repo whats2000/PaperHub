@@ -671,6 +671,8 @@
     "group": "Edit the mark's range",
     "found": "The closest place found; compare them, then confirm",
     "then": "Words marked then",
-    "now": "Words chosen now"
+    "now": "Words chosen now",
+    "edit": "Edit range",
+    "editTitle": "Drag either end on the paper to change this mark's words"
   }
 }

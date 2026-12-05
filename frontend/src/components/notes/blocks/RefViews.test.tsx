@@ -304,6 +304,45 @@ describe("Turn into inline citation, shown on hover", () => {
   });
 });
 
+describe("Edit range on hover in the notes pane (board item tr-replace)", () => {
+  const mk = { id: "mk_1", paper_content_id: 3, block_id: "b1", kind: "text", style: "highlight", color: "green", view: "html",
+    pieces: [{ quote: "q" }], lang: null, source_ref: null, section_key: null, status: "ok", created_at: "", deleted_at: null, note_id: 1 } as unknown as Mark;
+  afterEach(() => {
+    useMarksStore.setState({ marksByPaper: {} });
+    useTrManyStore.setState({ move: null, done: null });
+  });
+  const view = (card: { markId: string; onJump: () => void } | null) =>
+    render(
+      <NoteEditorContext.Provider value={{ noteId: 1, paperContentId: 3, paperTitle: "Duo", card, turnIntoCite: vi.fn() }}>
+        <PaperQuoteView id="b1" props={props({ kind: "text", quote: "q" })} />
+      </NoteEditorContext.Provider>,
+    );
+
+  it("sits beside Inline citation, quiet until hover; a click edits the range on the paper, from this button", async () => {
+    useMarksStore.setState({ marksByPaper: { 3: [mk] } });
+    view(null);
+    const button = screen.getByRole("button", { name: "Edit range" });
+    const act0 = button.closest("[data-head-act]")!;
+    expect([...act0.classList]).toEqual(expect.arrayContaining(["opacity-0", "group-hover/ref:opacity-100"]));
+    await act(async () => {
+      fireEvent.click(button);
+      await Promise.resolve();
+    });
+    expect(useTrManyStore.getState().move).toMatchObject({ paperId: 3, markId: "mk_1" });
+    expect(useTrManyStore.getState().move!.from).toBe(button);
+  });
+
+  it("not in the note card (its knobs are on the paper), and not on a lost reference (its own button)", () => {
+    useMarksStore.setState({ marksByPaper: { 3: [mk] } });
+    view({ markId: "mk_1", onJump: vi.fn() });
+    expect(screen.queryByRole("button", { name: "Edit range" })).toBeNull();
+    cleanup();
+    useMarksStore.setState({ marksByPaper: { 3: [] } });
+    view(null);
+    expect(screen.queryByRole("button", { name: "Edit range" })).toBeNull();
+  });
+});
+
 describe("the quote caption", () => {
   const pieces = JSON.stringify([{ quote: "a" }, { quote: "b" }]);
 

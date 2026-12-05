@@ -352,11 +352,15 @@ describe("the pill on a reference block", () => {
       </NoteEditorContext.Provider>,
     );
 
+  /** The tag line without its hover actions (Edit range, Inline citation). */
+  const headText = (row: Element) =>
+    [...row.childNodes].filter((n) => !(n instanceof Element && n.hasAttribute("data-head-act"))).map((n) => n.textContent).join("");
+
   it("stands where the colour's name was, and the block follows its mark, not its own props", () => {
     seed(mark({ color: "blue", style: "bar" }));
     inNote(<PaperQuoteView id="q1" props={props()} />);
     const ref = screen.getByTestId("paper-ref-q1");
-    expect(ref.firstElementChild!.textContent).toBe("From the paper · Methods we reuse · §2");
+    expect(headText(ref.firstElementChild!)).toBe("From the paper · Methods we reuse · §2");
     expect([ref.dataset.style, ref.dataset.color]).toEqual(["bar", "blue"]);
     click(pill());
     fireEvent.click(screen.getByRole("button", { name: "Colour: Key result" }));
@@ -372,12 +376,12 @@ describe("the pill on a reference block", () => {
     expect(what.contains(pill())).toBe(true);
     expect(what.textContent).toBe("From the paper · Key result");
     expect(row.querySelector("[data-head-where]")!.textContent).toBe(" · §2");
-    expect(row.textContent).toBe("From the paper · Key result · §2");
+    expect(headText(row)).toBe("From the paper · Key result · §2");
   });
 
   it("has no dot after it with no section or page", () => {
     inNote(<PaperQuoteView id="q1" props={props({ source: "{}" })} />);
-    expect(screen.getByTestId("paper-ref-q1").firstElementChild!.textContent).toBe("From the paper · Key result");
+    expect(headText(screen.getByTestId("paper-ref-q1").firstElementChild!)).toBe("From the paper · Key result");
   });
 
   it("a figure's block has it too", () => {
