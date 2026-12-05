@@ -292,6 +292,13 @@ def _validate(kind: str, view: str, pieces: list[dict[str, Any]]) -> None:
         raise MarkInputError("a mark needs at least one piece")
 
 
+def _now_quote(first: dict[str, Any]) -> str | None:
+    now = first.get("tr_now")
+    if isinstance(now, dict) and isinstance(now.get("quote"), str) and now["quote"].strip():
+        return str(now["quote"])
+    return None
+
+
 def block_props(m: dict[str, Any]) -> dict[str, Any]:
     live = live_pieces(m["pieces"])
     first = live[0] if live else {}
@@ -302,9 +309,10 @@ def block_props(m: dict[str, Any]) -> dict[str, Any]:
         source["section"] = m["section_key"]
     props: dict[str, Any] = {
         "markId": m["id"], "color": m["color"], "kind": m["kind"],
-        # Put back on other words from a lost reference: the note still
-        # says what was marked (``marked``); the pieces say where it is now.
-        "quote": first.get("marked") or joined_quote(live),
+        # Only the words the mark is on now (board item tr-replace): moved
+        # onto words of a new translation, those (``tr_now``); else its
+        # pieces. A changed range looks as if it was marked that way.
+        "quote": _now_quote(first) or joined_quote(live),
         "pieces": live, "source": source,
     }
     if m.get("style"):

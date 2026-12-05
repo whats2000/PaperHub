@@ -63,7 +63,7 @@ async def _block(conn, m):
     return lm, b
 
 
-async def test_moving_it_onto_new_words_makes_it_ok_and_keeps_the_quote(conn, tmp_path):
+async def test_moving_it_onto_new_words_makes_it_ok_and_its_block_shows_them(conn, tmp_path):
     m = await _changed_mark(conn, tmp_path)
     out = await retarget_mark(conn, m["id"], NOW)
     assert out["status"] == "ok"
@@ -72,8 +72,8 @@ async def test_moving_it_onto_new_words_makes_it_ok_and_keeps_the_quote(conn, tm
     assert p["tr_now"] == {**NOW, "hash": "h2"}
     lm, b = await _block(conn, m)
     assert lm["status"] == "ok" and "translationChanged" not in b.props
-    # The note keeps what the user marked.
-    assert b.props["quote"] == "貓坐著"
+    # The block shows only the words the mark is on now (board item tr-replace).
+    assert b.props["quote"] == "那隻貓"
 
 
 async def test_back_onto_the_original_is_changed_again(conn, tmp_path):
@@ -84,6 +84,7 @@ async def test_back_onto_the_original_is_changed_again(conn, tmp_path):
     assert "tr_now" not in out["pieces"][0]
     lm, b = await _block(conn, m)
     assert b.props["translationChanged"] is True
+    assert b.props["quote"] == "貓坐著"
 
 
 async def test_words_not_in_the_translation_are_refused(conn, tmp_path):

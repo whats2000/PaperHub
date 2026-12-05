@@ -21,7 +21,7 @@ async def _deleted_with_a_live_block(conn):
     return m, saved.note_id, res.applied[0]
 
 
-async def test_a_deleted_mark_comes_back_on_other_words_and_its_block_keeps_what_was_marked(conn):
+async def test_a_deleted_mark_comes_back_on_other_words_and_its_block_shows_them(conn):
     m, note_id, live = await _deleted_with_a_live_block(conn)
     new = [_piece("hello there", 40)]
     out = await reanchor_mark(conn, m["id"], new, marked="hello world", revive_on=live)
@@ -29,7 +29,8 @@ async def test_a_deleted_mark_comes_back_on_other_words_and_its_block_keeps_what
     assert out["pieces"][0]["quote"] == "hello there"
     assert out["pieces"][0]["via"] == "lost" and out["pieces"][0]["marked"] == "hello world"
     [b] = [b for b in await list_blocks(conn, note_id) if b.id == live]
-    assert b.props["quote"] == "hello world"
+    # Only the words it is on now (board item tr-replace).
+    assert b.props["quote"] == "hello there"
     # Undo: its old words, deleted again on its old block id; no block touched.
     blocks = [x.id for x in await list_blocks(conn, note_id)]
     back = await reanchor_mark(conn, m["id"], m["pieces"], delete_onto=m["block_id"])
