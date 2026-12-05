@@ -146,6 +146,7 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
     under,
     ignore: (n) => holder.contains(n),
     style: o.mark.style ?? "highlight",
+    markId: o.mark.id,
     color: o.color,
     handle: o.handle,
     labels: o.labels.picker,

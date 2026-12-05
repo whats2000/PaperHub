@@ -225,7 +225,7 @@ describe("the handles follow the words when the page moves (user bug: they staye
 });
 
 describe("only the knob takes the pointer (board item tr-replace: no accidental drags)", () => {
-  function setup(o: { quiet?: boolean; onGrab?: () => void } = {}) {
+  function setup(o: { quiet?: boolean; onGrab?: () => void; markId?: string } = {}) {
     const p = document.createElement("p");
     p.textContent = TEXT;
     const layer = document.createElement("div");
@@ -297,6 +297,19 @@ describe("only the knob takes the pointer (board item tr-replace: no accidental 
     expect(hs.hasAttribute("data-quiet")).toBe(false);
     expect(layer.querySelector(".ph-rt-pre")).not.toBeNull();
     picker.destroy();
+  });
+
+  it("while its range is edited the mark as drawn is hidden (one look: only the chosen words); quiet it stays", () => {
+    const drawn = document.createElement("div");
+    drawn.dataset.mark = "mk_x";
+    document.body.appendChild(drawn);
+    onTestFinished(() => drawn.remove());
+    const { picker } = setup({ quiet: true, markId: "mk_x" });
+    expect(getComputedStyle(drawn).visibility).not.toBe("hidden");
+    picker.wake();
+    expect(getComputedStyle(drawn).visibility).toBe("hidden");
+    picker.destroy();
+    expect(getComputedStyle(drawn).visibility).not.toBe("hidden");
   });
 
   it("hidden while the user types (setHidden), back on (setHidden(false))", () => {

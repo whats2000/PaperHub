@@ -375,6 +375,7 @@ export function TranslationCard({
       layer: handles,
       under,
       style: m.mark.style ?? "highlight",
+      markId: m.mark.id,
       color: m.color,
       handle: m.handle,
       labels: m.labels.picker,

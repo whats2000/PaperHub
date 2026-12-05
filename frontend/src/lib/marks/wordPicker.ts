@@ -413,6 +413,10 @@ export interface PickerOptions {
   /** A knob was really dragged (past 4px) or moved by a key: the edit
    * starts (the caller wakes it and opens the strip). */
   onGrab?: () => void;
+  /** The mark whose range this is: while woken, the mark as the page draws
+   * it (`data-mark` / `data-card-mark`) is hidden, only the chosen words
+   * show (one look). */
+  markId?: string;
 }
 
 export interface Picker {
@@ -470,6 +474,17 @@ export function attachPicker(o: PickerOptions): Picker {
   let gone = false;
   let quiet = o.quiet === true;
   let hidden = false;
+  // The mark as drawn, hidden while its range is edited.
+  const veil = o.markId ? el(doc, "style") : null;
+  const id = (o.markId ?? "").replace(/["\\]/g, "\\$&");
+  const setVeil = (on: boolean) => {
+    if (!veil) return;
+    if (on && !veil.isConnected) {
+      veil.textContent = `[data-mark="${id}"], [data-card-mark="${id}"] { visibility: hidden !important; }`;
+      (doc.head ?? doc.documentElement).appendChild(veil);
+    } else if (!on) veil.remove();
+  };
+  setVeil(!quiet);
 
   const box = () => layer.getBoundingClientRect();
   const lines = (s: Span): DOMRect[] => {
@@ -732,6 +747,7 @@ export function attachPicker(o: PickerOptions): Picker {
     wake: () => {
       if (!quiet || gone) return;
       quiet = false;
+      setVeil(true);
       o.text()?.classList.add("ph-rt-text");
       redraw();
     },
@@ -743,6 +759,7 @@ export function attachPicker(o: PickerOptions): Picker {
     destroy: () => {
       if (gone) return;
       gone = true;
+      setVeil(false);
       cleanups.forEach((f) => f());
       o.text()?.classList.remove("ph-rt-text");
       t0?.classList.remove("ph-rt-text");

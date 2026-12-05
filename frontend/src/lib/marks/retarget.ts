@@ -218,6 +218,7 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
       under,
       ignore: (n) => strip.el.contains(n),
       style: o.mark.style ?? "highlight",
+      markId: o.mark.id,
       color: o.color,
       handle: o.handle,
       labels: o.labels.picker,
