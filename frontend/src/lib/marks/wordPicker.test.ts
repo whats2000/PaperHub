@@ -331,6 +331,23 @@ describe("only the knob takes the pointer (board item tr-replace: no accidental 
     expect(shown()).toBe(false);
   });
 
+  it("while its knobs show, the mark drops its hover ring (the tint says which words); back when hidden or gone", () => {
+    const drawn = document.createElement("div");
+    drawn.dataset.mark = "mk_r";
+    drawn.style.boxShadow = "0 0 0 1px #888";
+    document.body.appendChild(drawn);
+    onTestFinished(() => drawn.remove());
+    const { picker } = setup({ quiet: true, markId: "mk_r" });
+    expect(getComputedStyle(drawn).boxShadow).toBe("none");
+    picker.setHidden(true);
+    expect(getComputedStyle(drawn).boxShadow).not.toBe("none");
+    picker.setHidden(false);
+    picker.wake();
+    expect(getComputedStyle(drawn).boxShadow).toBe("none");
+    picker.destroy();
+    expect(getComputedStyle(drawn).boxShadow).not.toBe("none");
+  });
+
   it("the knobs are teardrops whose point meets the line, with no ring", () => {
     setup().picker.destroy();
     const css = document.getElementById("ph-rt-style")!.textContent;

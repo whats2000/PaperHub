@@ -499,6 +499,16 @@ export function attachPicker(o: PickerOptions): Picker {
     } else if (!on) veil.remove();
   };
   setVeil(!quiet);
+  // While the knobs show, the mark's hover ring is off: the tint says
+  // which words, a frame round each line would only crowd them.
+  const calm = o.markId ? el(doc, "style") : null;
+  const setCalm = (on: boolean) => {
+    if (!calm) return;
+    if (on && !calm.isConnected) {
+      calm.textContent = `[data-mark="${id}"], [data-card-mark="${id}"] { box-shadow: none !important; }`;
+      (doc.head ?? doc.documentElement).appendChild(calm);
+    } else if (!on) calm.remove();
+  };
 
   const box = () => layer.getBoundingClientRect();
   const lines = (s: Span): DOMRect[] => {
@@ -521,6 +531,7 @@ export function attachPicker(o: PickerOptions): Picker {
       else h.removeAttribute("data-quiet");
     }
     hs.tabIndex = he.tabIndex = on ? 0 : -1;
+    setCalm(on);
     // Hidden: the tint fades with the knobs, its rectangles kept till then.
     if (on) {
       tints.replaceChildren(
@@ -793,6 +804,7 @@ export function attachPicker(o: PickerOptions): Picker {
       if (gone) return;
       gone = true;
       setVeil(false);
+      setCalm(false);
       cleanups.forEach((f) => f());
       o.text()?.classList.remove("ph-rt-text");
       t0?.classList.remove("ph-rt-text");
