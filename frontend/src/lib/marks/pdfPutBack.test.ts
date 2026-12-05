@@ -60,7 +60,7 @@ describe("startPdfPutBack", () => {
     const el = page("They saw empathy as selfless care and assistance to others.");
     const onCommit = vi.fn(() => Promise.resolve("moved" as const));
     const onEnd = vi.fn();
-    handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, compare: true, onCommit, onEnd });
+    handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", labels: LABELS, compare: true, onCommit, onEnd });
     expect(handle.words()).toBe("empathy as selfless care");
     expect(el.querySelector(".ph-rt-pdf .ph-rt")).not.toBeNull();
     expect(document.querySelectorAll(".ph-rt-hd[data-on]").length).toBe(2);
@@ -71,11 +71,24 @@ describe("startPdfPutBack", () => {
     expect(onEnd).toHaveBeenCalledWith("commit");
   });
 
+  it("the knobs keep the paper's colours in the dark theme: the PDF page stays white", () => {
+    document.documentElement.classList.add("dark");
+    try {
+      const el = page("They saw empathy as selfless care and assistance to others.");
+      handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", labels: LABELS, compare: false, onCommit: vi.fn(), onEnd: vi.fn() });
+      const layer = el.querySelector<HTMLElement>(".ph-rt-hd")!.parentElement!;
+      expect(layer.style.getPropertyValue("--rt-hd")).toBe("#2f6be0");
+      expect(layer.style.getPropertyValue("--rt-hd-ring")).toBe("#ffffff");
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
+  });
+
   it("nothing close: no guess, the strip asks for a drag, 確認 waits; Esc changes nothing", () => {
     const el = page("Keywords: long term care facility; nursing assistant.");
     const onCommit = vi.fn(() => Promise.resolve("moved" as const));
     const onEnd = vi.fn();
-    handle = startPdfPutBack({ page: el, mark: { ...MARK, pieces: [{ quote: "完全不相干的一句話" }] }, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, compare: true, onCommit, onEnd });
+    handle = startPdfPutBack({ page: el, mark: { ...MARK, pieces: [{ quote: "完全不相干的一句話" }] }, color: "#33f", labels: LABELS, compare: true, onCommit, onEnd });
     expect(handle.words()).toBe("");
     expect(document.querySelector(".ph-rt-tip")!.textContent).toBe(LABELS.strip.none);
     expect(button("確認").disabled).toBe(true);
@@ -89,7 +102,7 @@ describe("startPdfPutBack when the mark changed elsewhere", () => {
   it("確認 answered `gone` ends it as cancelled, with nothing said", async () => {
     const el = page("They saw empathy as selfless care and assistance to others.");
     const onEnd = vi.fn();
-    handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, compare: true, onCommit: () => Promise.resolve("gone"), onEnd });
+    handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", labels: LABELS, compare: true, onCommit: () => Promise.resolve("gone"), onEnd });
     button("確認").click();
     await new Promise((r) => setTimeout(r, 0));
     expect(onEnd).toHaveBeenCalledWith("cancel");
@@ -124,7 +137,7 @@ describe("the strip and the guess stay in view while the pages above settle", ()
         const s = document.querySelector(".ph-rt-bar")!.getBoundingClientRect();
         return s.top >= 0 && s.bottom <= 600;
       };
-      handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", handle: { color: "#00f", ring: "#fff" }, labels: LABELS, compare: true, onCommit: vi.fn(), onEnd: vi.fn() });
+      handle = startPdfPutBack({ page: el, mark: MARK, color: "#33f", labels: LABELS, compare: true, onCommit: vi.fn(), onEnd: vi.fn() });
       await vi.advanceTimersByTimeAsync(1500);
       expect(inView()).toBe(true);
       at.y += 3000;

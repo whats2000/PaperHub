@@ -16,12 +16,15 @@ import { verticalScroller } from "@/lib/scrollWithin";
 import type { MoveResult } from "@/store/marks";
 import type { Mark } from "@/types/notes";
 
+/** The knobs on a PDF page: the page stays white paper in either theme,
+ * so they keep the light reader's blue with a white ring. */
+const PAPER_HANDLE = { color: "#2f6be0", ring: "#ffffff" };
+
 export interface PdfPutBackOptions {
   /** The page holding (or closest to) its words, its text layer drawn. */
   page: HTMLElement;
   mark: Mark;
   color: string;
-  handle: { color: string; ring: string };
   labels: { strip: StripLabels; picker: PickerLabels };
   /** 確認: the chosen words as a range of the page's text layer. */
   /** `gone`: the mark or its block changed elsewhere: it ends as if
@@ -187,7 +190,7 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
     style: o.mark.style ?? "highlight",
     markId: o.mark.id,
     color: o.color,
-    handle: o.handle,
+    handle: PAPER_HANDLE,
     labels: o.labels.picker,
     onEnter: () => void commit(),
     quiet,

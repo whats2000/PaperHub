@@ -542,7 +542,6 @@ export function usePdfMarks({
     const own = typeof wanted === "number" ? root.querySelector<HTMLElement>(`[data-page-number="${wanted + 1}"]`) : null;
     // Quiet: the mark was just clicked, it is on screen.
     if (own && !putBack.quiet) scrollWithin(own, { block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
-    const dark = document.documentElement.classList.contains("dark");
     const timer = setInterval(() => {
       const page = pageNow();
       if (!page && (searching || tries++ < REVEAL_WAIT_MS / REVEAL_EVERY_MS) && searched !== null) return;
@@ -556,7 +555,6 @@ export function usePdfMarks({
         page,
         mark,
         color: mark.color ? `var(--hl-${mark.color})` : "var(--muted-foreground)",
-        handle: { color: dark ? "oklch(0.72 0.14 255)" : "oklch(0.55 0.19 255)", ring: "var(--secondary)" },
         labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
         compare: wordsLost(mark, putBack.lost),
         quiet,
