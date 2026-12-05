@@ -334,6 +334,13 @@ function boxOf(range: Range): SelectionBox {
   return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
 }
 
+/** A mark's words are being chosen on this paper (not only a clicked
+ * mark's quiet knobs): the page's own selection waits. */
+function editing(paperId: number | null): boolean {
+  const m = useTrManyStore.getState().move;
+  return !!m && m.paperId === paperId && !m.quiet;
+}
+
 export function useHtmlMarks({
   paperId,
   doc,
@@ -397,7 +404,14 @@ export function useHtmlMarks({
           return;
         }
         handleRef.current?.flash(markId, false);
-        if (pid !== null) activateMark(pid, markId);
+        if (pid === null) return;
+        activateMark(pid, markId);
+        // Board item tr-replace: a clicked text mark shows faint knobs at
+        // its ends, the moment its range may need fixing.
+        const m = latest.current.marks.find((x) => x.id === markId);
+        if (m && m.kind === "text" && !wordsLost(m) && !editing(pid)) {
+          useTrManyStore.getState().requestMove(pid, markId, null, null, null, { quiet: true });
+        }
       },
       // A mark on a translation not on screen: translation turns on to show
       // it. On the original it is there: as a click on it.
@@ -640,7 +654,7 @@ export function useHtmlMarks({
         const range = sel && !sel.isCollapsed && sel.rangeCount ? sel.getRangeAt(0) : null;
         const penNow = latest.current.pen;
         // Moving a mark onto the new translation: a selection picks words.
-        if (useTrManyStore.getState().move?.paperId === paperId) return;
+        if (editing(paperId)) return;
         // The highlighter marks what the pointer drags; a keyboard
         // selection waits for the pen to go off.
         if (penNow && keyboard) return;
@@ -793,7 +807,7 @@ export function useHtmlMarks({
     const frame = (doc.defaultView?.frameElement as HTMLIFrameElement | null) ?? null;
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0 || !e.isPrimary || latest.current.pen) return;
-      if (useTrManyStore.getState().move?.paperId === paperId) return;
+      if (editing(paperId)) return;
       const target = e.target as Element | null;
       const sel = doc.getSelection();
       const range = sel && !sel.isCollapsed && sel.rangeCount ? sel.getRangeAt(0) : null;
@@ -891,13 +905,27 @@ export function useHtmlMarks({
     return () => doc.removeEventListener("click", onClick, true);
   }, [doc, paperId, pen]);
 
-  // ---- putting a changed mark on the new translation ----------------
-  const move = useTrManyStore((s) => (s.move && s.move.paperId === paperId ? s.move : null));
+  // ---- editing a mark's range (a changed one, or a clicked one's knobs) ----
+  const moveN = useTrManyStore((s) => (s.move && s.move.paperId === paperId ? s.move.n : null));
   useEffect(() => {
-    if (!move || !doc?.body || !onScreen || paperId === null) return;
+    const move = useTrManyStore.getState().move;
+    if (!move || move.n !== moveN || !doc?.body || !onScreen || paperId === null) return;
     const { markId, n, lost } = move;
     const t = tRef.current;
     const finish = () => useTrManyStore.getState().endMove(n);
+    // Quiet (a clicked mark's knobs): until a knob is dragged.
+    const quiet = move.quiet
+      ? {
+          onWake: () => {
+            const card = useMarkNavStore.getState().card;
+            useTrManyStore.getState().wakeMove(n, card?.paperId === paperId && card.markId === markId);
+          },
+        }
+      : undefined;
+    const fromCard = () => {
+      const m = useTrManyStore.getState().move;
+      return m?.n === n && m.fromCard;
+    };
     // A deleted mark: as its quote block keeps it, found by its own words.
     const mark = latest.current.marks.find((m) => m.id === markId) ?? lost ?? undefined;
     const source =
@@ -915,22 +943,52 @@ export function useHtmlMarks({
       };
     };
     const onEnd = (how: "commit" | "cancel") => {
+      // From the note card: it comes back as it was (NoteCard). Quiet
+      // knobs that showed nothing: nothing to give back.
+      const card = fromCard();
+      const quietNow = useTrManyStore.getState().move?.n === n && useTrManyStore.getState().move?.quiet === true;
       finish();
+      if (quietNow) return;
       if (how === "commit") {
-        useMarkNavStore.getState().closeCard();
+        if (!card) useMarkNavStore.getState().closeCard();
         useTrManyStore.getState().markDone(markId);
-      } else if (!focusBack(move)) doc.defaultView?.focus();
+      } else if (!card && !focusBack(move)) doc.defaultView?.focus();
     };
+    let ctl: { cancel: () => void; setHidden?: (h: boolean) => void } | null = null;
+    // Quiet: it ends with the card it came with, a press elsewhere on the
+    // page, and the knobs step aside while the user types in the card.
+    const offs: (() => void)[] = [];
+    if (move.quiet) {
+      const hadCard = useMarkNavStore.getState().card?.markId === markId;
+      const stillQuiet = () => useTrManyStore.getState().move?.n === n && useTrManyStore.getState().move?.quiet === true;
+      const stop = () => {
+        if (!stillQuiet()) return;
+        ctl?.cancel();
+        finish();
+      };
+      offs.push(
+        useMarkNavStore.subscribe((s) => {
+          if (hadCard && s.card?.markId !== markId) stop();
+        }),
+        useTrManyStore.subscribe((s, prev) => {
+          if (s.typing !== prev.typing && stillQuiet()) ctl?.setHidden?.(true);
+        }),
+      );
+      const onDown = (e: PointerEvent) => {
+        if (!(e.target as Element | null)?.closest?.(".ph-rt-hd")) stop();
+      };
+      doc.addEventListener("pointerdown", onDown, true);
+      offs.push(() => doc.removeEventListener("pointerdown", onDown, true));
+    }
     if (mark && !lang) {
       // A mark on the paper's own words whose reference was lost: put back
       // where its words are now (ref-lost), found without holding the page.
       let stopped = false;
-      let ctl: { cancel: () => void } | null = null;
       void ownPlace(doc, mark, latest.current.chunks, () => stopped).then((place) => {
         if (stopped) return;
         if (!place) {
           finish();
-          focusBack(move);
+          if (!move.quiet) focusBack(move);
           return;
         }
         const { para, span } = place;
@@ -940,6 +998,7 @@ export function useHtmlMarks({
           ...looks(mark),
           labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
           compare: wordsLost(mark, lost),
+          quiet,
           onPaper: true,
           guess: () => span,
           // Scrolled to (and kept in view) by startRetarget.
@@ -956,6 +1015,7 @@ export function useHtmlMarks({
       });
       return () => {
         stopped = true;
+        offs.forEach((f) => f());
         ctl?.cancel();
         finish();
       };
@@ -963,8 +1023,10 @@ export function useHtmlMarks({
     const unavailable = () =>
       toast.message(t("trMany.noTranslation", "This paragraph's translation isn't available, so the mark can't be put on it."));
     if (!mark || !lang || !source) {
-      unavailable();
+      offs.forEach((f) => f());
       finish();
+      if (move.quiet) return;
+      unavailable();
       focusBack(move);
       return;
     }
@@ -1024,22 +1086,24 @@ export function useHtmlMarks({
         return false;
       }
     };
-    const ctl = startRetarget(doc, {
+    ctl = startRetarget(doc, {
       source,
       mark,
       ...looks(mark),
       labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
       compare: wordsLost(mark, lost),
+      quiet,
       open,
       refresh,
       onCommit: (now) => useMarksStore.getState().moveMark(markId, now, lost ? { lost } : {}),
       onEnd,
     });
     return () => {
-      ctl.cancel();
+      offs.forEach((f) => f());
+      ctl?.cancel();
       finish();
     };
-  }, [move, doc, onScreen, paperId]);
+  }, [moveN, doc, onScreen, paperId]);
   // The 復原 of a move belongs to the marks it changed: another paper drops it.
   useEffect(() => () => dismissMovedNotice(), [paperId]);
 

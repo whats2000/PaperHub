@@ -353,3 +353,55 @@ describe("the strip and the guess stay in view while the page above them loads",
     }
   });
 });
+
+describe("a clicked mark's quiet knobs (board item tr-replace)", () => {
+  const ok: Mark = { ...mark, status: "ok", pieces: [{ quote: "但長的上下文仍然重要。" }] };
+
+  it("only faint knobs: no strip, no Esc of its own, until a knob is dragged; then the same strip, onWake once", async () => {
+    const doc = makeDoc();
+    const onWake = vi.fn();
+    const opts = await start(doc, { mark: ok, compare: false, quiet: { onWake } });
+    await settle(30);
+    expect(strip(doc)).toBeNull();
+    const knobs = doc.querySelectorAll<HTMLElement>(".ph-rt-hd[data-on]");
+    expect(knobs.length).toBe(2);
+    expect(knobs[0]!.hasAttribute("data-quiet")).toBe(true);
+    // Esc is the page's (it closes the note card), not this.
+    doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(opts.onEnd).not.toHaveBeenCalled();
+    // A real drag of the end knob: the edit starts where the user is.
+    const he = knobs[1]!;
+    he.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 210, clientY: 130, bubbles: true }));
+    he.dispatchEvent(new PointerEvent("pointermove", { clientX: 230, clientY: 130, bubbles: true }));
+    he.dispatchEvent(new PointerEvent("pointermove", { clientX: 240, clientY: 130, bubbles: true }));
+    expect(onWake).toHaveBeenCalledTimes(1);
+    expect(strip(doc)).not.toBeNull();
+    expect(strip(doc)!.querySelector(".ph-rt-cmp")).toBeNull();
+    expect(he.hasAttribute("data-quiet")).toBe(false);
+    doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(opts.onEnd).toHaveBeenCalledWith("cancel");
+  });
+
+  it("steps aside while the user types (setHidden) and comes back when the pointer nears an end", async () => {
+    const doc = makeDoc();
+    await start(doc, { mark: ok, compare: false, quiet: { onWake: vi.fn() } });
+    await settle(30);
+    handle!.setHidden(true);
+    expect(doc.querySelectorAll(".ph-rt-hd[data-on]").length).toBe(0);
+    // Far away: still hidden.
+    doc.dispatchEvent(new PointerEvent("pointermove", { clientX: 600, clientY: 600, bubbles: true }));
+    expect(doc.querySelectorAll(".ph-rt-hd[data-on]").length).toBe(0);
+    const hs = doc.querySelector<HTMLElement>('.ph-rt-hd[data-end="start"]')!;
+    hs.getBoundingClientRect = () => new DOMRect(-2, 76, 24, 24);
+    doc.dispatchEvent(new PointerEvent("pointermove", { clientX: 5, clientY: 70, bubbles: true }));
+    expect(doc.querySelectorAll(".ph-rt-hd[data-on]").length).toBe(2);
+  });
+
+  it("with nothing to hold, it quietly shows nothing", async () => {
+    const doc = makeDoc();
+    const opts = await start(doc, { mark: { ...ok, pieces: [{ quote: "完全不相干的一句話" }] }, compare: false, quiet: { onWake: vi.fn() } });
+    expect(doc.querySelectorAll(".ph-rt-hd[data-on]").length).toBe(0);
+    expect(strip(doc)).toBeNull();
+    expect(opts.onEnd).toHaveBeenCalledWith("cancel");
+  });
+});

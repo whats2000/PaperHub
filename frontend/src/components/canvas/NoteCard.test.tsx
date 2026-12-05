@@ -1201,3 +1201,66 @@ describe("Escape in the note card", () => {
     expect(isOpen()).toBe(true);
   });
 });
+
+describe("while its mark's range is edited on the paper (board item tr-replace)", () => {
+  afterEach(() => useTrManyStore.setState({ move: null, typing: 0 }));
+
+  it("steps aside (kept, out of reach) and comes back as it was, the focus where it last was", async () => {
+    seed();
+    const card = await openCard();
+    const close = within(card).getByRole("button", { name: "Close" });
+    act(() => close.focus());
+    // Quiet knobs only: the card stays as it is.
+    act(() => useTrManyStore.getState().requestMove(3, "mk_1", null, null, null, { quiet: true }));
+    expect(card.dataset.state).toBe("open");
+    const n = useTrManyStore.getState().move!.n;
+    act(() => useTrManyStore.getState().wakeMove(n, true));
+    expect(card.dataset.state).toBe("closed");
+    expect(card.hasAttribute("data-suspended")).toBe(true);
+    expect(card.hasAttribute("inert")).toBe(true);
+    expect(useMarkNavStore.getState().card).not.toBeNull();
+    // A click outside while it is aside belongs to the edit.
+    act(() => {
+      document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(useMarkNavStore.getState().card).not.toBeNull();
+    act(() => useTrManyStore.getState().endMove(n));
+    expect(card.dataset.state).toBe("open");
+    expect(card.hasAttribute("data-suspended")).toBe(false);
+    expect(document.activeElement).toBe(close);
+  });
+
+  it("typing in its note tells the knobs to step aside", async () => {
+    seed();
+    const card = await openCard();
+    const before = useTrManyStore.getState().typing;
+    const editable = await waitFor(() => {
+      const el = card.querySelector<HTMLElement>("[contenteditable='true']");
+      if (!el) throw new Error("no editor yet");
+      return el;
+    });
+    fireEvent.input(editable);
+    expect(useTrManyStore.getState().typing).toBe(before + 1);
+  });
+});
+
+describe("over or under a text mark, the card clears its knobs (board item tr-replace)", () => {
+  it("leaves the 24px above the start and below the end free", async () => {
+    seed();
+    // No gutter beside the reader: the card goes over or under the mark.
+    const wide = rect(40, 0, 1000, 700);
+    const off = registerMarkAnchors(3, {
+      kind: "pdf",
+      viewport: () => wide,
+      find: () => ({ rects: [rect(300, 20, 300, 18)], viewport: wide }),
+    });
+    useCanvasStore.setState({ readerView: { paperId: 3, kind: "pdf" } });
+    const card = await openCard();
+    await waitFor(() => expect(card.dataset.side).toMatch(/below|above/));
+    const top = parseFloat(card.style.top);
+    if (card.dataset.side === "below") expect(top).toBeGreaterThanOrEqual(300 + 18 + 24);
+    else expect(top + card.offsetHeight).toBeLessThanOrEqual(300 - 24);
+    off();
+  });
+});

@@ -1,8 +1,9 @@
-/** Putting a mark whose translated words are gone onto words of the new
- * translation (board item tr-many): the request the reader showing its
- * paper takes up (重新標到新譯文, or the note block's source link), and the
- * note block's short flash once it is done. The block of the mark being
- * put lights up while its words are chosen. */
+/** Editing the words a mark is on (board items tr-many, tr-replace): the
+ * request the reader showing its paper takes up (重新標到新譯文, the note
+ * block's source link or Edit range, or — `quiet` — a click on the mark,
+ * which shows faint knobs at its ends until one is dragged), and the note
+ * block's short flash once it is done. The block of the mark lights up
+ * while its words are chosen. */
 import { create } from "zustand";
 
 import { useCanvasStore } from "@/store/canvas";
@@ -27,6 +28,12 @@ export interface TrMove {
    * jump opened another: 取消 puts it back. */
   back: { paperId: number; view: "html" | "pdf" | null } | null;
   n: number;
+  /** Only the knobs of a clicked mark, nothing being edited yet: the page,
+   * the note card and the notes act as if there were no move. */
+  quiet: boolean;
+  /** Woken from the mark's open note card: the card steps aside while the
+   * words are chosen and comes back as it was when it ends. */
+  fromCard: boolean;
 }
 
 interface TrManyState {
@@ -40,8 +47,14 @@ interface TrManyState {
     from: HTMLElement | null,
     lost?: Mark | null,
     back?: TrMove["back"],
+    opts?: { quiet?: boolean },
   ) => void;
+  /** A knob of a quiet move was dragged: the edit starts. */
+  wakeMove: (n: number, fromCard: boolean) => void;
   endMove: (n: number) => void;
+  /** Bumped while the user types in a note card: the knobs step aside. */
+  typing: number;
+  noteTyping: () => void;
   markDone: (markId: string) => void;
 }
 
@@ -113,8 +126,16 @@ let doneTimer: ReturnType<typeof setTimeout> | undefined;
 export const useTrManyStore = create<TrManyState>()((set, get) => ({
   move: null,
   done: null,
-  requestMove: (paperId, markId, from, lost = null, back = null) =>
-    set({ move: { paperId, markId, from, again: againOf(from), lost, back, n: ++count } }),
+  requestMove: (paperId, markId, from, lost = null, back = null, opts = {}) =>
+    set({
+      move: { paperId, markId, from, again: againOf(from), lost, back, n: ++count, quiet: opts.quiet === true, fromCard: false },
+    }),
+  wakeMove: (n, fromCard) => {
+    const m = get().move;
+    if (m?.n === n && m.quiet) set({ move: { ...m, quiet: false, fromCard } });
+  },
+  typing: 0,
+  noteTyping: () => set((s) => ({ typing: s.typing + 1 })),
   endMove: (n) => {
     if (get().move?.n === n) set({ move: null });
   },

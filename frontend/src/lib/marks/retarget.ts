@@ -55,11 +55,19 @@ export interface RetargetOptions {
   /** Its words were lost: the strip shows the closest place beside the
    * words marked then (`wordsLost`). */
   compare: boolean;
+  /** A mark just clicked (board item tr-replace): only faint knobs at its
+   * ends, nothing scrolled, no strip, Esc left to the page; dragging a
+   * knob wakes it (`onWake`), then it goes on as any edit. Hidden while the
+   * user types in the note card (`setHidden`), shown again when the
+   * pointer comes near either end. */
+  quiet?: { onWake: () => void };
 }
 
 export interface RetargetHandle {
   /** Ends it without a change. */
   cancel: () => void;
+  /** Quiet: the knobs step aside (the user types in the note card). */
+  setHidden: (hidden: boolean) => void;
   /** The words chosen now. */
   words: () => string;
 }
@@ -105,15 +113,18 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
   const under = layerIn(doc, -1);
 
   const redraw = () => picker?.redraw();
+  let quiet = !!o.quiet;
+  let hidden = false;
   const end = (how: "commit" | "cancel", back = true) => {
     if (ended) return;
     ended = true;
     doc.removeEventListener("keydown", onKey, true);
+    doc.removeEventListener("pointermove", onNear, true);
     if (app) app.removeEventListener("keydown", onAppKey);
     doc.defaultView?.removeEventListener("resize", redraw);
     ro?.disconnect();
     timers.forEach(clearTimeout);
-    keep.stop();
+    keep?.stop();
     picker?.destroy();
     strip.close();
     setTimeout(() => {
@@ -167,7 +178,7 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
     e.stopPropagation();
     end("cancel");
   }
-  doc.addEventListener("keydown", onKey, true);
+  if (!quiet) doc.addEventListener("keydown", onKey, true);
   // Focus still in the app (on the button it started from, while nothing
   // is chosen yet): Esc there ends it too, unless something there took it
   // or it is typing.
@@ -179,13 +190,56 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
     e.preventDefault();
     end("cancel");
   }
-  if (app) app.addEventListener("keydown", onAppKey);
+  if (app && !quiet) app.addEventListener("keydown", onAppKey);
+
+  /** Quiet, hidden while the user types: the pointer near either end shows
+   * the knobs again. */
+  const NEAR = 16;
+  function onNear(e: PointerEvent) {
+    if (!hidden || !picker) return;
+    for (const h of picker.handles) {
+      const r = h.getBoundingClientRect();
+      if (e.clientX >= r.left - NEAR && e.clientX <= r.right + NEAR && e.clientY >= r.top - NEAR && e.clientY <= r.bottom + NEAR) {
+        hidden = false;
+        picker.setHidden(false);
+        return;
+      }
+    }
+  }
+  if (quiet) doc.addEventListener("pointermove", onNear, true);
+
+  /** The strip in place (above the paragraph, or at the top of its
+   * translation), opening. */
+  const showStrip = () => {
+    const at = inner();
+    if (!at) return;
+    if (o.onPaper) at.parentNode?.insertBefore(strip.el, at);
+    else at.insertBefore(strip.el, at.firstChild);
+    strip.open();
+  };
+  /** A knob was dragged: the edit starts where the user is (nothing scrolled). */
+  const wake = () => {
+    if (!quiet || ended) return;
+    quiet = false;
+    hidden = false;
+    picker?.setHidden(false);
+    picker?.wake();
+    doc.removeEventListener("pointermove", onNear, true);
+    doc.addEventListener("keydown", onKey, true);
+    if (app) app.addEventListener("keydown", onAppKey);
+    showStrip();
+    const s = picker?.get();
+    if (s) strip.setNow((index()?.text ?? "").slice(s.start, s.end));
+    strip.setNone(false);
+    strip.setReady(!!s);
+    o.quiet?.onWake();
+  };
 
   // From the jump until the user scrolls, what is being confirmed stays in
   // view while the page above it is still loading (translations, images,
   // placeholders resolving): its paragraph first, then the strip and the
   // start of the guessed words (lib/keepInView).
-  const keep = keepInView({
+  const keep = quiet ? null : keepInView({
     scroller: doc.scrollingElement ?? doc.documentElement,
     reduced: prefersReducedMotion(),
     target: () => {
@@ -203,12 +257,9 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
       return;
     }
     box = got;
-    const at = inner()!;
     // Above the paragraph (the paper's own words), or at the top of its
-    // translation.
-    if (o.onPaper) at.parentNode?.insertBefore(strip.el, at);
-    else at.insertBefore(strip.el, at.firstChild);
-    strip.open();
+    // translation; quiet, once a knob is dragged.
+    if (!quiet) showStrip();
     const text = index()?.text ?? "";
     picker = attachPicker({
       doc,
@@ -223,6 +274,8 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
       handle: o.handle,
       labels: o.labels.picker,
       onEnter: () => void commit(),
+      quiet,
+      onGrab: wake,
       onChange: (s) => {
         strip.setNow((index()?.text ?? "").slice(s.start, s.end));
         // Nothing was close: the words the user dragged.
@@ -235,7 +288,13 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
     });
     const guess = o.guess ? o.guess(text) : guessFor(o.mark, text);
     let none = guess === null;
+    // Quiet with nothing to hold: no knobs to show.
+    if (quiet && none) {
+      end("cancel");
+      return;
+    }
     picker.set(guess);
+    if (hidden) picker.setHidden(true);
     strip.setNone(none);
     strip.setReady(!none);
     doc.defaultView?.addEventListener("resize", redraw);
@@ -251,7 +310,8 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
         () => {
           if (ended || !box) return;
           redraw();
-          if (!none) strip.ok.focus({ preventScroll: true });
+          // Quiet: the focus stays where the user is (the note card).
+          if (!none && !quiet) strip.ok.focus({ preventScroll: true });
         },
         prefersReducedMotion() ? 0 : OPEN_MS + 20,
       ),
@@ -262,6 +322,11 @@ export function startRetarget(doc: Document, o: RetargetOptions): RetargetHandle
 
   return {
     cancel: () => end("cancel", false),
+    setHidden: (h) => {
+      if (!quiet) return;
+      hidden = h;
+      picker?.setHidden(h);
+    },
     words: () => {
       const idx = index();
       const s = picker?.get();

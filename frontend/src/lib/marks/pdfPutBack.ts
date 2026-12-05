@@ -30,10 +30,16 @@ export interface PdfPutBackOptions {
   onEnd: (how: "commit" | "cancel") => void;
   /** Its words were lost: the strip compares (`wordsLost`). */
   compare: boolean;
+  /** A mark just clicked (board item tr-replace): faint knobs only, no
+   * strip, nothing scrolled, Esc left to the page, until a knob is dragged
+   * (`onWake`); hidden while the user types (`setHidden`), back near
+   * either end. As `retarget.ts`. */
+  quiet?: { onWake: () => void };
 }
 
 export interface PdfPutBackHandle {
   cancel: () => void;
+  setHidden: (hidden: boolean) => void;
   /** The words chosen now. */
   words: () => string;
 }
@@ -75,10 +81,13 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
   const under = layerIn(o.page, 1, "ph-rt-layer");
   const handles = layerIn(o.page, 4, "ph-rt-layer");
 
+  let quiet = !!o.quiet;
+  let hidden = false;
   const end = (how: "commit" | "cancel", back = true) => {
     if (ended) return;
     ended = true;
     doc.removeEventListener("keydown", onKey, true);
+    doc.removeEventListener("pointermove", onNear, true);
     keep?.stop();
     picker?.destroy();
     strip.close();
@@ -121,7 +130,37 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
     e.stopPropagation();
     end("cancel");
   }
-  doc.addEventListener("keydown", onKey, true);
+  if (!quiet) doc.addEventListener("keydown", onKey, true);
+  const NEAR = 16;
+  function onNear(e: PointerEvent) {
+    if (!hidden || !picker) return;
+    for (const h of picker.handles) {
+      const r = h.getBoundingClientRect();
+      if (e.clientX >= r.left - NEAR && e.clientX <= r.right + NEAR && e.clientY >= r.top - NEAR && e.clientY <= r.bottom + NEAR) {
+        hidden = false;
+        picker.setHidden(false);
+        return;
+      }
+    }
+  }
+  if (quiet) doc.addEventListener("pointermove", onNear, true);
+  /** A knob was dragged: the edit starts where the user is. */
+  const wake = () => {
+    if (!quiet || ended) return;
+    quiet = false;
+    hidden = false;
+    picker?.setHidden(false);
+    picker?.wake();
+    doc.removeEventListener("pointermove", onNear, true);
+    doc.addEventListener("keydown", onKey, true);
+    placeStrip();
+    strip.open();
+    const s = picker?.get();
+    if (s && idx) strip.setNow(idx.text.slice(s.start, s.end));
+    strip.setNone(false);
+    strip.setReady(!!s);
+    o.quiet?.onWake();
+  };
 
   /** The strip just above the first line of the words (the page's top
    * with none chosen). */
@@ -135,7 +174,7 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
 
   if (!text || !idx) {
     end("cancel");
-    return { cancel: () => undefined, words: () => "" };
+    return { cancel: () => undefined, setHidden: () => undefined, words: () => "" };
   }
   let none = false;
   picker = attachPicker({
@@ -151,6 +190,8 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
     handle: o.handle,
     labels: o.labels.picker,
     onEnter: () => void commit(),
+    quiet,
+    onGrab: wake,
     onChange: (s) => {
       strip.setNow(idx.text.slice(s.start, s.end));
       if (!none) return;
@@ -162,16 +203,20 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
   });
   const guess = guessFor(o.mark, idx.text);
   none = guess === null;
+  if (quiet && none) {
+    end("cancel", false);
+    return { cancel: () => undefined, setHidden: () => undefined, words: () => "" };
+  }
   picker.set(guess);
   strip.setNone(none);
   strip.setReady(!none);
   placeStrip();
-  strip.open();
+  if (!quiet) strip.open();
   const reduced = prefersReducedMotion();
   // From here until the user scrolls, the strip and the start of the
   // guessed words stay in view while pages above them still settle
   // (lib/keepInView).
-  const scroller = verticalScroller(o.page);
+  const scroller = quiet ? null : verticalScroller(o.page);
   if (scroller) {
     keep = keepInView({
       scroller,
@@ -188,13 +233,18 @@ export function startPdfPutBack(o: PdfPutBackOptions): PdfPutBackHandle {
       if (ended) return;
       picker?.redraw();
       placeStrip();
-      if (!none) strip.ok.focus({ preventScroll: true });
+      if (!none && !quiet) strip.ok.focus({ preventScroll: true });
     },
     reduced ? 0 : OPEN_MS + 20,
   );
 
   return {
     cancel: () => end("cancel", false),
+    setHidden: (h) => {
+      if (!quiet) return;
+      hidden = h;
+      picker?.setHidden(h);
+    },
     words: () => {
       const s = picker?.get();
       return s ? idx.text.slice(s.start, s.end) : "";

@@ -661,11 +661,19 @@ export function attachPicker(o: PickerOptions): Picker {
       const w = setEnd(which, to);
       if (w !== which) focus(w === "start" ? hs : he);
     };
+    // A knob's click is its own: not a click on the page (that closes the
+    // note card or starts a selection).
+    const click = (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
     h.addEventListener("pointerdown", down);
     h.addEventListener("keydown", key);
+    h.addEventListener("click", click);
     cleanups.push(() => {
       h.removeEventListener("pointerdown", down);
       h.removeEventListener("keydown", key);
+      h.removeEventListener("click", click);
     });
   }
 

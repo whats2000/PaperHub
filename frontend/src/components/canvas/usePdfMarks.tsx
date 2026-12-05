@@ -458,10 +458,11 @@ export function usePdfMarks({
   );
   // ---- a mark on the PDF's own words put back from its quote block
   // (board item ref-lost); a translation mark is PdfTranslationLayer's.
-  const putBack = useTrManyStore((s) => (s.move && s.move.paperId === paperId ? s.move : null));
+  const putBackN = useTrManyStore((s) => (s.move && s.move.paperId === paperId ? s.move.n : null));
   const pdfShown = useCanvasStore((s) => paperId !== null && s.readerView?.paperId === paperId && s.readerView.kind === "pdf");
   useEffect(() => {
-    if (!putBack || !pdfShown || paperId === null) return;
+    const putBack = useTrManyStore.getState().move;
+    if (!putBack || putBack.n !== putBackN || !pdfShown || paperId === null) return;
     const mark = useMarksStore.getState().marksByPaper[paperId]?.find((m) => m.id === putBack.markId) ?? putBack.lost ?? undefined;
     if (!mark || mark.lang) return;
     const root = readerRef.current;
@@ -469,9 +470,48 @@ export function usePdfMarks({
     const finish = () => useTrManyStore.getState().endMove(putBack.n);
     const quote = markedQuote(mark);
     const wanted = mark.pieces.find((p) => !p.erased && !p.removed && typeof p.page === "number")?.page;
-    let ctl: { cancel: () => void } | null = null;
+    let ctl: { cancel: () => void; setHidden: (h: boolean) => void } | null = null;
     let tries = 0;
     let stopped = false;
+    const n = putBack.n;
+    // Board item tr-replace: a clicked mark's quiet knobs, until one is
+    // dragged; from its open note card, the card steps aside meanwhile.
+    const quiet = putBack.quiet
+      ? {
+          onWake: () => {
+            const card = useMarkNavStore.getState().card;
+            useTrManyStore.getState().wakeMove(n, card?.paperId === paperId && card.markId === mark.id);
+          },
+        }
+      : undefined;
+    const fromCard = () => {
+      const m = useTrManyStore.getState().move;
+      return m?.n === n && m.fromCard;
+    };
+    const offs: (() => void)[] = [];
+    if (putBack.quiet) {
+      const hadCard = useMarkNavStore.getState().card?.markId === mark.id;
+      const stillQuiet = () => useTrManyStore.getState().move?.n === n && useTrManyStore.getState().move?.quiet === true;
+      const stop = () => {
+        if (!stillQuiet()) return;
+        ctl?.cancel();
+        finish();
+      };
+      offs.push(
+        useMarkNavStore.subscribe((s) => {
+          if (hadCard && s.card?.markId !== mark.id) stop();
+        }),
+        useTrManyStore.subscribe((s, prev) => {
+          if (s.typing !== prev.typing && stillQuiet()) ctl?.setHidden(true);
+        }),
+      );
+      const onDown = (e: PointerEvent) => {
+        const el = e.target as Element | null;
+        if (!el?.closest?.(".ph-rt-hd") && root.contains(el)) stop();
+      };
+      document.addEventListener("pointerdown", onDown, true);
+      offs.push(() => document.removeEventListener("pointerdown", onDown, true));
+    }
     /** Its stored page, once its text is drawn. With none stored, the drawn
      * page holding its words: searched once (not on every tick), without
      * holding the page; `searching` while it runs, `searched` once done. */
@@ -499,7 +539,8 @@ export function usePdfMarks({
       return null;
     };
     const own = typeof wanted === "number" ? root.querySelector<HTMLElement>(`[data-page-number="${wanted + 1}"]`) : null;
-    if (own) scrollWithin(own, { block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    // Quiet: the mark was just clicked, it is on screen.
+    if (own && !putBack.quiet) scrollWithin(own, { block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
     const dark = document.documentElement.classList.contains("dark");
     const timer = setInterval(() => {
       const page = pageNow();
@@ -507,7 +548,7 @@ export function usePdfMarks({
       clearInterval(timer);
       if (!page) {
         finish();
-        focusBack(putBack);
+        if (!putBack.quiet) focusBack(putBack);
         return;
       }
       ctl = startPdfPutBack({
@@ -517,6 +558,7 @@ export function usePdfMarks({
         handle: { color: dark ? "oklch(0.72 0.14 255)" : "oklch(0.55 0.19 255)", ring: "var(--secondary)" },
         labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
         compare: wordsLost(mark, putBack.lost),
+        quiet,
         onCommit: async (range) => {
           const placed = await placeText(selectionFragments(range, root));
           if (!placed || placed.missed) return "failed";
@@ -526,21 +568,27 @@ export function usePdfMarks({
           });
         },
         onEnd: (how) => {
+          // From the note card: it comes back as it was (NoteCard). Quiet
+          // knobs that showed nothing: nothing to give back.
+          const card = fromCard();
+          const quietNow = useTrManyStore.getState().move?.n === n && useTrManyStore.getState().move?.quiet === true;
           finish();
+          if (quietNow) return;
           if (how === "commit") {
-            useMarkNavStore.getState().closeCard();
+            if (!card) useMarkNavStore.getState().closeCard();
             useTrManyStore.getState().markDone(mark.id);
-          } else focusBack(putBack);
+          } else if (!card) focusBack(putBack);
         },
       });
     }, REVEAL_EVERY_MS);
     return () => {
       stopped = true;
+      offs.forEach((f) => f());
       clearInterval(timer);
       ctl?.cancel();
       finish();
     };
-  }, [putBack, pdfShown, paperId, readerRef, placeText, t]);
+  }, [putBackN, pdfShown, paperId, readerRef, placeText, t]);
   const penTools = usePdfPen({ paperId, placeText, loadPages, blocksRef });
   useEffect(() => {
     strokeRef.current = penTools.stroke;
@@ -637,6 +685,14 @@ export function usePdfMarks({
       flash(markId);
       // Its block in the visible notes pane, else its note card.
       activateMark(paperId, markId);
+      // Board item tr-replace: a clicked text mark on the PDF's own words
+      // shows faint knobs at its ends.
+      const m = useMarksStore.getState().marksByPaper[paperId]?.find((x) => x.id === markId);
+      const cur = useTrManyStore.getState().move;
+      const busy = !!cur && cur.paperId === paperId && !cur.quiet;
+      if (m && m.kind === "text" && !m.lang && !wordsLost(m) && !busy) {
+        useTrManyStore.getState().requestMove(paperId, markId, null, null, null, { quiet: true });
+      }
     },
     [paperId, flash],
   );

@@ -27,6 +27,7 @@ import { CARD_EDGE, NOTE_MIN_SIDE_PX, placeCard, type CardPlacement } from "@/li
 import { sameLanguage } from "@/lib/language";
 import { markInNote, noteBlockOfMark } from "@/lib/marks/cites";
 import { sectionOf, shortTitle } from "@/lib/marks/destination";
+import { KNOB } from "@/lib/marks/wordPicker";
 import { prefersReducedMotion } from "@/lib/motion";
 import { ringBlock } from "@/lib/notes/reveal";
 import { readerTrackSliding } from "@/lib/readerTrack";
@@ -47,6 +48,7 @@ import { useMarksStore } from "@/store/marks";
 import { useNotesPaneStore } from "@/store/notesPane";
 import { useNotesStore } from "@/store/notes";
 import { useTranslationStore } from "@/store/translation";
+import { useTrManyStore } from "@/store/trMany";
 import type { NoteBlock } from "@/types/notes";
 
 /** The card's exit (it shrinks back toward the mark). */
@@ -189,6 +191,9 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
   const anchoredN = useRef<number | null>(null);
   const setCardBox = useMarkNavStore((s) => s.setCardBox);
   const n = target.n;
+  // A text mark shows its knobs above its start and below its end
+  // (tr-replace): the card keeps clear of them.
+  const knobs = mark?.kind === "text";
   const place = useCallback(() => {
     // The HTML/PDF track is sliding: a placed card stays where it is; the
     // follow loop places it once the slide ends.
@@ -201,8 +206,8 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
       return;
     }
     const v = anchor.viewport;
-    const next = placeCard({
-      paraRects: anchor.rects,
+    const placeBy = (paraRects: typeof anchor.rects) => placeCard({
+      paraRects,
       viewport: { top: v.top, bottom: v.bottom },
       gutter: { left: CARD_GAP, right: v.left - CARD_GAP },
       cardHeight: cardRef.current?.offsetHeight ?? 0,
@@ -219,12 +224,19 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
       minSideWidth: NOTE_MIN_SIDE_PX,
       roomierSide: true,
     });
+    // Over or under the mark: clear of its knobs too (above its start,
+    // below its end). Beside the reader it never covers them.
+    const first = placeBy(anchor.rects);
+    const next =
+      knobs && first && first.side !== "left"
+        ? (placeBy(anchor.rects.map((r) => ({ ...r, top: r.top - KNOB, bottom: r.bottom + KNOB, height: r.height + 2 * KNOB }))) ?? first)
+        : first;
     if (next) {
       anchoredN.current = n;
       setUnplaced(false);
       setPlacement(next);
     }
-  }, [paperId, markId, n]);
+  }, [paperId, markId, n, knobs]);
 
   // Follows the mark: frame by frame while the reader scrolls to it, then on
   // every scroll and resize.
@@ -294,6 +306,30 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
   }, [open, placement, setCardBox]);
   useEffect(() => () => setCardBox(null), [setCardBox]);
 
+  // ---- stepping aside while its mark's range is edited (tr-replace) ----
+  // A knob dragged on the paper: the card steps aside (it stays mounted, so
+  // its editor keeps the caret) and comes back as it was when the edit
+  // ends, the focus where it last was in the card.
+  const suspended = useTrManyStore(
+    (s) => !!s.move && !s.move.quiet && s.move.fromCard && s.move.paperId === paperId && s.move.markId === markId,
+  );
+  const suspendedRef = useRef(suspended);
+  const lastFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card) return;
+    const onFocus = (e: FocusEvent) => {
+      if (e.target instanceof HTMLElement) lastFocus.current = e.target;
+    };
+    card.addEventListener("focusin", onFocus);
+    return () => card.removeEventListener("focusin", onFocus);
+  });
+  useEffect(() => {
+    const was = suspendedRef.current;
+    suspendedRef.current = suspended;
+    if (was && !suspended && lastFocus.current?.isConnected) lastFocus.current.focus({ preventScroll: true });
+  }, [suspended]);
+
   // ---- closing ----------------------------------------------------------
   /** Whether a layer of the card or its editor is open: Escape is its. */
   const layerOpen = () => !!(cardRef.current?.querySelector(OWN_LAYER) ?? document.querySelector(".bn-suggestion-menu"));
@@ -317,12 +353,14 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
     const onClick = (e: MouseEvent) => {
       const inside = downInside;
       downInside = false;
+      // Stepped aside: the edit on the paper owns the clicks.
+      if (suspendedRef.current) return;
       const el = e.target as Element | null;
       if (inside || cardRef.current?.contains(el) || el?.closest?.(NOT_OUTSIDE)) return;
       closeCard();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || suspendedRef.current) return;
       // The editor's own menus close first.
       if (layerOpen()) return;
       e.preventDefault();
@@ -479,7 +517,9 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
       aria-label={t("noteCard.label", "Note for this passage")}
       data-testid="note-card"
       onKeyDown={onOwnEscape}
-      data-state={state}
+      data-state={suspended ? "closed" : state}
+      data-suspended={suspended ? "" : undefined}
+      inert={suspended}
       data-side={side}
       style={{
         left: placement.left,
@@ -495,6 +535,8 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
         "note-card note-card-sticky fixed z-50 flex flex-col text-[13px] text-foreground outline-none",
         "duration-150 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
         "data-[state=closed]:pointer-events-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-90",
+        // Stepped aside: it stays out of sight once its exit has played.
+        "data-[suspended]:opacity-0",
         "motion-reduce:animate-none",
       )}
     >
@@ -637,7 +679,8 @@ function NoteCardBody({ target, open, state }: { target: NoteCardTarget; open: b
         ) : (
           <>
             {section.parts.slice(0, currentIndex).map((p, i) => folded(p, i))}
-            <div ref={editorWrapRef}>
+            {/* Typing here: the knobs on the paper step aside (tr-replace). */}
+            <div ref={editorWrapRef} onInputCapture={() => useTrManyStore.getState().noteTyping()}>
               <NoteEditor noteId={noteId} variant="card" card={editorCard} />
             </div>
             {section.parts.slice(currentIndex + 1).map((p, i) => folded(p, currentIndex + 1 + i))}

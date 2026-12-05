@@ -838,7 +838,7 @@ ${next.side}`;
     endMovingRef.current = endMoving;
   }, [endMoving]);
   useEffect(() => {
-    if (!moveReq || !pdfOnScreen) return;
+    if (!moveReq || !pdfOnScreen || moveReq.quiet) return;
     const mark = trMarksRef.current?.find((m) => m.id === moveReq.markId) ?? moveReq.lost ?? undefined;
     // A mark on the PDF's own words is put back on the page (usePdfMarks).
     const anyMark = useMarksStore.getState().marksByPaper[paperId]?.find((m) => m.id === moveReq.markId) ?? moveReq.lost;

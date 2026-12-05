@@ -89,7 +89,7 @@ export function PaperRefFrame({ blockId, props, icon, label, tagExtra, children 
   const words = useWordsState(props.markId, props.translationChanged);
   const notice = card && target ? "there" : words;
   // Being put on words of the new translation (lit), or just put (a flash).
-  const moving = useTrManyStore((s) => !!props.markId && s.move?.markId === props.markId);
+  const moving = useTrManyStore((s) => !!props.markId && s.move?.markId === props.markId && !s.move.quiet);
   const done = useTrManyStore((s) => (props.markId && s.done?.markId === props.markId ? s.done.n : null));
   // Its mark is not on the paper any more (deleted): this block keeps its words.
   const deleted = gone && paperId !== null && props.markId !== "";
