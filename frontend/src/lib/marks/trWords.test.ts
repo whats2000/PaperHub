@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { buildTextIndexIn } from "@/lib/marks/anchor";
-import { findInTranslation, sourceParagraph, translationIndex } from "@/lib/marks/translationMarks";
+import { findInTranslation, movedWords, nowPiece, sourceParagraph, translationIndex } from "@/lib/marks/translationMarks";
 import { lookedForOriginal, sawWords, useTrWordsStore, wordsGone, wordsState } from "@/lib/marks/trWords";
 import type { Mark, MarkPiece } from "@/types/notes";
 
@@ -72,16 +72,16 @@ describe("wordsState", () => {
   const flagged = (over: Partial<Mark> = {}) => mark({ status: "translation_changed", ...over });
 
   it("is on the original before any reader has looked, and once one has found it", () => {
-    expect(wordsState(flagged())).toBe("original");
+    expect(wordsState(flagged())).toBe("gone");
     lookedForOriginal(flagged(), true);
-    expect(wordsState(flagged())).toBe("original");
+    expect(wordsState(flagged())).toBe("gone");
   });
 
   it("is kept in the note only, once a reader has looked and not found the paragraph, until one does", () => {
     lookedForOriginal(flagged(), false);
     expect(wordsState(flagged())).toBe("kept");
     lookedForOriginal(flagged(), true);
-    expect(wordsState(flagged())).toBe("original");
+    expect(wordsState(flagged())).toBe("gone");
   });
 
   it("is there while the words are, whatever was looked for", () => {
@@ -104,7 +104,7 @@ describe("wordsState", () => {
       flagged({ pieces: [{ ...piece, quote: "別的字" }] }),
       flagged({ pieces: [piece, { ...piece, quote: "多一段" }] }),
     ]) {
-      expect(wordsState(other)).toBe("original");
+      expect(wordsState(other)).toBe("gone");
     }
     // A restyle, or a new number of the same paragraph, is the same question.
     expect(wordsState(flagged({ style: "bar", color: null, source_ref: "h:9" }))).toBe("kept");
@@ -163,5 +163,39 @@ describe("sourceParagraph", () => {
     document.body.innerHTML = '<ul><li id="li"><p>We predict the pose.</p><p>It works.</p></li></ul>';
     const el = sourceParagraph(buildTextIndexIn(document.body), { quote: "x", orig: "We predict the pose. It works." }, null);
     expect(el?.id).toBe("li");
+  });
+});
+
+describe("a mark moved onto words of the new translation", () => {
+  const moved = (quote: string) =>
+    mark({
+      pieces: [
+        {
+          quote: "預測姿態",
+          orig: "We predict the pose.",
+          lang: "繁體中文",
+          source_ref: "h:3",
+          tr_now: { quote, tr_start: 0, tr_end: quote.length, tr_prefix: "", tr_suffix: "" },
+        },
+      ],
+    });
+
+  it("is judged by those words: what was seen of the old words no longer counts", () => {
+    sawWords(mark(), false);
+    expect(wordsGone(moved("新的字"))).toBe(false);
+    sawWords(moved("新的字"), false);
+    expect(wordsGone(moved("新的字"))).toBe(true);
+    expect(wordsGone(moved("別的新字"))).toBe(false);
+  });
+});
+
+describe("nowPiece", () => {
+  it("is the words it was moved onto, the piece as marked, or nothing for a folded piece", () => {
+    const p = { quote: "舊", tr_start: 5, tr_now: { quote: "新", tr_start: 1, tr_end: 2, tr_prefix: "", tr_suffix: "" } };
+    expect(nowPiece(p)).toMatchObject({ quote: "新", tr_start: 1 });
+    expect(nowPiece({ quote: "舊" })).toEqual({ quote: "舊" });
+    expect(nowPiece({ quote: "舊", tr_folded: true })).toBeNull();
+    expect(movedWords({ pieces: [p] })).toBe("新");
+    expect(movedWords({ pieces: [{ quote: "舊" }] })).toBeNull();
   });
 });

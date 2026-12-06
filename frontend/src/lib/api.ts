@@ -64,6 +64,8 @@ import type {
   ChangeSetStatus,
   CiteAt,
   Mark,
+  MarkPiece,
+  TrNow,
   MarkColor,
   MarkColorInfo,
   MarkColorPatch,
@@ -1447,6 +1449,12 @@ export async function listMarks(paperContentId: number, signal?: AbortSignal): P
   return apiFetch<Mark[]>(`/marks?paper_content_id=${paperContentId}`, { signal });
 }
 
+/** One mark as stored, a deleted one too (a quote block whose mark was
+ * deleted looks for its words where the mark is now). */
+export async function getMark(markId: string, signal?: AbortSignal): Promise<Mark> {
+  return apiFetch<Mark>(`/marks/${encodeURIComponent(markId)}`, { signal });
+}
+
 /** `cite`: Undo of a short mark's creation also takes its inline citation
  * out (`dropBlock`: the paragraph made for it, when left empty). */
 export async function deleteMark(
@@ -1491,6 +1499,54 @@ export async function restyleMark(markId: string, patch: MarkLookPatch, signal?:
   return apiFetch<MarkRestyled>(`/marks/${encodeURIComponent(markId)}`, {
     method: "PATCH",
     body: JSON.stringify(patch),
+    signal,
+  });
+}
+
+/** Moves a mark whose translated words are gone onto words of the new
+ * translation (`now`), or back to its own words (null). `undo` (復原): words
+ * no longer in the translation put it back on its own words instead of
+ * being refused. */
+/** Puts a mark made on the paper's own words on other words of it (its
+ * quote block's reference was lost): `pieces` as a mark made there has
+ * them, `marked` the words the block keeps. `reviveOn` brings a deleted
+ * mark back on that block; `deleteOnto` (its undo) deletes it again, at
+ * `deletedAt` (the time it had while deleted). */
+export async function putPaperWords(
+  markId: string,
+  body: { pieces: MarkPiece[]; marked?: string; reviveOn?: string; deleteOnto?: string; deletedAt?: string | null },
+  signal?: AbortSignal,
+): Promise<Mark & { revived_from?: string }> {
+  const json: Record<string, unknown> = { pieces: body.pieces };
+  if (body.marked) json.marked = body.marked;
+  if (body.reviveOn) json.revive_on = body.reviveOn;
+  if (body.deleteOnto) json.delete_onto = body.deleteOnto;
+  if (body.deleteOnto && body.deletedAt) json.deleted_at = body.deletedAt;
+  return apiFetch<Mark & { revived_from?: string }>(`/marks/${encodeURIComponent(markId)}/words`, {
+    method: "PUT",
+    body: JSON.stringify(json),
+    signal,
+  });
+}
+
+export async function moveTranslationWords(
+  markId: string,
+  now: TrNow | null,
+  signal?: AbortSignal,
+  undo = false,
+  /** A quote block whose mark was deleted: back on that live block
+   * (`reviveOn`), or (its undo) deleted again on its old block id
+   * (`deleteOnto`), at the time it had while deleted (`deletedAt`). */
+  lost: { reviveOn?: string; deleteOnto?: string; deletedAt?: string | null } = {},
+): Promise<Mark & { revived_from?: string }> {
+  const body: Record<string, unknown> = { now };
+  if (undo) body.undo = true;
+  if (lost.reviveOn) body.revive_on = lost.reviveOn;
+  if (lost.deleteOnto) body.delete_onto = lost.deleteOnto;
+  if (lost.deleteOnto && lost.deletedAt) body.deleted_at = lost.deletedAt;
+  return apiFetch<Mark & { revived_from?: string }>(`/marks/${encodeURIComponent(markId)}/translation-words`, {
+    method: "PUT",
+    body: JSON.stringify(body),
     signal,
   });
 }

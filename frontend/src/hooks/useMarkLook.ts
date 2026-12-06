@@ -43,12 +43,17 @@ export function useMarkLook(
   return readLook(mark ?? saved ?? fallback);
 }
 
+/** The mark as the marks store has it, whichever paper it is on. */
+export function useMarkById(markId: string): Mark | undefined {
+  return useMarksStore((s) => findMark(s.marksByPaper, markId));
+}
+
 /** What became of a mark's translated words, as its paper shows it; else
  * (its paper's marks aren't loaded, so no reader has looked) whether they
  * are gone by `changed`. */
 export function useWordsState(markId: string, changed: boolean): WordsState {
   const mark = useMarksStore((s) => findMark(s.marksByPaper, markId));
-  return useTrWordsStore((s) => (mark ? wordsState(mark, s) : changed ? "original" : "there"));
+  return useTrWordsStore((s) => (mark ? wordsState(mark, s) : changed ? "gone" : "there"));
 }
 
 const asked = new Set<number>();

@@ -242,8 +242,8 @@ async def test_deleting_a_chip_mark_keeps_the_chip(conn):
 
 async def test_block_turned_into_a_chip_keeps_its_mark_on_restore(conn):
     """The editor deletes the reference block and adds the chip in one
-    burst (the server deletes the mark with its block); the reader then
-    restores it: the mark comes back without its block."""
+    burst: the mark stays (the chip still uses it), and a restore of it is
+    a quiet success that brings no block back."""
     await _paper(conn)
     note_id = await _para(conn, "p1", [_text("rate")])
     m, _ = await create_mark(conn, _in([_piece("62%")]))  # a block
@@ -256,7 +256,8 @@ async def test_block_turned_into_a_chip_keeps_its_mark_on_restore(conn):
                                  {"type": "markCite", "props": {
                                      "markId": m["id"], "text": "",
                                      "paperId": 1}}]))])
-    assert await list_marks(conn, 1) == []
+    [kept] = await list_marks(conn, 1)
+    assert kept["id"] == m["id"] and kept["cite_block_id"] == "p1"
     await restore_mark(conn, m["id"])
     assert [b.id for b in await list_blocks(conn, note_id)] == ["p1"]
     [lm] = await list_marks(conn, 1)

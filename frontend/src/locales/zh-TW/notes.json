@@ -31,7 +31,6 @@
     "translatedTitle": "標記在 {{lang}} 譯文上",
     "showOriginal": "顯示原文",
     "hideOriginal": "隱藏原文",
-    "anchorLost": "錨點遺失：論文重新匯入後找不到這段文字。你的引文仍保留。",
     "piecesLost": "{{total}} 段中有 {{lost}} 段遺失",
     "thePaper": "論文",
     "latexByModel": "LaTeX 由模型轉寫 · 請對照頁面確認",
@@ -41,7 +40,6 @@
     "page": "第 {{page}} 頁",
     "openInPaper": "在論文中開啟",
     "openInPaperNamed": "在論文中開啟：{{where}}",
-    "translationChanged": "譯文已變更，論文上目前標的是原文。下面是你當時標記的譯文。",
     "translationKept": "譯文已變更：{{lang}}譯文中已沒有這段文字。你的引文仍保留。"
   },
   "math": {
@@ -72,6 +70,26 @@
     "tocHint": "列出這則筆記的標題，點一下即可跳到"
   },
   "toc": { "title": "目錄", "empty": "新增標題後會顯示在這裡。" },
+  "refLost": {
+    "notice": "論文上暫時沒有這個標記",
+    "move": "重新標回論文",
+    "none": "論文裡找不到相近的句子，請在論文上拖曳選字"
+  },
+  "trMany": {
+    "move": "重新標到新譯文",
+    "cancel": "取消",
+    "noTranslation": "無法取得這一段的譯文，所以無法把標記標上去。",
+    "undo": "復原",
+    "notice": "譯文已變更，論文上暫時沒有這個標記",
+    "confirm": "確認",
+    "tip": "拖曳兩端的圓點調整範圍（鍵盤：Tab 到圓點，用方向鍵）",
+    "stale": "譯文剛又更新，已改到新版裡最接近的位置",
+    "handleStart": "標記起點",
+    "handleEnd": "標記終點",
+    "handleStartText": "從「{{words}}…」開始",
+    "handleEndText": "到「…{{words}}」結束，共 {{count}} 字",
+    "undoneGone": "已復原，但上次標的字已不在新譯文裡"
+  },
   "table": {
     "rowOptions": "列選項",
     "columnOptions": "欄選項",
@@ -488,6 +506,7 @@
     "joined": "已併入同一個標記",
     "split": "拆開",
     "splitFailed": "無法拆開這個標記。",
+    "moveFailed": "無法移動這個標記。",
     "eraseFailed": "無法擦掉這一段。",
     "retry": "重試",
     "placeTimeout": "沒能及時找到這段文字在論文中的位置。",
@@ -500,8 +519,6 @@
     "trUnavailable": "這段的譯文無法取得，所以無法在譯文中顯示這個標記",
     "trChanged": "你標記之後，譯文已經變更",
     "trTimeout": "譯文沒有及時送達，無法顯示這個標記",
-    "trOnOriginal": "譯文已變更，目前顯示的是原文",
-    "trOnOriginalOpen": "譯文已變更，目前顯示的是原文：打開便利貼",
     "notFound": "這個標記沒有畫在這裡的論文上。",
     "showingHidden": "正在顯示已隱藏的顏色",
     "hideAgain": "再次隱藏",
@@ -571,10 +588,6 @@
     "footer": "直接在這裡編輯 · 自動儲存",
     "openInNotes": "在筆記中開啟",
     "filedIn": "記在 {{note}}",
-    "openInNote": "在{{note}}中開啟",
-    "show": "顯示",
-    "showHint": "在論文中顯示這段文字",
-    "showNamed": "在論文中顯示這段文字：{{where}}",
     "trMarkedIn": "標記在{{lang}}上；論文目前顯示{{shown}}",
     "trOriginal": "原文",
     "trSwitch": "切換到{{lang}}",
@@ -652,5 +665,14 @@
     "red": "紅",
     "blockItem": "顏色…",
     "blockTitle": "區塊顏色"
+  },
+  "markRange": {
+    "done": "已更新標記範圍",
+    "group": "編輯標記範圍",
+    "found": "系統找到的最接近位置，請對照後確認",
+    "then": "當時標的字",
+    "now": "現在選到的字",
+    "edit": "編輯範圍",
+    "editTitle": "在論文上拖曳兩端，改這個標記的範圍"
   }
 }

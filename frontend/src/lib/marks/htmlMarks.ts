@@ -21,11 +21,10 @@
  * paragraph while that language is on screen; otherwise its paragraph shows
  * a 文 marker in the mark's colour (there is no reliable word alignment, so
  * no words of the original are marked for it). Once its words are really
- * gone (`trWords`), it is drawn on the whole original paragraph, whatever
- * translation shows, beside a dashed 文. Several such marks on one paragraph
- * share it (`shareParagraph`); a mark on the paper's own words there comes
- * first for a click, and so does a link. The markers are buttons in a layer
- * of their own (keyboard-reachable), hit-tested like the marks.
+ * gone (`trWords`), it is not drawn at all, nor its 文: its note block
+ * says so and offers to put it on the new translation (board item tr-many).
+ * The markers are buttons in a layer of their own (keyboard-reachable),
+ * hit-tested like the marks.
  */
 import { prefersReducedMotion } from "@/lib/motion";
 import { rangeBox, rangeRects } from "@/lib/rangeRects";
@@ -37,12 +36,13 @@ import { TR_LANG_ATTR } from "@/lib/htmlTranslation";
 import {
   TR_BOX,
   findInTranslation,
+  nowPiece,
   sourceParagraph,
   translationIndex,
   translationUnder,
 } from "@/lib/marks/translationMarks";
 import { barRadius, barSegments } from "@/lib/marks/barSpans";
-import { barPlace, shareParagraph, slice, type Share } from "@/lib/marks/shareParagraph";
+import { barPlace } from "@/lib/marks/barPlace";
 import { isLivePiece, lookedForOriginal, sawWords, wordsGone } from "@/lib/marks/trWords";
 import { colorHex, DEFAULT_PALETTE, kindAndStyle } from "@/lib/marks/palette";
 import type { Mark, MarkColor, MarkColorInfo, MarkPiece } from "@/types/notes";
@@ -66,16 +66,11 @@ const BAR_GAP = 7;
 const BAR_WIDTH = 3;
 /** A 3px bar is hard to hit: it takes clicks this many px either side. */
 const BAR_HIT_SLOP = 3;
-/** Marks sharing a paragraph: the step from one line to the next below it,
- * and from one bar to the next. */
-const LINE_STEP = 5;
+/** From one bar to the next (`barPlace`). */
 const BAR_STEP = 5;
 /** The panel's resize handle covers this much of the reader's left edge. */
 const EDGE = 6;
 const BAR_PLACE = { width: BAR_WIDTH, gap: BAR_GAP, step: BAR_STEP, edge: EDGE };
-/** How much of a shared line or bar takes a click. */
-const LINE_HIT = 4;
-const SHARED_BAR_SLOP = 1;
 /** A palette key safe to put in a CSS selector / custom property name. */
 const SAFE_KEY = /^[\w-]+$/;
 
@@ -231,9 +226,6 @@ const STYLE = `
    fades in (and out) round it. */
 html[${PEN_ATTR}] .ph-mk[data-kind="text"] { outline: 1.5px dashed transparent; outline-offset: 1px; }
 html[${PEN_ATTR}] .ph-mk[data-hot] { box-shadow: none; outline-style: dashed; outline-color: var(--mk-hot-fg); }
-/* On the original there is nothing to erase: the usual ring. */
-html[${PEN_ATTR}] .ph-mk[data-place="original"] { outline: none; }
-html[${PEN_ATTR}] .ph-mk[data-place="original"][data-hot] { box-shadow: 0 0 0 1px var(--mk-ring); }
 .ph-mk[data-flash] { box-shadow: 0 0 0 3px var(--mk-ring); }
 .ph-mk-icon {
   position: absolute; display: inline-flex; align-items: center; gap: 1px;
@@ -264,7 +256,6 @@ html[${PEN_ATTR}] .ph-mk[data-place="original"][data-hot] { box-shadow: 0 0 0 1p
   animation: ph-mk-in 200ms ease-out;
 }
 .${MARKER_CLASS}[data-hot] { background: color-mix(in srgb, var(--mk-c, var(--mk-neutral)) 34%, #fff); }
-.${MARKER_CLASS}[data-changed] { border-style: dashed; }
 .${MARKER_CLASS}[data-flash] { box-shadow: 0 0 0 3px var(--mk-ring); }
 .${MARKER_CLASS}[data-dim] { opacity: .3; }
 .${MARKER_CLASS}:focus-visible { outline: 2px solid var(--mk-ring); outline-offset: 2px; }
@@ -298,9 +289,9 @@ export interface HtmlMarksOptions {
    * are not on screen. */
   onMarker?: (markId: string) => void;
   /** A 文 marker's accessible name, and its tooltip when that is not the
-   * same (`changed`: the marked words are gone). */
-  markerLabel?: (mark: Mark, changed: boolean) => string;
-  markerTitle?: (mark: Mark, changed: boolean) => string;
+   * same. */
+  markerLabel?: (mark: Mark) => string;
+  markerTitle?: (mark: Mark) => string;
 }
 
 export interface HtmlMarksHandle {
@@ -311,9 +302,8 @@ export interface HtmlMarksHandle {
   flash: (markId: string, scroll?: boolean) => boolean;
   /** Glides a drawn mark to the centre of the view, without ringing it. */
   scrollTo: (markId: string) => void;
-  /** How a mark is drawn now: its words (`text`), the original paragraph
-   * its words were translated from (`original`), a 文 marker, or not. */
-  shownAs: (markId: string) => "text" | "original" | "marker" | null;
+  /** How a mark is drawn now: its words (`text`), a 文 marker, or not. */
+  shownAs: (markId: string) => "text" | "marker" | null;
   /** Why a mark on a translation is not shown in its words: translation
    * off or in another language (`off`), its paragraph's translation still
    * on the way (`loading`), failed (`unavailable`), or loaded without them
@@ -322,6 +312,11 @@ export interface HtmlMarksHandle {
   /** Where a mark is drawn, in the document's client coordinates: its line
    * boxes, else its 文 marker or its margin icon (empty: not drawn). */
   rects: (markId: string) => DOMRect[];
+  /** The paragraph a mark on a translation translates, drawn or not. */
+  paragraphOf: (markId: string) => Element | null;
+  /** The source paragraph of a mark not drawn here (a quote block's copy of
+   * a deleted mark), found by its own words as a drawn one is. */
+  paragraphFor: (m: Mark) => Element | null;
   /** Removes every overlay node, style and listener. */
   detach: () => void;
 }
@@ -339,9 +334,8 @@ interface Drawn {
   ranges: Range[];
   /** The index in `mark.pieces` of each range. */
   rangePiece: (number | null)[];
-  /** Where the ranges are: the paper's own words, a translation, or the
-   * whole original paragraph of a mark whose translated words are gone. */
-  place: "paper" | "translation" | "original";
+  /** Where the ranges are: the paper's own words or a translation. */
+  place: "paper" | "translation";
   /** A figure or equation taken whole: one box around each range and each
    * of `targets`. */
   whole: boolean;
@@ -349,10 +343,8 @@ interface Drawn {
   /** Where a note with no quote sits: its chunk spans. */
   spots: Element[];
   /** A mark on a translation whose words are not on screen: the paragraph
-   * its 文 marker sits on, the marker and where it is; and whether the
-   * words are gone. */
+   * its 文 marker sits on, the marker and where it is. */
   marker: Element | null;
-  changed: boolean;
   markerEl: HTMLElement | null;
   markerBox: Box | null;
   els: HTMLElement[];
@@ -364,11 +356,6 @@ interface Drawn {
   /** A bar mark: its line in the margin beside each box, widened for the
    * pointer (`BAR_HIT_SLOP` either side), so the bar itself is clickable. */
   barHits: Box[];
-  /** On the original: the mark's share of the paragraph, where its words
-   * take a click, and its own line or bar. */
-  share: Share | null;
-  wordHits: Box[];
-  ownHits: Box[];
 }
 
 interface Icon {
@@ -477,8 +464,6 @@ function contains(box: Box, x: number, y: number): boolean {
 }
 
 const leftOf = (boxes: readonly Box[]) => Math.min(...boxes.map((b) => b.left));
-const touch = (a: Box, b: Box) =>
-  a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
 
 function setFlag(el: Element, name: string, on: boolean): void {
   if (on) el.setAttribute(name, "");
@@ -631,48 +616,11 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       }
       d.boxes = boxes;
       d.boxPiece = boxPiece;
-      d.share = null;
       d.barHits = [];
-      d.wordHits = [];
-      d.ownHits = [];
-    }
-    // The marks drawn whole on one paragraph share it.
-    const sharing = new Map<Element, string[]>();
-    for (const [id, d] of drawn) {
-      if (d.place === "original" && d.marker) sharing.set(d.marker, [...(sharing.get(d.marker) ?? []), id]);
-    }
-    const crowded = new Set<string>();
-    for (const ids of sharing.values()) {
-      const lines = drawn.get(ids[0]!)!.boxes;
-      const there = [...drawn].filter(([, x]) => x.place !== "original" && x.boxes.some((a) => lines.some((b) => touch(a, b))));
-      const taken = {
-        line: there.some(([id]) => styles.get(id) === "underline" || styles.get(id) === "wavy"),
-        bar: there.some(([id, x]) => styles.get(id) === "bar" && Math.abs(leftOf(x.boxes) - leftOf(lines)) < BAR_STEP),
-      };
-      shareParagraph(ids.map((id) => styles.get(id) ?? null), taken).forEach((share, i) => {
-        drawn.get(ids[i]!)!.share = share;
-        if (taken.bar || ids.length > 1) crowded.add(ids[i]!);
-      });
     }
     for (const [id, d] of drawn) {
-      const { share } = d;
       const style = styles.get(id) ?? null;
-      const line = share !== null && (style === "underline" || style === "wavy");
-      // What each box of the mark covers: of a paragraph it shares, its part.
-      const boxes = d.boxes.map((b) => {
-        if (line) return { ...b, height: b.height + share.lane * LINE_STEP };
-        if (!share?.words || style === "bar") return b;
-        const [top, bottom] = slice(b.top, b.top + b.height, share.words);
-        return { ...b, top, height: bottom - top };
-      });
-      if (share) {
-        d.wordHits = d.boxes.map((b) => {
-          if (!share.words) return { ...b, height: -1 };
-          const [top, bottom] = slice(b.top, b.top + b.height, share.words);
-          return { ...b, top, height: bottom - top };
-        });
-      }
-      if (line) d.ownHits = boxes.map((b) => ({ ...b, top: b.top + b.height - LINE_HIT, height: LINE_HIT }));
+      const boxes = d.boxes;
       // Drawn another way now: every box fades out where it is while the
       // new ones fade in over it (the text under them never moves).
       const look = `${styles.get(id) ?? ""}|${colorsNow.get(id) ?? ""}`;
@@ -701,7 +649,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       // lines stay a hit area (a click on the words still finds it), and so
       // is the bar itself, the part the reader sees and clicks.
       const bar = style === "bar";
-      const barLeft = bar && boxes.length ? barPlace(leftOf(boxes), share?.lane ?? 0, BAR_PLACE) : 0;
+      const barLeft = bar && boxes.length ? barPlace(leftOf(boxes), 0, BAR_PLACE) : 0;
       // Joined segments overlap 1px with square corners: no notch, no seam.
       const segs = bar ? barSegments(boxes.map((b) => ({ top: b.top, bottom: b.top + b.height })), 1) : [];
       const barEnd = segs.map((s) => s.bottom);
@@ -709,13 +657,14 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         const el = d.els[i]!;
         place(el, bar ? { left: barLeft, top: b.top, width: BAR_WIDTH, height: barEnd[i]! - b.top } : b);
         el.style.borderRadius = bar ? barRadius(segs[i]!, "1.5px") : "";
-        el.style.boxSizing = line ? "border-box" : "";
       });
       if (bar) {
-        const slop = crowded.has(id) ? SHARED_BAR_SLOP : BAR_HIT_SLOP;
-        const hits = boxes.map((b, i) => ({ left: barLeft - slop, top: b.top, width: BAR_WIDTH + 2 * slop, height: barEnd[i]! - b.top }));
-        if (share) d.ownHits = hits;
-        else d.barHits = hits;
+        d.barHits = boxes.map((b, i) => ({
+          left: barLeft - BAR_HIT_SLOP,
+          top: b.top,
+          width: BAR_WIDTH + 2 * BAR_HIT_SLOP,
+          height: barEnd[i]! - b.top,
+        }));
       }
     }
     const next = new Map<string, Icon>();
@@ -746,30 +695,32 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
     const used = new Map<string, number>();
     for (const [id, d] of drawn) {
       if (!d.marker) continue;
-      const line = doc.createRange();
-      line.selectNodeContents(d.marker);
-      const first = lineBoxes(rangeRects(line))[0] ?? d.marker.getBoundingClientRect();
-      const right = d.marker.getBoundingClientRect().right - at.left + ICON_GAP;
-      const left = Math.max(0, viewRight > 0 ? Math.min(right, viewRight - ICON_SIZE - 6) : right);
-      const key = `${Math.round(left)}:${Math.round(first.top - at.top)}`;
-      const n = used.get(key) ?? (lines.has(key) ? 1 : 0);
-      used.set(key, n + 1);
-      const box = {
-        left,
-        top: first.top - at.top + (first.height - ICON_SIZE) / 2 + n * (ICON_SIZE + 6),
-        width: ICON_SIZE + 2,
-        height: ICON_SIZE + 2,
-      };
       let el = d.markerEl;
       if (!el) {
         const button = doc.createElement("button");
         button.type = "button";
         button.className = MARKER_CLASS;
         button.dataset.mark = id;
-        button.textContent = "文";
         trLayer.appendChild(button);
         el = d.markerEl = button;
       }
+      if (el.textContent !== "文") el.textContent = "文";
+      const width = el.offsetWidth || ICON_SIZE + 2;
+      const line = doc.createRange();
+      line.selectNodeContents(d.marker);
+      const first = lineBoxes(rangeRects(line))[0] ?? d.marker.getBoundingClientRect();
+      const para = d.marker.getBoundingClientRect();
+      const right = para.right - at.left + ICON_GAP;
+      const left = Math.max(0, viewRight > 0 ? Math.min(right, viewRight - width - 4) : right);
+      const key = `${Math.round(left)}:${Math.round(first.top - at.top)}`;
+      const n = used.get(key) ?? (lines.has(key) ? 1 : 0);
+      used.set(key, n + 1);
+      const box: Box = {
+        left,
+        top: first.top - at.top + (first.height - ICON_SIZE) / 2 + n * (ICON_SIZE + 6),
+        width,
+        height: ICON_SIZE + 2,
+      };
       el.style.left = `${box.left}px`;
       el.style.top = `${box.top}px`;
       d.markerBox = box;
@@ -789,8 +740,6 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         else delete el.dataset.style;
         if (m.color) el.dataset.color = m.color;
         else delete el.dataset.color;
-        if (d.place === "original") el.dataset.place = d.place;
-        else delete el.dataset.place;
         setFlag(el, "data-dim", o.focusIds !== null && !o.focusIds.has(id));
         setFlag(el, "data-hot", hot === id);
       }
@@ -800,10 +749,9 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         else delete el.dataset.color;
         setFlag(el, "data-dim", o.focusIds !== null && !o.focusIds.has(id));
         setFlag(el, "data-hot", hot === id);
-        setFlag(el, "data-changed", d.changed);
-        const label = o.markerLabel?.(m, d.changed) ?? `文 ${m.lang ?? ""}`;
+        const label = o.markerLabel?.(m) ?? `文 ${m.lang ?? ""}`;
         el.setAttribute("aria-label", label);
-        el.title = o.markerTitle?.(m, d.changed) ?? label;
+        el.title = o.markerTitle?.(m) ?? label;
         el.tabIndex = o.visible ? 0 : -1;
       }
     }
@@ -868,25 +816,26 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         const source = sourceFor(m, shown);
         if (shown.length && (source || textFinal)) lookedForOriginal(m, source !== null);
         // Its words where they are on screen: all of them, or none (a piece
-        // missing is a change of the whole mark).
-        const box = source && sameLanguage(o.translation, m.lang) ? translationUnder(source, m.lang) : null;
+        // missing is a change of the whole mark). A mark moved onto new
+        // words is looked for there; a piece folded by that move is not.
+        // A translation in its language under the paragraph shows them,
+        // the paper's or one opened for that paragraph alone.
+        const sought = shown.filter(([p]) => nowPiece(p) !== null).length;
+        const box = source ? translationUnder(source, m.lang) : null;
         if (box) {
           const tIndex = translationIndex(box);
-          placeEach((p) => findInTranslation(tIndex, p, box));
-          sawWords(m, ranges.length === shown.length);
+          placeEach((p) => {
+            const now = nowPiece(p);
+            return now ? findInTranslation(tIndex, now, box) : null;
+          });
+          sawWords(m, ranges.length === sought);
         }
-        // Else 文 on the paragraph; and with its words gone, the paragraph.
-        if (!box || ranges.length < shown.length) {
+        // Else 文 on the paragraph; with its words gone, nothing (its
+        // note block says so).
+        if (!box || ranges.length < sought) {
           ranges.length = 0;
           rangePiece.length = 0;
-          marker = source;
-          if (source && changed()) {
-            place = "original";
-            const all = doc.createRange();
-            all.selectNodeContents(source);
-            ranges.push(all);
-            rangePiece.push(null);
-          }
+          marker = changed() ? null : source;
         }
       } else if (m.view === "pdf") {
         index ??= buildTextIndex(doc);
@@ -924,7 +873,6 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         targets,
         spots,
         marker,
-        changed: marker !== null && changed(),
         markerEl,
         markerBox: null,
         els,
@@ -932,9 +880,6 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
         boxes: [],
         boxPiece: [],
         barHits: [],
-        share: null,
-        wordHits: [],
-        ownHits: [],
       });
     }
     index = null; // the document may change before the next sync
@@ -947,9 +892,8 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
     layout();
   };
 
-  /** The mark under a point. `original`: it is drawn on the original
-   * paragraph, not on words the user marked. */
-  const hitPiece = (x: number, y: number): { id: string; piece: number | null; marker?: boolean; original?: boolean } | null => {
+  /** The mark under a point. */
+  const hitPiece = (x: number, y: number): { id: string; piece: number | null; marker?: boolean } | null => {
     if (!o.visible) return null;
     const at = origin();
     const lx = x - at.left;
@@ -961,25 +905,13 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       if (contains(icon.box, lx, ly)) return icon.marks[0] ? { id: icon.marks[0], piece: null } : null;
     }
     let found: { id: string; piece: number | null } | null = null;
-    let onWords = false;
     for (const [id, d] of drawn) {
-      if (d.place === "original") continue;
       let i = d.boxes.findIndex((b) => contains(b, lx, ly));
-      onWords ||= i >= 0;
       if (i < 0) i = d.barHits.findIndex((b) => contains(b, lx, ly));
       // A figure or equation taken whole is its one piece.
       if (i >= 0) found = { id, piece: d.whole ? 0 : (d.boxPiece[i] ?? null) };
     }
-    // What is marked itself comes before a whole paragraph: that takes the
-    // rest, its own line or bar first.
-    if (onWords) return found;
-    const original = (hits: "ownHits" | "wordHits") => {
-      for (const [id, d] of drawn) {
-        if (d[hits].some((b) => contains(b, lx, ly))) return { id, piece: null, original: true };
-      }
-      return null;
-    };
-    return original("ownHits") ?? found ?? original("wordHits");
+    return found;
   };
   const hit = (x: number, y: number): string | null => hitPiece(x, y)?.id ?? null;
 
@@ -1010,9 +942,6 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
     if (sel && !sel.isCollapsed) return; // the end of a drag that selected text
     const found = hitPiece(e.clientX, e.clientY);
     if (found === null) return;
-    // A whole paragraph leaves its links to be followed, and (with the
-    // highlighter) its equations to be marked: the user didn't mark them.
-    if (found.original && target?.nodeType === 1 && target.closest(o.pen ? `a[href], ${PEN_OBJECTS}` : "a[href]")) return;
     e.preventDefault();
     e.stopPropagation();
     if (found.marker) o.onMarker?.(found.id);
@@ -1138,7 +1067,7 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
     shownAs: (markId) => {
       const d = drawn.get(markId);
       if (!d) return null;
-      return d.els.length ? (d.place === "original" ? "original" : "text") : d.markerEl ? "marker" : null;
+      return d.els.length ? "text" : d.markerEl ? "marker" : null;
     },
     markerReason: (markId) => {
       const d = drawn.get(markId);
@@ -1152,6 +1081,13 @@ export function attachHtmlMarks(doc: Document, initial: HtmlMarksOptions): HtmlM
       if (state !== "ok" || !sameLanguage(box.getAttribute(TR_LANG_ATTR), m.lang)) return "loading";
       return "changed";
     },
+    paragraphOf: (markId) => {
+      const d = drawn.get(markId);
+      if (d?.marker?.isConnected) return d.marker;
+      const m = o.marks.find((x) => x.id === markId);
+      return m?.lang ? sourceFor(m, shownPieces(m)) : null;
+    },
+    paragraphFor: (m) => (m.lang ? sourceFor(m, shownPieces(m)) : null),
     detach: () => {
       detached = true;
       doc.removeEventListener("mousemove", onMove);

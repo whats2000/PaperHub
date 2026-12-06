@@ -11,13 +11,13 @@ import { create } from "zustand";
 
 import i18n from "@/lib/i18n";
 import { markInNote, noteBlockOfMark } from "@/lib/marks/cites";
-import { wordsGone } from "@/lib/marks/trWords";
 
 import { useCanvasStore } from "@/store/canvas";
 import { onMarkRestyled, useMarksStore } from "@/store/marks";
 import { useNotesStore } from "@/store/notes";
 import { rightPanelLayout, useNotesPaneStore } from "@/store/notesPane";
 import { useSlidesStore } from "@/store/slides";
+import { useTrManyStore } from "@/store/trMany";
 import { REVEAL_WAIT_MS, useTranslationStore } from "@/store/translation";
 import type { Mark } from "@/types/notes";
 
@@ -29,6 +29,9 @@ export interface NoteCardTarget {
   partId: string | null;
   /** Tells two openings apart (the card re-points and glides). */
   n: number;
+  /** Opened by a jump from the card itself: the keyboard focus goes to
+   * the clicked reference's source chip. */
+  focusRef?: boolean;
 }
 
 /** A rectangle in window (client) coordinates. */
@@ -74,8 +77,9 @@ export interface CardBox {
 
 interface MarkNavState {
   card: NoteCardTarget | null;
-  /** Opens (or re-points) the note card at a mark. */
-  openCard: (paperId: number, markId: string) => void;
+  /** Opens (or re-points) the note card at a mark (`focusRef`: a jump from
+   * the card, focus to that reference's chip). */
+  openCard: (paperId: number, markId: string, opts?: { focusRef?: boolean }) => void;
   /** Shows another note of the card's section editable. */
   showPart: (partId: string) => void;
   closeCard: () => void;
@@ -91,7 +95,8 @@ let seq = 0;
 
 export const useMarkNavStore = create<MarkNavState>()((set) => ({
   card: null,
-  openCard: (paperId, markId) => set({ card: { paperId, markId, partId: null, n: ++seq } }),
+  openCard: (paperId, markId, opts) =>
+    set({ card: { paperId, markId, partId: null, n: ++seq, ...(opts?.focusRef ? { focusRef: true } : {}) } }),
   showPart: (partId) => set((s) => (s.card ? { card: { ...s.card, partId } } : {})),
   closeCard: () => set({ card: null }),
   cardBox: null,
@@ -362,14 +367,9 @@ export function activateMark(paperId: number, markId: string): void {
 /** A click on a 文 marker (a mark on a translation not on screen):
  * translation turns on to show it. With the notes pane visible its block
  * opens there too; otherwise its note card opens once the reader has shown
- * the mark (or has said why it can't: the card then opens unplaced). With
- * its words gone, the mark is there on the original: as a click on it. */
+ * the mark (or has said why it can't: the card then opens unplaced). A
+ * mark whose words are gone has no 文 (board item tr-many). */
 export function activateMarker(paperId: number, markId: string): void {
-  const mark = findMark(markId);
-  if (mark && wordsGone(mark)) {
-    activateMark(paperId, markId);
-    return;
-  }
   const tr = useTranslationStore;
   tr.getState().showMark(markId);
   if (notesPaneVisible()) {
@@ -382,17 +382,25 @@ export function activateMarker(paperId: number, markId: string): void {
 /** Opens the mark's card once the reader has shown the mark (or said why it
  * can't): opened earlier, while the reader still slides to the other view,
  * the card finds no anchor and falls back to a place over the chat. */
-function openCardAfterReveal(paperId: number, markId: string): void {
+function openCardAfterReveal(
+  paperId: number,
+  markId: string,
+  still: () => boolean = () => true,
+  opts?: { focusRef?: boolean },
+): void {
   const tr = useTranslationStore;
   const reveal = tr.getState().reveal;
+  const open = () => {
+    if (still()) useMarkNavStore.getState().openCard(paperId, markId, opts);
+  };
   if (!reveal || reveal.markId !== markId) {
-    useMarkNavStore.getState().openCard(paperId, markId);
+    open();
     return;
   }
   const off = tr.subscribe((s) => {
     if (s.reveal?.n === reveal.n) return;
     off();
-    useMarkNavStore.getState().openCard(paperId, markId);
+    open();
   });
 }
 
@@ -438,6 +446,14 @@ export function hoverMark(markId: string | null): void {
 export interface OpenInReaderOptions {
   /** The mark's paper, when its marks may not be loaded yet. */
   paperId?: number;
+  /** Put it on words of the new translation instead of showing it (its
+   * translated words are gone); focus goes back here when that is
+   * cancelled. */
+  move?: HTMLElement | null;
+  /** The mark as its quote block keeps it, for a block whose mark the
+   * paper no longer has (deleted): the reader looks for its words there
+   * and it comes back as the same mark. */
+  lost?: Mark;
 }
 
 /** Opens the reader at a mark: its paper, in the view it was made in (the
@@ -447,23 +463,47 @@ export interface OpenInReaderOptions {
  * its words are gone: it is on the original. */
 export async function openMarkInReader(markId: string, opts: OpenInReaderOptions = {}): Promise<boolean> {
   let mark = findMark(markId);
-  if (!mark && opts.paperId !== undefined) {
+  // A lost one was looked for among the loaded marks already.
+  if (!mark && opts.paperId !== undefined && !opts.lost) {
     await useMarksStore
       .getState()
       .loadPaper(opts.paperId)
       .catch(() => undefined);
     mark = findMark(markId);
   }
+  // Not on the paper (its mark deleted): the words its block keeps.
+  const lost = mark ? null : (opts.lost ?? null);
+  mark ??= lost;
   if (!mark) return false;
   const paperId = mark.paper_content_id;
   const canvas = useCanvasStore.getState();
+  // Where the reader was: 取消 of a put-back opened from another paper's
+  // note goes back there.
+  const back =
+    canvas.activePaperId !== null && canvas.activePaperId !== paperId
+      ? { paperId: canvas.activePaperId, view: canvas.readerView?.kind ?? null }
+      : null;
   canvas.openPaper(paperId);
   canvas.requestReaderTab(paperId, mark.view);
   // As tabs, the reader comes to the front (side by side, both show).
   const pane = useNotesPaneStore.getState();
   if (pane.activeTab !== "reader") pane.setActiveTab("reader");
   showHiddenFor(mark);
-  if (mark.lang) useTranslationStore.getState().showMark(markId);
+  // Deleted: put back where its words are now, found from the words its
+  // block keeps (on a translation, translation turned on as showMark does).
+  if (lost) {
+    if (lost.lang) useTranslationStore.getState().showMark(markId, { reveal: false, mark: lost });
+    useTrManyStore.getState().requestMove(paperId, markId, opts.move ?? null, lost, back);
+    return true;
+  }
+  // Its translated words gone: nothing on the paper to show. Translation
+  // turns on as for any mark on a translation (with the way back), and the
+  // reader puts it on words of the new translation (board item tr-many).
+  if (opts.move !== undefined) {
+    // (A mark on the paper's own words whose anchor is gone: no translation.)
+    if (mark.lang) useTranslationStore.getState().showMark(markId, { reveal: false });
+    useTrManyStore.getState().requestMove(paperId, markId, opts.move, null, back);
+  } else if (mark.lang) useTranslationStore.getState().showMark(markId);
   else useTranslationStore.getState().requestReveal(paperId, markId, { fallback: true });
   return true;
 }
@@ -471,20 +511,47 @@ export async function openMarkInReader(markId: string, opts: OpenInReaderOptions
 // Ctrl+Z / redo of a restyle shows what changed.
 onMarkRestyled(revealIfAway);
 
+/** The card's own jump to a mark on another paper, while the reader goes
+ * there: that paper showing is the jump, not the user leaving. */
+let following: { paperId: number; markId: string } | null = null;
+
 // The card belongs to the paper in the reader: closing the reader, or
-// showing another paper there, closes it (with its exit).
+// showing another paper there, closes it (with its exit). Its own jump to
+// another paper's mark keeps it open: it re-points there.
 useCanvasStore.subscribe((s) => {
   const card = useMarkNavStore.getState().card;
   if (!card) return;
-  if (!s.open || (s.activePaperId !== null && s.activePaperId !== card.paperId)) {
+  const elsewhere = s.activePaperId !== null && s.activePaperId !== card.paperId;
+  if (s.open && elsewhere && following && s.activePaperId === following.paperId) return;
+  if (!s.open || elsewhere) {
+    following = null;
     useMarkNavStore.getState().closeCard();
   }
 });
 
-/** A Show ↗ jumper in the note card: the paper scrolls to that mark, it
- * flashes, and the card points at it. */
+/** A jumper in the note card (a reference's source chip, Show ↗): the
+ * mark's own paper scrolls to it, it flashes, and the card points at it. On
+ * another paper the card stays open through the switch and re-points once
+ * the reader has shown the mark (a tab switch or closing meanwhile still
+ * closes it). */
 export function jumpToMark(paperId: number, markId: string): void {
-  void openMarkInReader(markId, { paperId }).then((ok) => {
-    if (ok) openCardAfterReveal(paperId, markId);
+  const own = findMark(markId)?.paper_content_id ?? paperId;
+  const card = useMarkNavStore.getState().card;
+  const token = card && card.paperId !== own ? { paperId: own, markId } : null;
+  if (token) following = token;
+  const still = () => !token || (following === token && useMarkNavStore.getState().card !== null);
+  void openMarkInReader(markId, { paperId: own }).then((ok) => {
+    if (ok && still()) {
+      openCardAfterReveal(
+        own,
+        markId,
+        () => {
+          const go = still();
+          if (token && following === token) following = null;
+          return go;
+        },
+        { focusRef: true },
+      );
+    } else if (token && following === token) following = null;
   });
 }

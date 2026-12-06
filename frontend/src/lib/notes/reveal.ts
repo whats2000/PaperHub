@@ -75,6 +75,19 @@ function flash(root: HTMLElement, blockId: string, el: HTMLElement): void {
   const scroll = (node: HTMLElement) =>
     node.scrollIntoView?.({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
   scroll(el);
+  ringBlock(root, blockId, el, scroll);
+}
+
+/** Rings block `blockId` (drawn as `el` inside `root`) for FLASH_MS, the
+ * same ring a reveal shows, without scrolling: the note card scrolls its
+ * own body. `redrawn` runs on the block when the note draws it anew. */
+export function ringBlock(
+  root: HTMLElement,
+  blockId: string,
+  el: HTMLElement,
+  redrawn: (node: HTMLElement) => void = () => undefined,
+): void {
+  const scroll = redrawn;
   rings.set(blockId, (rings.get(blockId) ?? 0) + 1);
   writeRings();
   // The note may reload right after (a new mark): the block is drawn anew,

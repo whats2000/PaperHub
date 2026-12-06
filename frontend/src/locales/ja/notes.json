@@ -31,7 +31,6 @@
     "translatedTitle": "{{lang}} の訳文にマーク",
     "showOriginal": "原文を表示",
     "hideOriginal": "原文を隠す",
-    "anchorLost": "アンカーが失われました：論文の再取り込み後に見つかりません。引用は残っています。",
     "piecesLost": "{{total}} か所中 {{lost}} か所が見つかりません",
     "thePaper": "論文",
     "latexByModel": "LaTeX はモデルによる書き起こし · ページと照合してください",
@@ -41,7 +40,6 @@
     "page": "p. {{page}}",
     "openInPaper": "論文で開く",
     "openInPaperNamed": "論文で開く：{{where}}",
-    "translationChanged": "訳文が変わったため、論文では現在、原文にマークしています。下はマークしたときの訳文です。",
     "translationKept": "訳文が変わりました：{{lang}}の訳文にこの文はもうありません。引用は残っています。"
   },
   "math": {
@@ -72,6 +70,26 @@
     "tocHint": "このノートの見出しを一覧にします。クリックで移動"
   },
   "toc": { "title": "目次", "empty": "見出しを追加するとここに表示されます。" },
+  "refLost": {
+    "notice": "このマークは今は論文上にありません",
+    "move": "論文にマークし直す",
+    "none": "論文に近い文が見つかりません。論文上でドラッグして語を選んでください"
+  },
+  "trMany": {
+    "move": "新しい訳文にマークし直す",
+    "cancel": "キャンセル",
+    "noTranslation": "この段落の訳文を取得できないため、マークを付けられません。",
+    "undo": "元に戻す",
+    "notice": "訳文が変わったため、このマークは今は論文上にありません",
+    "confirm": "確定",
+    "tip": "両端の丸をドラッグして範囲を調整（キーボード：Tab で丸へ移動し、矢印キー）",
+    "stale": "訳文がちょうど更新されたため、新しい版で最も近い位置に移しました",
+    "handleStart": "マークの始点",
+    "handleEnd": "マークの終点",
+    "handleStartText": "「{{words}}…」から",
+    "handleEndText": "「…{{words}}」まで、{{count}} 文字",
+    "undoneGone": "元に戻しましたが、前回マークした語句はもう新しい訳文にありません"
+  },
   "table": {
     "rowOptions": "行のオプション",
     "columnOptions": "列のオプション",
@@ -488,6 +506,7 @@
     "joined": "同じマークにまとめました",
     "split": "分ける",
     "splitFailed": "マークを分けられませんでした。",
+    "moveFailed": "マークを移せませんでした。",
     "eraseFailed": "この部分を消せませんでした。",
     "retry": "再試行",
     "placeTimeout": "この箇所が論文のどこにあるか、時間内に見つけられませんでした。",
@@ -500,8 +519,6 @@
     "trUnavailable": "この段落の訳文を取得できないため、訳文上にこのマークを表示できません",
     "trChanged": "マークを付けた後で訳文が変わりました",
     "trTimeout": "訳文が間に合わず、このマークを表示できませんでした",
-    "trOnOriginal": "訳文が変わったため、現在は原文を表示しています",
-    "trOnOriginalOpen": "訳文が変わったため、現在は原文を表示しています：付箋を開く",
     "notFound": "このマークはここでは論文上に描かれていません。",
     "showingHidden": "非表示の色を表示しています",
     "hideAgain": "再び隠す",
@@ -571,10 +588,6 @@
     "footer": "ここで直接編集 · 自動保存",
     "openInNotes": "ノートで開く",
     "filedIn": "{{note}}に記録",
-    "openInNote": "{{note}}で開く",
-    "show": "表示",
-    "showHint": "論文でこの箇所を表示",
-    "showNamed": "論文でこの箇所を表示：{{where}}",
     "trMarkedIn": "{{lang}}でマーク済み。論文は{{shown}}を表示中",
     "trOriginal": "原文",
     "trSwitch": "{{lang}}に切り替え",
@@ -652,5 +665,14 @@
     "red": "赤",
     "blockItem": "色…",
     "blockTitle": "ブロックの色"
+  },
+  "markRange": {
+    "done": "マークの範囲を更新しました",
+    "group": "マークの範囲を編集",
+    "found": "最も近い位置を見つけました。比べてから確定してください",
+    "then": "当時マークした語句",
+    "now": "いま選んだ語句",
+    "edit": "範囲を編集",
+    "editTitle": "論文上で両端をドラッグしてこのマークの範囲を変えます"
   }
 }

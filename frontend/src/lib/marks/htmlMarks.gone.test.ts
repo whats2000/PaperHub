@@ -1,9 +1,10 @@
-/** A mark on a translation whose words are gone is drawn on the original
- * paragraph (board item `tr-original`). */
+/** A mark on a translation whose words are gone is not drawn on the paper
+ * at all, nor its 文 (board item tr-many v6, replacing `tr-original`): its
+ * note block says so and offers to put it on words of the new translation. */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import { chunkMap } from "@/lib/marks/anchor";
-import { attachHtmlMarks, MK_STYLE_ID, type HtmlMarksHandle, type HtmlMarksOptions } from "@/lib/marks/htmlMarks";
+import { attachHtmlMarks, type HtmlMarksHandle, type HtmlMarksOptions } from "@/lib/marks/htmlMarks";
 import { useTrWordsStore, wordsGone, wordsState } from "@/lib/marks/trWords";
 import type { Mark, MarkColorInfo } from "@/types/notes";
 
@@ -86,7 +87,7 @@ afterEach(() => {
 });
 
 describe("a mark whose translated words are gone", () => {
-  it("covers the whole original paragraph in its own style and colour, with a dashed 文, whatever translation shows", () => {
+  it("is not drawn on the paper, nor its 文, whatever translation shows", () => {
     for (const [html, translation] of [
       ["", null],
       [boxHtml("別の言語", "ok", "日本語"), "日本語"],
@@ -96,74 +97,45 @@ describe("a mark whose translated words are gone", () => {
     ] as const) {
       const doc = makeDoc(html);
       const h = attach(doc, { translation });
-      expect(drawn(doc).map(box)).toEqual([
-        [50, 40, 300, 20],
-        [50, 64, 200, 20],
-      ]);
-      expect(drawn(doc).every((el) => el.dataset.style === "highlight" && el.dataset.color === "purple")).toBe(true);
-      expect(marker(doc)!.hasAttribute("data-changed")).toBe(true);
-      expect(h.shownAs("mt")).toBe("original");
-      expect(doc.getElementById(MK_STYLE_ID)!.textContent).toContain(".ph-mk-tr[data-changed] { border-style: dashed; }");
+      expect(drawn(doc)).toHaveLength(0);
+      expect(marker(doc)).toBeNull();
+      expect(h.shownAs("mt")).toBeNull();
+      expect(h.rects("mt")).toEqual([]);
     }
   });
 
-  it("paints nothing twice: an element that wraps is listed with its own text, a formula with its parts", () => {
-    const doc = makeDoc();
-    rects.mockImplementation(
-      () =>
-        [
-          new DOMRect(50, 40, 200, 20), // text
-          new DOMRect(250, 40, 100, 20), // <em>, on two lines
-          new DOMRect(50, 64, 80, 20),
-          new DOMRect(250, 40, 100, 20), // its text
-          new DOMRect(50, 64, 80, 20),
-          new DOMRect(140, 60, 60, 28), // a formula
-          new DOMRect(145, 66, 10, 12), // its parts
-          new DOMRect(160, 62, 30, 24),
-        ] as unknown as DOMRectList,
-    );
-    attach(doc);
-    expect(drawn(doc).map(box)).toEqual([
-      [50, 40, 300, 20],
-      [50, 64, 80, 20],
-      [140, 60, 60, 28],
-    ]);
-  });
-
-  it("is where the note card points: its lines, not the 文", () => {
+  it("still knows its paragraph (to put it on the new translation there)", () => {
     const doc = makeDoc();
     const h = attach(doc);
-    const [line] = drawn(doc);
-    line!.getBoundingClientRect = () => new DOMRect(50, 40, 300, 20);
-    expect(h.rects("mt").map((r) => r.width)).toEqual([300]);
+    expect(h.paragraphOf("mt")).toBe(doc.getElementById("p2"));
   });
 
-  it("is drawn from the loaded translation, whatever is stored, and stays there with translation off", () => {
+  it("goes by the loaded translation, whatever is stored, and stays gone with translation off", () => {
     const doc = makeDoc(boxHtml(NEW));
     const h = attach(doc, { marks: [trMark()], translation: LANG });
-    expect(h.shownAs("mt")).toBe("original");
+    expect(h.shownAs("mt")).toBeNull();
+    expect(wordsGone(trMark())).toBe(true);
     doc.querySelector(".ph-tr")!.remove();
     h.update({ translation: null });
-    expect(h.shownAs("mt")).toBe("original");
+    expect(h.shownAs("mt")).toBeNull();
+    expect(marker(doc)).toBeNull();
   });
 
-  it("goes back to the translation once that holds its words again, and stays known to be there", () => {
+  it("comes back on the translation once that holds its words again, and stays known to be there", () => {
     const doc = makeDoc(boxHtml(TRANSLATED));
     const mark = gone();
     const h = attach(doc, { marks: [mark], translation: LANG });
     expect(h.shownAs("mt")).toBe("text");
     expect(drawn(doc).map(box)).toEqual([[50, 100, 60, 20]]);
-    expect(marker(doc)).toBeNull();
     expect(wordsGone(mark)).toBe(false);
     // Translation off: an ordinary 文, as its words are known to be there.
     doc.querySelector(".ph-tr")!.remove();
     h.update({ translation: null });
     expect(h.shownAs("mt")).toBe("marker");
-    expect(drawn(doc)).toHaveLength(0);
-    expect(marker(doc)!.hasAttribute("data-changed")).toBe(false);
+    expect(marker(doc)).not.toBeNull();
   });
 
-  it("is never on the original for a translation that is off, another language, loading or failed", () => {
+  it("is a 文 as before while a translation that is off, another language, loading or failed can't tell", () => {
     for (const [html, translation, reason] of [
       ["", null, "off"],
       [boxHtml("別の言語", "ok", "日本語"), "日本語", "off"],
@@ -179,59 +151,28 @@ describe("a mark whose translated words are gone", () => {
     }
   });
 
-  it("counts as gone when one of its pieces is, and is drawn once, never in both places", () => {
+  it("counts as gone when one of its pieces is (an erased piece doesn't count)", () => {
     const doc = makeDoc(boxHtml(TRANSLATED));
     const two = trMark();
     two.pieces = [two.pieces[0]!, { ...two.pieces[0]!, quote: "不見的字" }];
     const h = attach(doc, { marks: [two], translation: LANG });
-    expect(h.shownAs("mt")).toBe("original");
-    expect(drawn(doc).map(box).every(([, top]) => top! < 100)).toBe(true);
-    // An erased piece doesn't count.
+    expect(h.shownAs("mt")).toBeNull();
     h.update({ marks: [{ ...two, pieces: [two.pieces[0]!, { ...two.pieces[1]!, erased: true }] }] });
     expect(h.shownAs("mt")).toBe("text");
   });
 
-  it("follows its paragraph when the paragraphs are renumbered", () => {
-    const doc = makeDoc(boxHtml(TRANSLATED).replace("h:3", "h:9"));
-    expect(attach(doc, { marks: [trMark()], translation: LANG }).shownAs("mt")).toBe("text");
-  });
-
-  it("is not drawn when its paragraph isn't found, as before", () => {
-    const doc = makeDoc();
-    const lost = gone();
-    lost.pieces = [{ ...lost.pieces[0]!, orig: "Not in this paper." }];
-    expect(attach(doc, { marks: [lost] }).shownAs("mt")).toBeNull();
-    expect(marker(doc)).toBeNull();
-  });
-
-  it("hides with its colour, and dims with Focus", () => {
-    const doc = makeDoc();
-    const h = attach(doc, { focusIds: new Set(["other"]) });
-    expect(drawn(doc)).toHaveLength(2);
-    expect(drawn(doc).every((el) => el.hasAttribute("data-dim"))).toBe(true);
-    h.update({ colors: COLORS.map((c) => ({ ...c, visible: c.color !== "purple" })) });
-    expect(h.shownAs("mt")).toBeNull();
-  });
-
-  it("fades every old line out and every new line in as it moves (200 ms each)", () => {
+  it("fades out where it was when its words go (200 ms)", () => {
     vi.useFakeTimers();
-    const doc = makeDoc(boxHtml(NEW));
+    const doc = makeDoc(boxHtml(TRANSLATED));
     const h = attach(doc, { marks: [trMark()], translation: LANG });
     const before = drawn(doc);
-    expect(before.map((el) => el.style.animation)).toEqual(["", ""]);
-    doc.querySelector(".ph-tr-inner")!.textContent = TRANSLATED;
-    h.update({});
-    // The old ones fade out where they were; none becomes the new one.
-    expect(before.every((el) => el.hasAttribute("data-leaving") && !el.hasAttribute("data-restyle"))).toBe(true);
-    expect(before.map(box)[1]).toEqual([50, 64, 200, 20]);
-    expect(drawn(doc).map(box)).toEqual([[50, 100, 60, 20]]);
-    const back = drawn(doc);
+    expect(before).toHaveLength(1);
     doc.querySelector(".ph-tr-inner")!.textContent = NEW;
     h.update({});
-    expect(back[0]!.hasAttribute("data-leaving")).toBe(true);
-    expect(drawn(doc).map((el) => el.style.animation)).toEqual(["", ""]);
+    expect(before[0]!.hasAttribute("data-leaving")).toBe(true);
+    expect(drawn(doc)).toHaveLength(0);
     vi.advanceTimersByTime(300);
-    expect(doc.querySelectorAll(".ph-mk")).toHaveLength(2);
+    expect(doc.querySelectorAll(".ph-mk")).toHaveLength(0);
   });
 });
 
@@ -265,7 +206,7 @@ describe("what the reader says about the original paragraph", () => {
     const here = gone();
     const lost = nowhere("ml");
     attach(makeDoc(), { marks: [here, lost] });
-    expect([wordsState(here), wordsState(lost)]).toEqual(["original", "kept"]);
+    expect([wordsState(here), wordsState(lost)]).toEqual(["gone", "kept"]);
   });
 
   it("nothing while the paper is still being typeset: not found is not final yet", async () => {
@@ -275,7 +216,7 @@ describe("what the reader says about the original paragraph", () => {
       const lost = nowhere();
       attach(t.doc, { marks: [lost] });
       expect(useTrWordsStore.getState().looked).toEqual({});
-      expect(wordsState(lost)).toBe("original");
+      expect(wordsState(lost)).toBe("gone");
       if (how === "finish") t.finish();
       else t.fail(new Error("typesetting failed"));
       await settled(t.doc);
@@ -291,14 +232,13 @@ describe("what the reader says about the original paragraph", () => {
     m.pieces = [{ ...m.pieces[0]!, orig: "We predict $x$ ahead." }];
     const h = attach(t.doc, { marks: [m] });
     expect(h.shownAs("mt")).toBeNull();
-    expect(wordsState(m)).toBe("original");
+    expect(wordsState(m)).toBe("gone");
     t.doc.querySelector("mjx-container")!.innerHTML = '<annotation encoding="application/x-tex">x</annotation>';
     t.finish();
     await settled(t.doc);
     await settled(t.doc);
-    expect(wordsState(m)).toBe("original");
+    expect(wordsState(m)).toBe("gone");
     expect(useTrWordsStore.getState().looked.mt!.found).toBe(true);
-    expect(marker(t.doc)!.hasAttribute("data-changed")).toBe(true);
   });
 
   it("goes back to found in a paper that holds it", () => {
@@ -308,116 +248,50 @@ describe("what the reader says about the original paragraph", () => {
     attach(empty, { marks: [m] });
     expect(wordsState(m)).toBe("kept");
     attach(makeDoc(), { marks: [m] });
-    expect(wordsState(m)).toBe("original");
+    expect(wordsState(m)).toBe("gone");
   });
 
   it("nothing of a mark it doesn't draw (a hidden colour); Show my marks off changes nothing", () => {
     const m = nowhere();
     attach(makeDoc(), { marks: [m], colors: COLORS.map((c) => ({ ...c, visible: c.color !== "purple" })) });
-    expect(wordsState(m)).toBe("original");
+    expect(wordsState(m)).toBe("gone");
     const here = gone("mh");
     attach(makeDoc(), { marks: [here], visible: false });
-    expect(wordsState(here)).toBe("original");
+    expect(wordsState(here)).toBe("gone");
     expect(useTrWordsStore.getState().looked.mh!.found).toBe(true);
   });
 });
 
-describe("clicks on a mark on the original", () => {
-  const click = (doc: Document, x: number, y: number, el: Element = doc.body) => {
-    const ev = new MouseEvent("click", { bubbles: true, cancelable: true, clientX: x, clientY: y });
-    el.dispatchEvent(ev);
-    return ev;
-  };
-
-  it("open the mark: no piece is under the pointer (the English is not the marked text)", () => {
-    const doc = makeDoc();
-    const onClick = vi.fn();
-    attach(doc, { onClick, pen: "green" });
-    click(doc, 100, 70);
-    expect(onClick.mock.calls).toEqual([["mt", null]]);
-    // Nothing there to erase: no "click to erase" ring either.
-    expect(drawn(doc).every((el) => el.dataset.place === "original")).toBe(true);
-    expect(doc.getElementById(MK_STYLE_ID)!.textContent).toContain('.ph-mk[data-place="original"] { outline: none; }');
-  });
-
-  it("leave a link in the paragraph to its own click", () => {
-    const doc = makeDoc();
-    const onClick = vi.fn();
-    attach(doc, { onClick });
-    click(doc, 100, 50);
-    expect(onClick).toHaveBeenCalledTimes(1);
-    const ev = new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 100, clientY: 50 });
-    doc.getElementById("link")!.dispatchEvent(ev);
-    expect(ev.defaultPrevented).toBe(false);
-    expect(onClick).toHaveBeenCalledTimes(1);
-  });
-
-  it("go to a mark on the paper's own words there first, whichever was made first", () => {
-    const own = trMark("own", { lang: null, source_ref: null, color: "green" });
-    own.pieces = [{ quote: "pose ahead", chunk_start: 102, chunk_end: 102 }];
-    for (const marks of [
-      [own, gone()],
-      [gone(), own],
-    ]) {
-      const doc = makeDoc();
-      const onClick = vi.fn();
-      attach(doc, { marks, onClick });
-      click(doc, 60, 50); // both
-      click(doc, 200, 50); // the paragraph only
-      expect(onClick.mock.calls).toEqual([
-        ["own", 0],
-        ["mt", null],
-      ]);
-    }
-  });
-
-  it("find each of several highlights on one paragraph where it shows", () => {
-    const doc = makeDoc();
-    const onClick = vi.fn();
-    attach(doc, { marks: [gone("a"), gone("b", { color: "green" })], onClick });
-    expect(drawn(doc, "a").map(box)[0]).toEqual([50, 40, 300, 10]);
-    expect(drawn(doc, "b").map(box)[0]).toEqual([50, 50, 300, 10]);
-    click(doc, 100, 44);
-    click(doc, 100, 56);
-    expect(onClick.mock.calls.map((c) => c[0] as string)).toEqual(["a", "b"]);
-    // Each has its own 文, one under the other.
-    expect(box(marker(doc, "a")!)[1]).not.toBe(box(marker(doc, "b")!)[1]);
-  });
-
-  it("find each of several bars and lines where it shows", () => {
-    const doc = makeDoc();
-    const onClick = vi.fn();
-    attach(doc, {
-      marks: [
-        gone("b1", { style: "bar" }),
-        gone("b2", { style: "bar", color: "green" }),
-        gone("u1", { style: "underline" }),
-        gone("u2", { style: "wavy", color: "green" }),
+describe("a mark moved onto words of the new translation", () => {
+  const moved = (over: Partial<Mark> = {}) =>
+    trMark("mt", {
+      pieces: [
+        {
+          quote: "預測代理的姿態",
+          orig: SOURCE,
+          lang: LANG,
+          source_ref: "h:3",
+          chunk_start: 102,
+          chunk_end: 102,
+          tr_now: { quote: "全新的翻譯", tr_start: 0, tr_end: 5, tr_prefix: "", tr_suffix: "。" },
+        },
+        { quote: "姿態", orig: SOURCE, lang: LANG, source_ref: "h:3", chunk_start: 102, chunk_end: 102, tr_folded: true },
       ],
-      onClick,
+      ...over,
     });
-    const bars = ["b1", "b2"].map((id) => {
-      const [l, t, w, h] = box(drawn(doc, id)[0]!);
-      return [l! + w! / 2, t! + h! / 2] as const;
-    });
-    expect(new Set(bars.map(([x]) => x)).size).toBe(2);
-    // A line is drawn along its box's bottom.
-    const lines = ["u1", "u2"].map((id) => {
-      const [l, t, , h] = box(drawn(doc, id)[0]!);
-      return [l! + 100, t! + h! - 1] as const;
-    });
-    expect(lines[0]![1]).not.toBe(lines[1]![1]);
-    for (const [x, y] of [...bars, ...lines]) click(doc, x, y);
-    expect(onClick.mock.calls.map((c) => c[0] as string)).toEqual(["b1", "b2", "u1", "u2"]);
+
+  it("is drawn on those words in a translation of its language, also one opened for that paragraph alone", () => {
+    const doc = makeDoc(boxHtml(NEW));
+    const h = attach(doc, { marks: [moved()], translation: null });
+    expect(h.shownAs("mt")).toBe("text");
+    expect(drawn(doc)).toHaveLength(1);
+    expect(wordsGone(moved())).toBe(false);
   });
 
-  it("keep beside the bar of a mark on the paper's own words there", () => {
-    const own = trMark("own", { lang: null, source_ref: null, color: "green", style: "bar" });
-    own.pieces = [{ quote: "pose ahead", chunk_start: 102, chunk_end: 102 }];
-    const doc = makeDoc();
-    attach(doc, { marks: [gone("a", { style: "bar" }), own] });
-    const [l1] = box(drawn(doc, "a")[0]!);
-    const [l2] = box(drawn(doc, "own")[0]!);
-    expect(Math.abs(l1! - l2!)).toBeGreaterThanOrEqual(4);
+  it("is not drawn once those words are gone too", () => {
+    const doc = makeDoc(boxHtml("又一個翻譯。"));
+    const h = attach(doc, { marks: [moved()], translation: LANG });
+    expect(h.shownAs("mt")).toBeNull();
+    expect(marker(doc)).toBeNull();
   });
 });

@@ -1139,8 +1139,72 @@ describe("a short mark as an inline citation [user, 2026-11-21]", () => {
       } as never,
     ]);
     await notes.flush(7);
-    await waitFor(() => expect(calls).toEqual(["restore "]));
+    // The server keeps it (the chip still uses it): nothing to restore.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls).toEqual([]);
     expect(useMarksStore.getState().marksByPaper[3]!.map((m) => m.id)).toEqual(["mk_c"]);
     expect(toastFn).not.toHaveBeenCalled();
+  });
+});
+
+describe("a mark block deleted while another block still uses the mark (live bug B, 2026-12-03)", () => {
+  const ops = http.post(`${API_BASE_URL}/notes/7/ops`, () =>
+    HttpResponse.json({ note_id: 7, revision: 5, applied: ["b_q"], rejected: [], suggested: [], reparented: [], change_set_id: "cs" }),
+  );
+  const cited = { ...block("p9", "paragraph"), content: [{ type: "markCite", props: { markId: "mk_1", text: "", paperId: 3 } }] } as unknown as NoteBlock;
+  const copy = block("b_copy", "paperQuote", { markId: "mk_1" });
+
+  it.each([
+    ["an inline citation", cited],
+    ["a copy of its block", copy],
+  ])("%s: the mark stays, nothing is restored or deleted, the note is not reloaded (its undo stays)", async (_n, other) => {
+    const calls: string[] = [];
+    server.use(
+      ops,
+      http.post(`${API_BASE_URL}/marks/mk_1/restore`, () => {
+        calls.push("restore");
+        return HttpResponse.json({ revision: 6, applied: [], rejected: [] });
+      }),
+      http.delete(`${API_BASE_URL}/marks/mk_1`, () => {
+        calls.push("delete");
+        return HttpResponse.json({ revision: 6, applied: [], rejected: [] });
+      }),
+      http.get(`${API_BASE_URL}/marks`, () => HttpResponse.json([{ ...MARK, note_id: 7 }])),
+    );
+    useMarksStore.setState({ marksByPaper: { 3: [{ ...MARK, note_id: 7 }] } });
+    useNotesStore.setState((s) => ({
+      notes: { 7: { ...s.notes[7]!, blocks: [...s.notes[7]!.blocks, block("b_q", "paperQuote", { markId: "mk_1" }), other] } },
+    }));
+    const notes = useNotesStore.getState();
+    notes.applyLocal(7, [{ op: "delete", block_id: "b_q" }]);
+    await notes.flush(7);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls).toEqual([]);
+    expect(noteLoads).toBe(0);
+    expect(useMarksStore.getState().marksByPaper[3]!.map((m) => m.id)).toEqual(["mk_1"]);
+    expect(toastFn).not.toHaveBeenCalledWith("Removed from the paper and the note", expect.anything());
+  });
+});
+
+describe("a copy of the block in another note does not keep the mark (the server's rule)", () => {
+  it("deleting its block in its own note says so, with Undo", async () => {
+    server.use(
+      http.post(`${API_BASE_URL}/notes/7/ops`, () =>
+        HttpResponse.json({ note_id: 7, revision: 5, applied: ["b_q"], rejected: [], suggested: [], reparented: [], change_set_id: "cs" }),
+      ),
+      http.get(`${API_BASE_URL}/marks`, () => HttpResponse.json([])),
+    );
+    useMarksStore.setState({ marksByPaper: { 3: [{ ...MARK, note_id: 7 }] } });
+    useNotesStore.setState((s) => ({
+      notes: {
+        7: { ...s.notes[7]!, blocks: [...s.notes[7]!.blocks, block("b_q", "paperQuote", { markId: "mk_1" })] },
+        8: { ...s.notes[7]!, note: { ...s.notes[7]!.note, id: 8 }, blocks: [block("b_copy", "paperQuote", { markId: "mk_1" })] },
+      },
+    }));
+    const notes = useNotesStore.getState();
+    notes.applyLocal(7, [{ op: "delete", block_id: "b_q" }]);
+    await notes.flush(7);
+    await waitFor(() => expect(toastFn).toHaveBeenCalledWith("Removed from the paper and the note", expect.anything()));
+    expect(useMarksStore.getState().marksByPaper[3]).toEqual([]);
   });
 });

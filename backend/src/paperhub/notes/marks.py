@@ -144,7 +144,9 @@ def mark_from_row(row: Any) -> dict[str, Any]:
 
 async def _get(conn: aiosqlite.Connection, mark_id: str) -> dict[str, Any]:
     async with conn.execute(
-        f"SELECT {MARK_COLS} FROM note_marks WHERE id = ?", (mark_id,)
+        # One user for now (owner 1, as everywhere): the guard is in place
+        # for accounts later.
+        f"SELECT {MARK_COLS} FROM note_marks WHERE id = ? AND owner_id = 1", (mark_id,)
     ) as cur:
         row = await cur.fetchone()
     if row is None:
@@ -290,6 +292,13 @@ def _validate(kind: str, view: str, pieces: list[dict[str, Any]]) -> None:
         raise MarkInputError("a mark needs at least one piece")
 
 
+def _now_quote(first: dict[str, Any]) -> str | None:
+    now = first.get("tr_now")
+    if isinstance(now, dict) and isinstance(now.get("quote"), str) and now["quote"].strip():
+        return str(now["quote"])
+    return None
+
+
 def block_props(m: dict[str, Any]) -> dict[str, Any]:
     live = live_pieces(m["pieces"])
     first = live[0] if live else {}
@@ -300,7 +309,10 @@ def block_props(m: dict[str, Any]) -> dict[str, Any]:
         source["section"] = m["section_key"]
     props: dict[str, Any] = {
         "markId": m["id"], "color": m["color"], "kind": m["kind"],
-        "quote": joined_quote(live),
+        # Only the words the mark is on now (board item tr-replace): moved
+        # onto words of a new translation, those (``tr_now``); else its
+        # pieces. A changed range looks as if it was marked that way.
+        "quote": _now_quote(first) or joined_quote(live),
         "pieces": live, "source": source,
     }
     if m.get("style"):

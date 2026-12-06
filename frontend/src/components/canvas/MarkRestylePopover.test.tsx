@@ -352,11 +352,15 @@ describe("the pill on a reference block", () => {
       </NoteEditorContext.Provider>,
     );
 
+  /** The tag line without its hover actions (Edit range, Inline citation). */
+  const headText = (row: Element) =>
+    [...row.childNodes].filter((n) => !(n instanceof Element && n.hasAttribute("data-head-act"))).map((n) => n.textContent).join("");
+
   it("stands where the colour's name was, and the block follows its mark, not its own props", () => {
     seed(mark({ color: "blue", style: "bar" }));
     inNote(<PaperQuoteView id="q1" props={props()} />);
     const ref = screen.getByTestId("paper-ref-q1");
-    expect(ref.firstElementChild!.textContent).toBe("From the paper · Methods we reuse · §2");
+    expect(headText(ref.firstElementChild!)).toBe("From the paper · Methods we reuse · §2");
     expect([ref.dataset.style, ref.dataset.color]).toEqual(["bar", "blue"]);
     click(pill());
     fireEvent.click(screen.getByRole("button", { name: "Colour: Key result" }));
@@ -364,21 +368,20 @@ describe("the pill on a reference block", () => {
     expect(ref.style.getPropertyValue("--mc")).toBe("var(--hl-green)");
   });
 
-  it("keeps the dot before the section with the pill, so the section on a line of its own starts with its name", () => {
+  it("keeps the colour with its label, so where it is on a line of its own starts with its dot and name", () => {
     inNote(<PaperQuoteView id="q1" props={props()} />);
     const row = screen.getByTestId("paper-ref-q1").firstElementChild!;
-    // The row wraps between its items, never inside the pill's.
-    const items = Array.from(row.children);
-    const at = items.findIndex((item) => item.contains(pill()));
-    expect(items[at]!.textContent).toBe("Key result · ");
-    expect(items[at]!.className).toContain("shrink-0");
-    expect(items[at + 1]!.textContent).toBe("§2");
-    expect(row.textContent).toBe("From the paper · Key result · §2");
+    // The row wraps between its two groups, never inside the pill's.
+    const what = row.querySelector("[data-head-what]")!;
+    expect(what.contains(pill())).toBe(true);
+    expect(what.textContent).toBe("From the paper · Key result");
+    expect(row.querySelector("[data-head-where]")!.textContent).toBe(" · §2");
+    expect(headText(row)).toBe("From the paper · Key result · §2");
   });
 
   it("has no dot after it with no section or page", () => {
     inNote(<PaperQuoteView id="q1" props={props({ source: "{}" })} />);
-    expect(screen.getByTestId("paper-ref-q1").firstElementChild!.textContent).toBe("From the paper · Key result");
+    expect(headText(screen.getByTestId("paper-ref-q1").firstElementChild!)).toBe("From the paper · Key result");
   });
 
   it("a figure's block has it too", () => {
@@ -400,7 +403,7 @@ describe("the pill on a reference block", () => {
     useMarksStore.setState({ marksByPaper: { 3: [] } });
     inNote(<PaperQuoteView id="q1" props={props()} />);
     expect(pill()).toBeNull();
-    expect(screen.getByText("From the paper · Key result · §2")).toBeInTheDocument();
+    expect(screen.getByTestId("paper-ref-q1").firstElementChild!.textContent).toBe("From the paper · Key result · §2");
     inNote(<PaperQuoteView id="q2" props={props({ markId: "" })} />);
     expect(pill()).toBeNull();
   });

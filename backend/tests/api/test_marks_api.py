@@ -208,3 +208,81 @@ async def test_the_palette_route_is_not_taken_for_a_mark(client: AsyncClient) ->
     r = await client.patch("/marks/colors/green", json={"name": "Finding"})
     assert r.status_code == 200
     assert next(c for c in r.json() if c["color"] == "green")["name"] == "Finding"
+
+
+
+async def test_moving_a_translation_mark_via_api(client: AsyncClient, tmp_path: Path) -> None:
+    async with aiosqlite.connect(tmp_path / "paperhub.db") as conn:
+        await conn.execute(
+            "INSERT INTO translations (paper_content_id, block_key, language, "
+            "source_hash, memory_hash, text, model) VALUES "
+            "(1, 'h:0', '繁體中文', 'h2', 'm', '那隻貓待著。', 'x')")
+        await conn.commit()
+    piece = {**_piece("貓坐著"), "orig": "The cat sat.", "lang": "繁體中文", "source_ref": "h:0"}
+    mark = (await client.post("/marks", json=_body(
+        pieces=[piece], lang="繁體中文", source_ref="h:0"))).json()["mark"]
+    now = {"quote": "那隻貓", "tr_start": 0, "tr_end": 3, "tr_prefix": "", "tr_suffix": "待著"}
+    r = await client.put(f"/marks/{mark['id']}/translation-words", json={"now": now})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["status"] == "ok" and out["pieces"][0]["tr_now"]["hash"] == "h2"
+    # One look: the block shows the words the mark is on now.
+    assert out["block_props"]["quote"] == "那隻貓"
+    bad =await client.put(f"/marks/{mark['id']}/translation-words",
+                           json={"now": {**now, "quote": "狗"}})
+    assert bad.status_code == 422
+    # 復原 to words no longer there: back on its own words, not a 422.
+    undone = await client.put(f"/marks/{mark['id']}/translation-words",
+                              json={"now": {**now, "quote": "狗"}, "undo": True})
+    assert undone.status_code == 200 and "tr_now" not in undone.json()["pieces"][0]
+    back = await client.put(f"/marks/{mark['id']}/translation-words", json={"now": None})
+    assert back.status_code == 200 and back.json()["status"] == "translation_changed"
+    assert (await client.put("/marks/mk_nope/translation-words", json={"now": None})).status_code == 404
+    # Deleted, its block still shown elsewhere: revive_on a block that does
+    # not show it is refused; the undo field is accepted.
+    await client.delete(f"/marks/{mark['id']}")
+    refused = await client.put(f"/marks/{mark['id']}/translation-words",
+                               json={"now": now, "revive_on": "b_nope"})
+    assert refused.status_code == 409
+    gone = await client.put(f"/marks/{mark['id']}/translation-words", json={"now": now})
+    assert gone.status_code == 409
+
+
+async def test_one_mark_deleted_too(client: AsyncClient) -> None:
+    piece = {**_piece("貓坐著"), "orig": "The cat sat.", "lang": "繁體中文", "source_ref": "h:4"}
+    mark = (await client.post("/marks", json=_body(
+        pieces=[piece], lang="繁體中文", source_ref="h:4"))).json()["mark"]
+    got = await client.get(f"/marks/{mark['id']}")
+    assert got.status_code == 200 and got.json()["deleted_at"] is None
+    await client.delete(f"/marks/{mark['id']}")
+    gone = await client.get(f"/marks/{mark['id']}")
+    assert gone.status_code == 200 and gone.json()["deleted_at"] is not None
+    assert gone.json()["source_ref"] == mark["source_ref"]
+    assert (await client.get("/marks/mk_nope")).status_code == 404
+
+
+async def test_putting_a_mark_back_on_the_papers_own_words(client: AsyncClient) -> None:
+    mark = (await client.post("/marks", json=_body(pieces=[_piece("hello")]))).json()["mark"]
+    await client.delete(f"/marks/{mark['id']}")
+    refused = await client.put(f"/marks/{mark['id']}/words", json={"pieces": [_piece("hi")], "revive_on": "b_nope"})
+    assert refused.status_code == 409
+    gone = await client.put(f"/marks/{mark['id']}/words", json={"pieces": [_piece("hi")]})
+    assert gone.status_code == 409
+    assert (await client.put("/marks/mk_nope/words", json={"pieces": [_piece("hi")]})).status_code == 404
+
+
+async def test_a_move_says_what_the_mark_was_just_before(client: AsyncClient) -> None:
+    mark = (await client.post("/marks", json=_body(pieces=[_piece("hello")]))).json()["mark"]
+    new = {**_piece("hi"), "chunk_start": 0}
+    out = (await client.put(f"/marks/{mark['id']}/words", json={"pieces": [new]})).json()
+    assert out["prior"]["pieces"][0]["quote"] == "hello" and out["prior"]["status"] == "ok"
+    assert "revived_from" not in out
+
+
+async def test_a_move_of_a_deleted_mark_says_when_it_was_deleted(client: AsyncClient) -> None:
+    mark = (await client.post("/marks", json=_body(pieces=[_piece("hello")]))).json()["mark"]
+    out = (await client.put(f"/marks/{mark['id']}/words", json={"pieces": [_piece("hi")]})).json()
+    assert out["prior"]["deleted_at"] is None
+    bad = await client.put(f"/marks/{mark['id']}/words",
+                           json={"pieces": [_piece("hi")], "delete_onto": "b_x", "deleted_at": "yesterday"})
+    assert bad.status_code in (400, 422)

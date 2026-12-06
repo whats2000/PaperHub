@@ -73,9 +73,10 @@ function props(over: Partial<MarkProps> = {}): MarkProps {
   };
 }
 
-function view(over: Partial<MarkProps> = {}) {
+function view(over: Partial<MarkProps> = {}, inCard = false) {
+  const card = inCard ? { markId: "mk_x", onJump: () => undefined } : undefined;
   return render(
-    <NoteEditorContext.Provider value={{ noteId: 1, paperContentId: 3, paperTitle: "Empathy" }}>
+    <NoteEditorContext.Provider value={{ noteId: 1, paperContentId: 3, paperTitle: "Empathy", ...(card ? { card } : {}) }}>
       <PaperQuoteView id="b1" props={props(over)} />
     </NoteEditorContext.Provider>,
   );
@@ -112,13 +113,26 @@ describe("a long quote shows only its head and tail (H5b.1 long quote)", () => {
     expect(gap()).not.toBeNull();
   });
 
+  it("in the note card (narrower): folds above 5 lines, keeping 2 head lines and 1 tail line", () => {
+    lines = 5;
+    const { unmount } = view({}, true);
+    expect(gap()).toBeNull();
+    unmount();
+    lines = 6;
+    view({}, true);
+    expect((document.querySelector("[data-quote-head]") as HTMLElement).style.maxHeight).toBe("2lh");
+    expect((document.querySelector("[data-quote-tail]") as HTMLElement).style.height).toBe("1lh");
+    // 6 lines - 2 head - 1 tail.
+    expect(gap()!.textContent).toBe("⋯ 3 more lines · Show all");
+  });
+
   it("shows the first 3 lines fading out, a dashed bar with the hidden count, and the last 2 lines fading in", () => {
     view();
     const head = document.querySelector("[data-quote-head]")!;
     const tail = document.querySelector("[data-quote-tail]")!;
-    expect(head.className).toContain("max-h-[3lh]");
+    expect((head as HTMLElement).style.maxHeight).toBe("3lh");
     expect(head.className).toContain("mask-image");
-    expect(tail.className).toContain("h-[2lh]");
+    expect((tail as HTMLElement).style.height).toBe("2lh");
     expect(tail.className).toContain("mask-image");
     // 20 lines - 3 head - 2 tail.
     expect(gap()!.textContent).toBe("⋯ 15 more lines · Show all");

@@ -212,7 +212,7 @@ describe("NoteEditor", () => {
     for (const el of [hidden, comment]) expect(el.closest(".react-renderer")).toBeNull();
   });
 
-  it("shows the anchor-lost and pieces-lost states", async () => {
+  it("shows an anchor lost as a lost reference, and the pieces-lost state", async () => {
     seed([
       blk("q3", {
         type: "paperQuote",
@@ -232,7 +232,9 @@ describe("NoteEditor", () => {
       }),
     ]);
     mount();
-    expect(await screen.findByText(/Anchor lost/)).toBeInTheDocument();
+    // Its anchor gone: the one lost-reference state, the cause unsaid.
+    expect(await screen.findByText("This mark isn't on the paper for now")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark it on the paper again" })).toBeInTheDocument();
     expect(screen.getByText("1 of 2 pieces lost")).toBeInTheDocument();
   });
 

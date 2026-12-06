@@ -243,6 +243,20 @@ export type MarkStyle = "highlight" | "underline" | "wavy" | "bar";
 export type MarkColor = string;
 
 /** One anchored piece of a mark; shape depends on the view (see the plan). */
+/** Words of a paragraph's translation a mark was moved onto, and the hash
+ * of the text they were picked in (set by the server). */
+export interface TrNow {
+  quote: string;
+  tr_start: number;
+  tr_end: number;
+  tr_prefix: string;
+  tr_suffix: string;
+  hash?: string;
+  /** Put back from a lost reference (its mark deleted, its anchor gone),
+   * not moved off a changed translation. */
+  via?: "lost";
+}
+
 export interface MarkPiece {
   quote: string;
   page?: number;
@@ -255,6 +269,15 @@ export interface MarkPiece {
   /** Which save it came from (set by the server): pieces of one stroke read
    * as paragraphs, pieces of strokes joined later with “…”. */
   stroke?: number;
+  /** A mark on a translation moved onto words of the new translation (its
+   * own words were gone): those words. `quote` stays what was marked. */
+  tr_now?: TrNow;
+  /** Put back on other words from a lost reference (a mark on the paper's
+   * own words): the words its quote block keeps, and how it got here. */
+  marked?: string;
+  via?: "lost";
+  /** Folded into the first live piece by that move: not found or judged. */
+  tr_folded?: boolean;
   [key: string]: unknown;
 }
 

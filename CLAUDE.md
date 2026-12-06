@@ -32,7 +32,7 @@ The SRS is decomposed into sequential plans (sub-plans like F6.1 / G1 extend a l
 | H2 — Feedback flywheel ([#40](https://github.com/whats2000/PaperHub/issues/40)): chat thumbs + preset reasons with a trace-signal guess, correction/fork-triggered `feedback:review` background runs, the Feedback page (confirmation queue + stage analysis), HF SFT/DPO export, G1 to-label inbox | **complete** (v2.41) | [H2](docs/superpowers/plans/2026-11-06-paperhub-H2-feedback-flywheel.md) |
 | H3 — Cross-domain ideation ([#38](https://github.com/whats2000/PaperHub/issues/38)): domain-free mechanism cards citing sections, problem-mode + free-exploration ideas on a library graph (d3-force + domain hulls) with a kanban view, idea lifecycle + idea chats, ideation feedback block → G1 inbox | **complete** (v2.41) | [H3](docs/superpowers/plans/2026-11-06-paperhub-H3-cross-domain-ideation.md) |
 | H4 — Agent flow (FR-21): one tool-calling core agent (`core_agent/v8`) replaces router → fixed pipeline — reads sections itself or delegates `gather`, permission tiers + per-chat auto-approve, live trace, trajectory-grade tracing; merge gate G-a…G-d (SRS §III-10.4) | **complete** (v2.42 — plus evidence pages + citation rigor) | [H4](docs/superpowers/plans/2026-11-08-paperhub-H4-agent-flow.md) |
-| H5 — Protected research knowledge (SRS §III-10.5, FR-22–26): **H5a** outbound checkpoint + on-prem defaults + deployer locks ([#48](https://github.com/whats2000/PaperHub/issues/48), [#49](https://github.com/whats2000/PaperHub/issues/49)) → **H5b** notes layer incl. images ([#51](https://github.com/whats2000/PaperHub/issues/51)) → **H5c** one response and note format: answers and note edits share one citation-led format with exact-quote citations → **H5d** experiments + idea ranking ([#45](https://github.com/whats2000/PaperHub/issues/45), [#46](https://github.com/whats2000/PaperHub/issues/46)) → **H5e** answer review ([#47](https://github.com/whats2000/PaperHub/issues/47)) → **H5f** graph growth ([#50](https://github.com/whats2000/PaperHub/issues/50)). PaperHub designs experiments and keeps records; it never executes them | **H5a complete** (v2.43); H5b–H5f plans not yet written | [H5a](docs/superpowers/plans/2026-11-13-paperhub-H5a-outbound-protection.md) |
+| H5 — Protected research knowledge (SRS §III-10.5, FR-22–26): **H5a** outbound checkpoint + on-prem defaults + deployer locks ([#48](https://github.com/whats2000/PaperHub/issues/48), [#49](https://github.com/whats2000/PaperHub/issues/49)) → **H5b** notes layer incl. images ([#51](https://github.com/whats2000/PaperHub/issues/51)) → **H5c** one response and note format: answers and note edits share one citation-led format with exact-quote citations → **H5d** experiments + idea ranking ([#45](https://github.com/whats2000/PaperHub/issues/45), [#46](https://github.com/whats2000/PaperHub/issues/46)) → **H5e** answer review ([#47](https://github.com/whats2000/PaperHub/issues/47)) → **H5f** graph growth ([#50](https://github.com/whats2000/PaperHub/issues/50)). PaperHub designs experiments and keeps records; it never executes them | **H5a complete** (v2.43); **H5b.1** notes core in progress (`feat/plan-h5b1-notes-core`, in PR; no version bump until H5 ships); H5c–H5f plans not yet written | [H5a](docs/superpowers/plans/2026-11-13-paperhub-H5a-outbound-protection.md) · [H5b.1](docs/superpowers/plans/2026-11-16-paperhub-H5b1-notes-core.md) |
 | I — PaperHub as a plugin: external knowledge-base MCP ([#37](https://github.com/whats2000/PaperHub/issues/37)) + skills & packaging ([#39](https://github.com/whats2000/PaperHub/issues/39)) + filesystem MCP | pending (deferred behind H; replaces the old Plan H — its Compare view (FR-04) is **dropped**) | not yet written |
 
 When a plan is in flight, it has a corresponding `feat/plan-X-...` branch. **Plan H shipped in v2.41.0.** **H5a shipped in v2.43.0** (outbound protection; SRS §III-10.5). **H4 shipped in v2.42.0** — the interaction model is now one tool-calling core agent (a general-purpose research assistant) that gathers context and acts through tools over multiple turns, replacing the router → fixed-pipeline flow (SRS §III-10.4) (motivated by run 892: a follow-up lost the conversation because the context gatherers never saw it). H's features are independent of I. I's graph MCP tools build on H's citation graph (#38) — H ships the graph inside the app first; I exposes it to external agents.
@@ -161,14 +161,27 @@ npm run build     # Vite production build
 
 ## Dev-environment caveats
 
+- **Hot reload is `paperhub.devserver`, not `uvicorn --reload`.** uvicorn
+  0.47's reload never finishes on Windows: it sends `CTRL_C_EVENT` to the old
+  worker and waits for it with no timeout, the worker doesn't end, and the
+  OLD code keeps serving after "Reloading..." with no error (a stale route
+  404s, a backend fix silently isn't live). `scripts/start.ps1` therefore runs
+  `python -m paperhub.devserver --watch src`: `watchfiles.run_process`
+  restarts the server on `.py` changes under `src/`, and its stop is
+  `TerminateProcess` on Windows, so the restart always happens (an in-flight
+  SSE stream is cut). The server is a spawn child calling `uvicorn.run` with
+  no `--reload`, so it runs the Proactor loop `app.py` asks for. `-NoReload`
+  runs plain uvicorn. After a backend change, confirm the restart in the log
+  (a new `Started server process`) before testing against `:8000`.
 - **External MCP daemons are spawned with `subprocess.Popen`, not asyncio**
-  (and via the boot script, not the worker, on the supported path). uvicorn's
-  `use_subprocess` (`reload or workers > 1`) makes its loop factory directly
-  instantiate a `SelectorEventLoop` on Windows — bypassing the
-  `WindowsProactorEventLoopPolicy` set in `app.py` — and `SelectorEventLoop`
-  raises `NotImplementedError` on `asyncio.create_subprocess_exec`. So under
-  the documented `--reload` dev flow, an in-worker asyncio spawn of
-  `open-websearch` always failed silently on Windows. The fix: every
+  (and via the boot script, not the worker, on the supported path). Under the
+  old `uvicorn --reload` flow, uvicorn's `use_subprocess` made its loop
+  factory directly instantiate a `SelectorEventLoop` on Windows — bypassing
+  the `WindowsProactorEventLoopPolicy` set in `app.py` — and
+  `SelectorEventLoop` raises `NotImplementedError` on
+  `asyncio.create_subprocess_exec`, so an in-worker asyncio spawn of
+  `open-websearch` failed silently on Windows. The fix (kept: it is
+  loop-independent and survives restarts): every
   `launch`-declaring MCP server is launched via `paperhub.mcp.launcher.launch_detached`
   (a detached `subprocess.Popen`, loop-independent). `scripts/start.ps1` runs
   `paperhub-mcp-up` (reads `mcp_servers.toml`, launches all `has_launch`
@@ -176,13 +189,11 @@ npm run build     # Vite production build
   bare-`uvicorn` fallback. Spawned daemons are **detach-and-leak** (NOT
   terminated on worker shutdown) so reloads don't re-pay the ~25s npx cold
   start. Skip with `start.ps1 -NoWebSearch`.
-- **uvicorn `--reload` + concurrent `uv sync`**: if you run pytest in one shell
-  while `uvicorn --reload` is active in another, the reload watcher will see
-  uv's atomic-install temp dirs in `.venv/Lib/site-packages/` and trigger a
-  mid-install reload → `ImportError: cannot import name 'Tokenizer' from
-  'tokenizers'`. Mitigation: launch uvicorn with `--reload-dir src` so it
-  only watches the source tree (NOT the venv), or stop the dev server
-  before running tests.
+- **Dev server + concurrent `uv sync`**: a watcher that sees uv's
+  atomic-install temp dirs in `.venv/Lib/site-packages/` restarts mid-install
+  → `ImportError: cannot import name 'Tokenizer' from 'tokenizers'`. The dev
+  server watches `src/` only (NOT the venv), so this needs a custom launch
+  that watches more; otherwise stop the dev server before a `uv sync`.
 
 ## Where things live
 

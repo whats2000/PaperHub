@@ -23,6 +23,7 @@ from paperhub.notes.marks import (
 )
 from paperhub.notes.ops import ApplyResult
 from paperhub.notes.store import list_blocks
+from paperhub.notes.translated import reanchor_mark, retarget_mark
 
 router = APIRouter(prefix="/marks", tags=["marks"])
 
@@ -64,6 +65,37 @@ class Restyled(BaseModel):
 def _out(m: dict[str, Any]) -> dict[str, Any]:
     """A mark as the client gets it: with its reference block's props."""
     return {**m, "block_props": block_props(m)}
+
+
+class TranslationWords(BaseModel):
+    """Where a mark on a translation is drawn now: words of the paragraph's
+    current translation, or None (its own words, gone: the original)."""
+    model_config = ConfigDict(extra="forbid")
+
+    now: dict[str, Any] | None
+    # 復原 of a move: words no longer in the translation put the mark back
+    # on its own words instead of being refused.
+    undo: bool = False
+    # A quote block whose mark was deleted: the mark comes back on that live
+    # block (which shows it) and goes on ``now`` in one step ...
+    revive_on: str | None = None
+    # ... and the undo of that deletes it again on its old block id, at the
+    # time it had while deleted (``prior.deleted_at``).
+    delete_onto: str | None = None
+    deleted_at: str | None = None
+
+
+class PaperWords(BaseModel):
+    """Where a mark on the paper's own words is now: pieces as a mark made
+    on those words would have them (a lost reference put back)."""
+    model_config = ConfigDict(extra="forbid")
+
+    pieces: list[dict[str, Any]]
+    # The words the quote block keeps: they stay its quote.
+    marked: str | None = None
+    revive_on: str | None = None
+    delete_onto: str | None = None
+    deleted_at: str | None = None
 
 
 class ColorPatch(BaseModel):
@@ -155,12 +187,61 @@ async def list_marks(paper_content_id: int) -> list[dict[str, Any]]:
         return await marks_store.list_marks(conn, paper_content_id)
 
 
+def _with_prior(out: dict[str, Any], before: dict[str, Any], *, revived: bool) -> dict[str, Any]:
+    """The answer to a move of a mark's words, with what it was just
+    before (``prior``: its pieces, status and deletion time, as the server
+    had them), which its undo puts back; a revived one also names the block
+    id it had while deleted (``revived_from``), where its undo deletes it
+    again at ``prior.deleted_at``."""
+    out["prior"] = {"pieces": before["pieces"], "status": before["status"],
+                    "deleted_at": before["deleted_at"]}
+    if revived:
+        out["revived_from"] = before["block_id"]
+    return out
+
+
+@router.get("/{mark_id}")
+async def get_mark(mark_id: str) -> dict[str, Any]:
+    """One mark as stored, a deleted one too: a quote block whose mark was
+    deleted looks for its words in the paper as the mark has them now (its
+    paragraph key moves with the paper; the block's copy does not)."""
+    async with _db() as conn:
+        return _out(await marks_store.get_mark(conn, mark_id))
+
+
 @router.patch("/{mark_id}", response_model=Restyled)
 async def restyle_mark(mark_id: str, body: Restyle) -> Restyled:
     async with _db() as conn:
         mark, redrawn = await marks_store.restyle_mark(
             conn, mark_id, body.model_dump(exclude_unset=True))
         return Restyled(mark=_out(mark), redrawn=redrawn)
+
+
+@router.put("/{mark_id}/translation-words")
+async def move_translation_words(mark_id: str, body: TranslationWords) -> dict[str, Any]:
+    """Moves a mark whose translated words are gone onto words of the new
+    translation (``now``), or back (null). The quote it keeps is the one
+    the user marked."""
+    async with _db() as conn:
+        before = await marks_store.get_mark(conn, mark_id)
+        out = _out(await retarget_mark(conn, mark_id, body.now, undo=body.undo,
+                                       revive_on=body.revive_on,
+                                       delete_onto=body.delete_onto,
+                                       deleted_at=body.deleted_at))
+        return _with_prior(out, before, revived=body.revive_on is not None)
+
+
+@router.put("/{mark_id}/words")
+async def put_paper_words(mark_id: str, body: PaperWords) -> dict[str, Any]:
+    """Puts a mark made on the paper's own words on other words of it (its
+    quote block's reference was lost): ``revive_on`` brings a deleted mark
+    back on that block in the same step, ``delete_onto`` is its undo."""
+    async with _db() as conn:
+        before = await marks_store.get_mark(conn, mark_id)
+        out = _out(await reanchor_mark(conn, mark_id, body.pieces, marked=body.marked,
+                                       revive_on=body.revive_on, delete_onto=body.delete_onto,
+                                       deleted_at=body.deleted_at))
+        return _with_prior(out, before, revived=body.revive_on is not None)
 
 
 @router.delete("/{mark_id}", response_model=ApplyResult)

@@ -9,8 +9,10 @@
  * a click on a mark opens its block in the visible notes pane, else its note
  * card (a 文 marker: translation turns on to show it, or its card), and a
  * request to show a mark (`reveal`) scrolls to it and flashes it — in the
- * PDF view instead when it isn't drawn here. Returns the popover and the
- * corner buttons to render over the iframe. */
+ * PDF view instead when it isn't drawn here. A mark whose translated words
+ * are gone is put on words of the new translation here (`startRetarget`,
+ * board item tr-many); a request to show one starts that. Returns the
+ * popover and the corner buttons to render over the iframe. */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -20,18 +22,43 @@ import { ObjectMarkButton } from "@/components/canvas/ObjectMarkButton";
 import { armMarkDrag, type DropPlace } from "@/components/canvas/markDrag/controller";
 import { useMarkSave, usePenSave, type MarkGroup } from "@/components/canvas/useMarkSave";
 import {
+  buildTextIndexIn,
   groupBySection,
+  rangeAt,
   selectionToPieces,
   selectionToPlacedPieces,
   type ChunkMap,
   type HtmlPiece,
 } from "@/lib/marks/anchor";
 import { MAX_MARK_PARAGRAPHS } from "@/lib/marks/limits";
-import { attachHtmlMarks, figureImage, markableObjects, type HtmlMarksHandle, type HtmlObject } from "@/lib/marks/htmlMarks";
+import {
+  attachHtmlMarks,
+  darkPreimage,
+  figureImage,
+  markableObjects,
+  type HtmlMarksHandle,
+  type HtmlObject,
+} from "@/lib/marks/htmlMarks";
 import { clearIfStill, htmlPlace, translationPlace } from "@/lib/marks/pieces";
-import { inTranslation, translationSelection, type PlacedTranslationPiece } from "@/lib/marks/translationMarks";
-import { useTrWordsStore, wordsGone } from "@/lib/marks/trWords";
+import {
+  inTranslation,
+  TR_BOX,
+  translationSelection,
+  translationUnder,
+  type PlacedTranslationPiece,
+} from "@/lib/marks/translationMarks";
+import { markedQuote, startRetarget } from "@/lib/marks/retarget";
+import { pickLabels, stripLabels, wordsLost } from "@/components/canvas/trManyLabels";
+import { extractBlocks, renderTranslation, TR_LANG_ATTR } from "@/lib/htmlTranslation";
+import { dice, type Span } from "@/lib/marks/suggest";
+import { findLostQuoteAsync, SLICE_MS } from "@/lib/marks/findLostQuote";
+import { prefersReducedMotion } from "@/lib/motion";
+import { translateBlocks } from "@/lib/api";
+import { alignFirst, alignTranslations } from "@/lib/translationAlign";
+import { sameLanguage } from "@/lib/language";
+import { useTrWordsStore, wordsGone, wordsState } from "@/lib/marks/trWords";
 import { trMarkerLabel } from "@/components/canvas/trMarkerLabel";
+import { focusBack, useTrManyStore } from "@/store/trMany";
 import {
   explainUnshown,
   REVEAL_EVERY_MS,
@@ -43,10 +70,13 @@ import { hasOpenLayer } from "@/lib/openLayer";
 import { rangeBox, rangeRects } from "@/lib/rangeRects";
 import { useCanvasStore } from "@/store/canvas";
 import { activateMark, activateMarker, hoverMark, registerMarkAnchors, useMarkNavStore } from "@/store/markNav";
-import { undoKey, useMarkFocusIds, useMarksStore } from "@/store/marks";
+import { dismissMovedNotice, marksChanged, undoKey, useMarkFocusIds, useMarksStore } from "@/store/marks";
 import type { Mark, MarkColor, MarkStyle } from "@/types/notes";
 
 const NO_MARKS: Mark[] = [];
+/** The handles that choose new words: blue, as drawn on the paper (the
+ * dark theme inverts the page, so its colour is the preimage). */
+const HANDLE = { light: "#2f6be0", dark: "#6fa3f2" };
 
 interface Selected {
   /** The document it was made in (a new document drops it). */
@@ -62,6 +92,87 @@ interface Selected {
 
 
 /** A translation selection as marks: one per translated paragraph. */
+/** The paragraph a deleted mark (as its quote block keeps it) was made on:
+ * of the one its own words find and the one its translation is kept under,
+ * the one whose text is closest to the original words it keeps. */
+function lostParagraph(doc: Document, lost: Mark, byWords: Element | null): Element | null {
+  const orig = lost.pieces
+    .filter((p) => !p.erased && !p.removed)
+    .map((p) => (typeof p.orig === "string" ? p.orig : ""))
+    .join(" ");
+  const byKey = extractBlocks(doc).find((x) => x.key === lost.source_ref)?.el ?? null;
+  const all = [...new Set([byWords, byKey].filter((x): x is Element => x !== null))];
+  if (!orig.trim() || all.length < 2) return all[0] ?? null;
+  return all.reduce((a, b) => (dice(orig, b.textContent ?? "") > dice(orig, a.textContent ?? "") ? b : a));
+}
+
+/** Where a mark on the paper's own words is now: its paragraph and, when
+ * its words are there, their place in it: its exact words where its stored
+ * context and chunk say (as the paper draws a mark), else the closest run,
+ * searched without holding the page (`stop`: no longer wanted); nothing
+ * close, the paragraph of its chunk (else sharing most of its words) with
+ * no words chosen. */
+async function ownPlace(
+  doc: Document,
+  mark: Mark,
+  chunks: ChunkMap | null,
+  stop: () => boolean,
+): Promise<{ para: HTMLElement; span: Span | null } | null> {
+  const blocks = extractBlocks(doc);
+  if (!blocks.length) return null;
+  const quote = markedQuote(mark);
+  const first = mark.pieces.find((p) => !p.erased && !p.removed);
+  // Its chunk's paragraph: where it was.
+  const chunkId = typeof first?.chunk_start === "number" ? first.chunk_start : null;
+  const domId = chunkId !== null ? chunks?.byId.get(chunkId)?.dom_id : undefined;
+  const home = domId ? blocks.findIndex((b) => b.el.id === domId || !!b.el.querySelector(`#${CSS.escape(domId)}`)) : -1;
+  // The paragraphs' reading text, read in slices (a long paper's in one go
+  // holds the page for half a second).
+  const paras: { key: string; text: string }[] = [];
+  let since = performance.now();
+  for (let i = 0; i < blocks.length; i++) {
+    if (stop()) return null;
+    paras.push({ key: `h:${i}`, text: buildTextIndexIn(blocks[i]!.el).text });
+    if (performance.now() - since > SLICE_MS) {
+      await new Promise((r) => setTimeout(r, 0));
+      since = performance.now();
+    }
+  }
+  // Its words: the place its context and chunk say (as the paper draws a
+  // mark), else the closest run, from its paragraph outward.
+  const found = await findLostQuoteAsync(
+    {
+      quote,
+      near: home >= 0 ? `h:${home}` : null,
+      prefix: typeof first?.prefix === "string" ? first.prefix : undefined,
+      suffix: typeof first?.suffix === "string" ? first.suffix : undefined,
+    },
+    paras,
+    stop,
+  );
+  if (stop()) return null;
+  if (found) return { para: blocks[Number(found.key.slice(2))]!.el as HTMLElement, span: found.span };
+  // Nothing close: where it was (else the paragraph sharing most of its
+  // words, read in slices too), no words chosen.
+  if (home >= 0) return { para: blocks[home]!.el as HTMLElement, span: null };
+  let best = 0;
+  let score = -1;
+  since = performance.now();
+  for (let i = 0; i < paras.length; i++) {
+    if (stop()) return null;
+    const v = dice(quote, paras[i]!.text);
+    if (v > score) {
+      score = v;
+      best = i;
+    }
+    if (performance.now() - since > SLICE_MS) {
+      await new Promise((r) => setTimeout(r, 0));
+      since = performance.now();
+    }
+  }
+  return { para: blocks[best]!.el as HTMLElement, span: null };
+}
+
 function translationGroups(placed: PlacedTranslationPiece[]): MarkGroup[] {
   return placed.map(({ piece, section }) => ({ section, pieces: [piece], lang: piece.lang, source_ref: piece.source_ref }));
 }
@@ -223,6 +334,13 @@ function boxOf(range: Range): SelectionBox {
   return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
 }
 
+/** A mark's words are being chosen on this paper (not only a clicked
+ * mark's quiet knobs): the page's own selection waits. */
+function editing(paperId: number | null): boolean {
+  const m = useTrManyStore.getState().move;
+  return !!m && m.paperId === paperId && !m.quiet;
+}
+
 export function useHtmlMarks({
   paperId,
   doc,
@@ -261,10 +379,10 @@ export function useHtmlMarks({
   useEffect(() => {
     tRef.current = t;
   }, [t]);
-  const latest = useRef({ marks, chunks, paperId, pen });
+  const latest = useRef({ marks, chunks, paperId, pen, isDark });
   useEffect(() => {
-    latest.current = { marks, chunks, paperId, pen };
-  }, [marks, chunks, paperId, pen]);
+    latest.current = { marks, chunks, paperId, pen, isDark };
+  }, [marks, chunks, paperId, pen, isDark]);
 
   // The overlay, one per loaded document.
   const handleRef = useRef<HtmlMarksHandle | null>(null);
@@ -286,19 +404,24 @@ export function useHtmlMarks({
           return;
         }
         handleRef.current?.flash(markId, false);
-        if (pid !== null) activateMark(pid, markId);
+        if (pid === null) return;
+        activateMark(pid, markId);
+        // Board item tr-replace: a clicked text mark shows faint knobs at
+        // its ends, the moment its range may need fixing.
+        const m = latest.current.marks.find((x) => x.id === markId);
+        if (m && m.kind === "text" && !wordsLost(m) && !editing(pid)) {
+          useTrManyStore.getState().requestMove(pid, markId, null, null, null, { quiet: true });
+        }
       },
       // A mark on a translation not on screen: translation turns on to show
       // it. On the original it is there: as a click on it.
       onMarker: (markId) => {
-        const { paperId: pid, marks: list } = latest.current;
-        const mark = list.find((m) => m.id === markId);
-        if (mark && wordsGone(mark)) handleRef.current?.flash(markId, false);
+        const { paperId: pid } = latest.current;
         if (pid !== null) activateMarker(pid, markId);
       },
       onHover: (markId) => hoverMark(markId),
-      markerLabel: (m, changed) => trMarkerLabel(tRef.current, m.lang, changed).name,
-      markerTitle: (m, changed) => trMarkerLabel(tRef.current, m.lang, changed).title,
+      markerLabel: (m) => trMarkerLabel(tRef.current, m.lang),
+      markerTitle: (m) => trMarkerLabel(tRef.current, m.lang),
     });
     handleRef.current = handle;
     return () => {
@@ -348,11 +471,13 @@ export function useHtmlMarks({
       },
     });
     const ours = () => useMarkNavStore.getState().card?.paperId === paperId;
+    // While a mark's words are chosen, clicks and Esc on the page are the
+    // edit's (its card stepped aside and comes back after).
     const onClick = (e: MouseEvent) => {
-      if (!e.defaultPrevented && ours()) useMarkNavStore.getState().closeCard();
+      if (!e.defaultPrevented && ours() && !editing(paperId)) useMarkNavStore.getState().closeCard();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && ours()) {
+      if (e.key === "Escape" && !e.defaultPrevented && ours() && !editing(paperId)) {
         e.preventDefault();
         useMarkNavStore.getState().closeCard();
       }
@@ -394,16 +519,29 @@ export function useHtmlMarks({
       const as = handle?.shownAs(reveal.markId) ?? null;
       if (as === "text" && handle!.flash(reveal.markId)) return done();
       const reason = handle?.markerReason(reveal.markId) ?? null;
-      // Its words are gone: the original, once no translation on its way
-      // can still bring them back.
-      if (as === "original") {
-        if (reason === "loading" && Date.now() - started < REVEAL_SETTLE_MS) {
-          if (!scrolled) handle!.scrollTo(reveal.markId);
+      // Its words are gone: nothing on the paper to show, so it is put on
+      // words of the new translation (once a translation on its way can't
+      // still bring them back).
+      const gone = latest.current.marks.find((m) => m.id === reveal.markId);
+      // (Not drawn, it has no 文 to say whether its translation is on the way.)
+      const onTheWay = () => {
+        const next = gone ? handle?.paragraphOf(gone.id)?.nextElementSibling : null;
+        const state = next?.matches(TR_BOX) && !next.hasAttribute("data-ph-tr-leaving") ? next.getAttribute("data-ph-tr-state") : null;
+        const tr = useTranslationStore.getState();
+        return state !== "ok" && state !== "unavailable" && !!tr.enabledByPaper[reveal.paperId] && sameLanguage(tr.language, gone?.lang ?? null);
+      };
+      // Its paragraph first: its translation loads once in view.
+      if (as === null && gone && wordsGone(gone) && !scrolled) {
+        const para = handle?.paragraphOf(gone.id);
+        if (para && typeof para.scrollIntoView === "function") {
+          para.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
           scrolled = true;
-          return false;
         }
-        handle!.flash(reveal.markId);
-        explainUnshown(reveal.markId, "original");
+      }
+      if (as === null && gone && wordsGone(gone) && (!onTheWay() || Date.now() - started >= REVEAL_SETTLE_MS)) {
+        // Its paragraph isn't in the paper: nothing to put it on.
+        if (wordsState(gone) === "kept") explainUnshown("changed");
+        else useTrManyStore.getState().requestMove(reveal.paperId, reveal.markId, null);
         return done();
       }
       // The marker's paragraph first: its translation loads once in view.
@@ -422,12 +560,12 @@ export function useHtmlMarks({
       }
       // It can't be shown in the translation: say why.
       if (mark && reason === "unavailable") {
-        explainUnshown(mark.id, reason);
+        explainUnshown(reason);
         return done();
       }
       // Still on the way: wait for it, within reason.
       if (Date.now() - started >= REVEAL_WAIT_MS) {
-        if (mark && as === "marker") explainUnshown(mark.id, "timeout");
+        if (mark && as === "marker") explainUnshown("timeout");
         return done();
       }
       return false;
@@ -517,6 +655,8 @@ export function useHtmlMarks({
         const sel = doc.getSelection();
         const range = sel && !sel.isCollapsed && sel.rangeCount ? sel.getRangeAt(0) : null;
         const penNow = latest.current.pen;
+        // Moving a mark onto the new translation: a selection picks words.
+        if (editing(paperId)) return;
         // The highlighter marks what the pointer drags; a keyboard
         // selection waits for the pen to go off.
         if (penNow && keyboard) return;
@@ -669,6 +809,7 @@ export function useHtmlMarks({
     const frame = (doc.defaultView?.frameElement as HTMLIFrameElement | null) ?? null;
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0 || !e.isPrimary || latest.current.pen) return;
+      if (editing(paperId)) return;
       const target = e.target as Element | null;
       const sel = doc.getSelection();
       const range = sel && !sel.isCollapsed && sel.rangeCount ? sel.getRangeAt(0) : null;
@@ -765,6 +906,211 @@ export function useHtmlMarks({
     doc.addEventListener("click", onClick, true);
     return () => doc.removeEventListener("click", onClick, true);
   }, [doc, paperId, pen]);
+
+  // ---- editing a mark's range (a changed one, or a clicked one's knobs) ----
+  const moveN = useTrManyStore((s) => (s.move && s.move.paperId === paperId ? s.move.n : null));
+  useEffect(() => {
+    const move = useTrManyStore.getState().move;
+    if (!move || move.n !== moveN || !doc?.body || !onScreen || paperId === null) return;
+    const { markId, n, lost } = move;
+    const t = tRef.current;
+    const finish = () => useTrManyStore.getState().endMove(n);
+    // Quiet (a clicked mark's knobs): until a knob is dragged.
+    const quiet = move.quiet
+      ? {
+          hidden: move.hidden,
+          onWake: () => {
+            const card = useMarkNavStore.getState().card;
+            useTrManyStore.getState().wakeMove(n, card?.paperId === paperId && card.markId === markId);
+          },
+        }
+      : undefined;
+    const fromCard = () => {
+      const m = useTrManyStore.getState().move;
+      return m?.n === n && m.fromCard;
+    };
+    // A deleted mark: as its quote block keeps it, found by its own words.
+    const mark = latest.current.marks.find((m) => m.id === markId) ?? lost ?? undefined;
+    const source =
+      (lost && mark === lost ? lostParagraph(doc, lost, handleRef.current?.paragraphFor(lost) ?? null) : handleRef.current?.paragraphOf(markId)) ??
+      null;
+    const lang = mark?.lang;
+    const looks = (m: Mark) => {
+      const layer = doc.querySelector<HTMLElement>(".ph-mk-layer");
+      const v = m.color ? layer?.style.getPropertyValue(`--mk-${m.color}`) : "";
+      return {
+        color: v || layer?.style.getPropertyValue("--mk-neutral") || "#7b7b7b",
+        handle: latest.current.isDark
+          ? { color: darkPreimage(HANDLE.dark) }
+          : { color: HANDLE.light },
+      };
+    };
+    const onEnd = (how: "commit" | "cancel") => {
+      // From the note card: it comes back as it was (NoteCard). Quiet
+      // knobs that showed nothing: nothing to give back.
+      const card = fromCard();
+      const quietNow = useTrManyStore.getState().move?.n === n && useTrManyStore.getState().move?.quiet === true;
+      finish();
+      if (quietNow) return;
+      if (how === "commit") {
+        if (!card) useMarkNavStore.getState().closeCard();
+        useTrManyStore.getState().markDone(markId);
+      } else if (!card && !focusBack(move)) doc.defaultView?.focus();
+      // Back on the card: its knobs, out of sight until the pointer nears an end.
+      if (card) useTrManyStore.getState().requestMove(paperId, markId, null, null, null, { quiet: true, hidden: true });
+    };
+    let ctl: { cancel: () => void; setHidden?: (h: boolean) => void } | null = null;
+    // Quiet: it ends with the card it came with, a press elsewhere on the
+    // page, and the knobs step aside while the user types in the card.
+    const offs: (() => void)[] = [];
+    if (move.quiet) {
+      const hadCard = useMarkNavStore.getState().card?.markId === markId;
+      const stillQuiet = () => useTrManyStore.getState().move?.n === n && useTrManyStore.getState().move?.quiet === true;
+      const stop = () => {
+        if (!stillQuiet()) return;
+        ctl?.cancel();
+        finish();
+      };
+      offs.push(
+        useMarkNavStore.subscribe((s) => {
+          if (hadCard && s.card?.markId !== markId) stop();
+        }),
+        useTrManyStore.subscribe((s, prev) => {
+          if (s.typing !== prev.typing && stillQuiet()) ctl?.setHidden?.(true);
+        }),
+      );
+      const onDown = (e: PointerEvent) => {
+        if (!(e.target as Element | null)?.closest?.(".ph-rt-hd")) stop();
+      };
+      doc.addEventListener("pointerdown", onDown, true);
+      offs.push(() => doc.removeEventListener("pointerdown", onDown, true));
+    }
+    if (mark && !lang) {
+      // A mark on the paper's own words whose reference was lost: put back
+      // where its words are now (ref-lost), found without holding the page.
+      let stopped = false;
+      void ownPlace(doc, mark, latest.current.chunks, () => stopped).then((place) => {
+        if (stopped) return;
+        if (!place) {
+          finish();
+          if (!move.quiet) focusBack(move);
+          return;
+        }
+        const { para, span } = place;
+        ctl = startRetarget(doc, {
+          source: para,
+          mark,
+          ...looks(mark),
+          labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
+          compare: wordsLost(mark, lost),
+          quiet,
+          onPaper: true,
+          guess: () => span,
+          // Scrolled to (and kept in view) by startRetarget.
+          open: () => Promise.resolve(para),
+          refresh: () => Promise.resolve(false),
+          onCommit: async (now) => {
+            const range = rangeAt(buildTextIndexIn(para), now.tr_start, now.tr_end);
+            const pieces = range ? selectionToPieces(doc, range, latest.current.chunks) : [];
+            if (!pieces.length) return "failed";
+            return useMarksStore.getState().putBackWords(markId, pieces, lost ? { lost } : {});
+          },
+          onEnd,
+        });
+      });
+      return () => {
+        stopped = true;
+        offs.forEach((f) => f());
+        ctl?.cancel();
+        finish();
+      };
+    }
+    const unavailable = () =>
+      toast.message(t("trMany.noTranslation", "This paragraph's translation isn't available, so the mark can't be put on it."));
+    if (!mark || !lang || !source) {
+      offs.forEach((f) => f());
+      finish();
+      if (move.quiet) return;
+      unavailable();
+      focusBack(move);
+      return;
+    }
+    const trLabels = {
+      pending: t("canvas:translation.pending", "Translating…"),
+      unavailable: t("canvas:translation.unavailable", "Translation unavailable"),
+      retry: t("canvas:translation.retry", "Retry"),
+    };
+    // As the paper's own translation does: a re-render may have renumbered
+    // the paragraphs the cache is kept under, so the server moves the cache
+    // (and the marks on it) along first.
+    const send = alignFirst(translateBlocks, {
+      paperId,
+      blocks: extractBlocks(doc).map(({ key, text }) => ({ key, text })),
+      align: alignTranslations,
+      onMarks: (ids) => marksChanged(paperId, ids),
+    });
+    /** The paragraph's translation in the mark's language, rendered under
+     * it (the cached one, or translated now). */
+    const fetchInto = async (block: ReturnType<typeof extractBlocks>[number]): Promise<boolean> => {
+      const res = await send({ paper_content_id: paperId, language: lang, blocks: [{ key: block.key, text: block.text }] });
+      if (res.marks_changed?.length) marksChanged(paperId, res.marks_changed);
+      const r = res.results.find((x) => x.key === block.key);
+      if (r?.status !== "ok" || !r.text) return false;
+      renderTranslation(block, r, trLabels).setAttribute(TR_LANG_ATTR, lang);
+      return true;
+    };
+    // The jump turned translation on in the mark's language (as any jump to
+    // a translation mark does); one that came another way does so now.
+    const tr = useTranslationStore.getState();
+    if (!tr.enabledByPaper[paperId] || !sameLanguage(tr.language, lang)) tr.showMark(markId, { reveal: false, mark });
+    /** The paper's own translation of the paragraph, once it has loaded (in
+     * view, so the overlay translates it: startRetarget scrolls to it and
+     * keeps it there). */
+    const open = async (): Promise<HTMLElement | null> => {
+      for (let waited = 0; waited <= REVEAL_WAIT_MS; waited += REVEAL_EVERY_MS) {
+        const live = translationUnder(source, lang);
+        if (live) return live;
+        const next = source.nextElementSibling;
+        const there = next?.matches(TR_BOX) && !next.hasAttribute("data-ph-tr-leaving") ? next : null;
+        if (there?.getAttribute("data-ph-tr-state") === "unavailable") {
+          unavailable();
+          return null;
+        }
+        await new Promise((r) => setTimeout(r, REVEAL_EVERY_MS));
+      }
+      unavailable();
+      return null;
+    };
+    /** The newest translation of the paragraph (it was translated again
+     * while the words were being chosen). */
+    const refresh = async (): Promise<boolean> => {
+      const block = extractBlocks(doc).find((b) => b.el === source);
+      try {
+        return !!block && (await fetchInto(block));
+      } catch {
+        return false;
+      }
+    };
+    ctl = startRetarget(doc, {
+      source,
+      mark,
+      ...looks(mark),
+      labels: { strip: stripLabels(t, mark, useMarksStore.getState().colors), picker: pickLabels(t) },
+      compare: wordsLost(mark, lost),
+      quiet,
+      open,
+      refresh,
+      onCommit: (now) => useMarksStore.getState().moveMark(markId, now, lost ? { lost } : {}),
+      onEnd,
+    });
+    return () => {
+      offs.forEach((f) => f());
+      ctl?.cancel();
+      finish();
+    };
+  }, [moveN, doc, onScreen, paperId]);
+  // The 復原 of a move belongs to the marks it changed: another paper drops it.
+  useEffect(() => () => dismissMovedNotice(), [paperId]);
 
   const objects = useHtmlObjects(doc, paperId !== null);
   const [overButton, setOverButton] = useState<string | null>(null);

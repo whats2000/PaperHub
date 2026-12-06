@@ -31,7 +31,6 @@
     "translatedTitle": "Marked on the {{lang}} translation",
     "showOriginal": "Show original",
     "hideOriginal": "Hide original",
-    "anchorLost": "Anchor lost: not found after the paper was re-ingested. Your quote is kept.",
     "piecesLost": "{{lost}} of {{total}} pieces lost",
     "thePaper": "The paper",
     "latexByModel": "LaTeX transcribed by the model · check it against the page",
@@ -41,7 +40,6 @@
     "page": "p. {{page}}",
     "openInPaper": "Open in the paper",
     "openInPaperNamed": "Open in the paper: {{where}}",
-    "translationChanged": "The translation has changed, so the original is marked in the paper. Below is the translation you marked.",
     "translationKept": "Translation changed: these words are no longer in the {{lang}} translation. Your quote is kept."
   },
   "math": {
@@ -72,6 +70,26 @@
     "tocHint": "Lists the headings of this note; click to jump"
   },
   "toc": { "title": "Table of contents", "empty": "Headings you add appear here." },
+  "refLost": {
+    "notice": "This mark isn't on the paper for now",
+    "move": "Mark it on the paper again",
+    "none": "No similar sentence found in the paper; drag across the paper to choose the words"
+  },
+  "trMany": {
+    "move": "Mark it on the new translation",
+    "cancel": "Cancel",
+    "noTranslation": "This paragraph's translation isn't available, so the mark can't be put on it.",
+    "undo": "Undo",
+    "notice": "The translation has changed; this mark isn't on the paper for now",
+    "confirm": "Confirm",
+    "tip": "Drag the dots at either end to change the words (keyboard: Tab to a dot, then the arrow keys)",
+    "stale": "The translation was just updated; moved to the closest place in the new one",
+    "handleStart": "Start of the mark",
+    "handleEnd": "End of the mark",
+    "handleStartText": "Starts at “{{words}}…”",
+    "handleEndText": "Ends at “…{{words}}”, {{count}} characters",
+    "undoneGone": "Undone, but the words it was on last time are no longer in the new translation"
+  },
   "table": {
     "rowOptions": "Row options",
     "columnOptions": "Column options",
@@ -488,6 +506,7 @@
     "joined": "Joined to the same mark",
     "split": "Split",
     "splitFailed": "Couldn't split the mark.",
+    "moveFailed": "Couldn't move the mark.",
     "eraseFailed": "Couldn't erase that piece.",
     "retry": "Retry",
     "placeTimeout": "Couldn't find where this passage is in the paper in time.",
@@ -500,8 +519,6 @@
     "trUnavailable": "This paragraph's translation isn't available, so the mark can't be shown in it",
     "trChanged": "The translation changed since you marked it",
     "trTimeout": "The translation didn't arrive in time to show this mark",
-    "trOnOriginal": "The translation has changed. The original is shown now.",
-    "trOnOriginalOpen": "The translation has changed. The original is shown now. Open its note",
     "notFound": "This mark isn't drawn in the paper here.",
     "showingHidden": "Showing a hidden colour",
     "hideAgain": "Hide again",
@@ -571,10 +588,6 @@
     "footer": "Edit right here · saved automatically",
     "openInNotes": "Open in Notes",
     "filedIn": "Filed in {{note}}",
-    "openInNote": "Open in {{note}}",
-    "show": "Show",
-    "showHint": "Show this passage in the paper",
-    "showNamed": "Show this passage in the paper: {{where}}",
     "trMarkedIn": "Marked in {{lang}}; the paper is showing {{shown}}",
     "trOriginal": "the original",
     "trSwitch": "Switch to {{lang}}",
@@ -652,5 +665,14 @@
     "red": "Red",
     "blockItem": "Colours…",
     "blockTitle": "Block colour"
+  },
+  "markRange": {
+    "done": "Mark range updated",
+    "group": "Edit the mark's range",
+    "found": "The closest place found; compare them, then confirm",
+    "then": "Words marked then",
+    "now": "Words chosen now",
+    "edit": "Edit range",
+    "editTitle": "Drag either end on the paper to change this mark's words"
   }
 }

@@ -471,7 +471,6 @@ function renderBox(
 
 /** Collapse every translation, then detach it. */
 export function removeTranslations(doc: Document): void {
-  const reduced = prefersReducedMotion();
   const boxes = Array.from(
     doc.querySelectorAll<HTMLElement>(`.${TR_CLASS}:not([data-ph-tr-leaving])`),
   );
@@ -479,33 +478,40 @@ export function removeTranslations(doc: Document): void {
   // text in view doesn't jump up as they collapse (QA F7).
   const above = new Set(boxes.filter(aboveViewport));
   if (above.size) keepScroll(doc, () => above.forEach((box) => box.remove()));
-  boxes
-    .filter((box) => !above.has(box))
-    .forEach((box) => {
-      box.removeAttribute("data-ph-tr-instant");
-      box.setAttribute("data-ph-tr-leaving", "");
-      box.removeAttribute("data-open");
-      if (reduced) {
-        box.remove();
-        return;
-      }
-      const win = doc.defaultView ?? window;
-      const done = () => {
-        win.clearTimeout(timer);
-        box.removeEventListener("transitionend", onEnd);
-        box.remove();
-      };
-      const onEnd = (e: Event) => {
-        if (
-          e.target === box &&
-          (e as TransitionEvent).propertyName === "grid-template-rows"
-        ) {
-          done();
-        }
-      };
-      const timer = win.setTimeout(done, COLLAPSE_FALLBACK_MS);
-      box.addEventListener("transitionend", onEnd);
-    });
+  boxes.filter((box) => !above.has(box)).forEach(collapseBox);
+}
+
+/** Collapse one translation (e.g. one opened for its paragraph alone),
+ * then detach it; above the reading position it goes at once, the scroll
+ * following. */
+export function collapseTranslation(box: HTMLElement): void {
+  if (box.hasAttribute("data-ph-tr-leaving")) return;
+  if (aboveViewport(box)) keepScroll(box.ownerDocument, () => box.remove());
+  else collapseBox(box);
+}
+
+function collapseBox(box: HTMLElement): void {
+  const doc = box.ownerDocument;
+  box.removeAttribute("data-ph-tr-instant");
+  box.setAttribute("data-ph-tr-leaving", "");
+  box.removeAttribute("data-open");
+  if (prefersReducedMotion()) {
+    box.remove();
+    return;
+  }
+  const win = doc.defaultView ?? window;
+  const done = () => {
+    win.clearTimeout(timer);
+    box.removeEventListener("transitionend", onEnd);
+    box.remove();
+  };
+  const onEnd = (e: Event) => {
+    if (e.target === box && (e as TransitionEvent).propertyName === "grid-template-rows") {
+      done();
+    }
+  };
+  const timer = win.setTimeout(done, COLLAPSE_FALLBACK_MS);
+  box.addEventListener("transitionend", onEnd);
 }
 
 export interface HtmlTranslationOptions {

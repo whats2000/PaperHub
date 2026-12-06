@@ -31,7 +31,6 @@
     "translatedTitle": "标记在 {{lang}} 译文上",
     "showOriginal": "显示原文",
     "hideOriginal": "隐藏原文",
-    "anchorLost": "锚点丢失：论文重新导入后找不到这段文字。你的引文仍保留。",
     "piecesLost": "{{total}} 段中有 {{lost}} 段丢失",
     "thePaper": "论文",
     "latexByModel": "LaTeX 由模型转写 · 请对照页面确认",
@@ -41,7 +40,6 @@
     "page": "第 {{page}} 页",
     "openInPaper": "在论文中打开",
     "openInPaperNamed": "在论文中打开：{{where}}",
-    "translationChanged": "译文已变更，论文上目前标的是原文。下面是你当时标记的译文。",
     "translationKept": "译文已变更：{{lang}}译文中已没有这段文字。你的引文仍保留。"
   },
   "math": {
@@ -72,6 +70,26 @@
     "tocHint": "列出这条笔记的标题，点一下即可跳转"
   },
   "toc": { "title": "目录", "empty": "添加标题后会显示在这里。" },
+  "refLost": {
+    "notice": "论文上暂时没有这个标记",
+    "move": "重新标回论文",
+    "none": "论文里找不到相近的句子，请在论文上拖曳选字"
+  },
+  "trMany": {
+    "move": "重新标到新译文",
+    "cancel": "取消",
+    "noTranslation": "无法取得这一段的译文，所以无法把标记标上去。",
+    "undo": "撤销",
+    "notice": "译文已变更，论文上暂时没有这个标记",
+    "confirm": "确认",
+    "tip": "拖动两端的圆点调整范围（键盘：Tab 到圆点，用方向键）",
+    "stale": "译文刚又更新，已改到新版里最接近的位置",
+    "handleStart": "标记起点",
+    "handleEnd": "标记终点",
+    "handleStartText": "从「{{words}}…」开始",
+    "handleEndText": "到「…{{words}}」结束，共 {{count}} 字",
+    "undoneGone": "已撤销，但上次标的字已不在新译文里"
+  },
   "table": {
     "rowOptions": "行选项",
     "columnOptions": "列选项",
@@ -488,6 +506,7 @@
     "joined": "已并入同一个标记",
     "split": "拆开",
     "splitFailed": "无法拆开这个标记。",
+    "moveFailed": "无法移动这个标记。",
     "eraseFailed": "无法擦掉这一段。",
     "retry": "重试",
     "placeTimeout": "没能及时找到这段文字在论文中的位置。",
@@ -500,8 +519,6 @@
     "trUnavailable": "这段的译文无法获取，所以无法在译文中显示这个标记",
     "trChanged": "你标记之后，译文已经变更",
     "trTimeout": "译文没有及时送达，无法显示这个标记",
-    "trOnOriginal": "译文已变更，目前显示的是原文",
-    "trOnOriginalOpen": "译文已变更，目前显示的是原文：打开便利贴",
     "notFound": "这个标记没有画在这里的论文上。",
     "showingHidden": "正在显示已隐藏的颜色",
     "hideAgain": "再次隐藏",
@@ -571,10 +588,6 @@
     "footer": "直接在这里编辑 · 自动保存",
     "openInNotes": "在笔记中打开",
     "filedIn": "记在 {{note}}",
-    "openInNote": "在{{note}}中打开",
-    "show": "显示",
-    "showHint": "在论文中显示这段文字",
-    "showNamed": "在论文中显示这段文字：{{where}}",
     "trMarkedIn": "标记在{{lang}}上；论文目前显示{{shown}}",
     "trOriginal": "原文",
     "trSwitch": "切换到{{lang}}",
@@ -652,5 +665,14 @@
     "red": "红",
     "blockItem": "颜色…",
     "blockTitle": "区块颜色"
+  },
+  "markRange": {
+    "done": "已更新标记范围",
+    "group": "编辑标记范围",
+    "found": "系统找到的最接近位置，请对照后确认",
+    "then": "当时标的字",
+    "now": "现在选到的字",
+    "edit": "编辑范围",
+    "editTitle": "在论文上拖曳两端，改这个标记的范围"
   }
 }

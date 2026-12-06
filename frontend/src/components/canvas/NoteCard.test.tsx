@@ -15,10 +15,12 @@ import {
   type ClientRect,
 } from "@/store/markNav";
 import { lookedForOriginal, sawWords, useTrWordsStore } from "@/lib/marks/trWords";
+import { FLASH_MS, isRinged } from "@/lib/notes/reveal";
 import { resetMarkOps, useMarksStore } from "@/store/marks";
 import { useNotesPaneStore } from "@/store/notesPane";
 import { clearPendingNoteOps, pendingNoteOps, useNotesStore } from "@/store/notes";
 import { useTranslationStore } from "@/store/translation";
+import { useTrManyStore } from "@/store/trMany";
 import type { Mark, NoteBlock } from "@/types/notes";
 import { undo } from "@tiptap/pm/history";
 import { NodeSelection } from "@tiptap/pm/state";
@@ -339,18 +341,19 @@ describe("the note card", () => {
     expect(screen.getByTestId("note-card-part-d1")).toHaveTextContent("Note 2 · 3 blocks");
   });
 
-  it("tints only the clicked reference; another reference is a Show jumper that re-points the card", async () => {
+  it("tints only the clicked reference; every reference has the pane's source chip, which jumps and re-points the card", async () => {
     seed();
     await openCard();
     const clicked = await screen.findByTestId("paper-ref-q1");
     const other = screen.getByTestId("paper-ref-q3");
     expect(clicked).toHaveAttribute("data-target", "true");
     expect(other).not.toHaveAttribute("data-target");
-    expect(within(clicked).queryByRole("button", { name: /Show this passage/ })).toBeNull();
-    // A reference in the card has no source chip: it is beside the paper.
-    expect(within(clicked).queryByRole("button", { name: /Open in the paper/ })).toBeNull();
+    // No Show ↗ jumper: the notes pane's source chip, its own mark's too
+    // (board item card-align).
+    expect(screen.queryByRole("button", { name: /Show this passage/ })).toBeNull();
+    expect(within(clicked).getByRole("button", { name: /Open in the paper/ })).toBeTruthy();
     const reveal = vi.spyOn(useTranslationStore.getState(), "requestReveal");
-    fireEvent.click(within(other).getByRole("button", { name: /Show this passage in the paper/ }));
+    fireEvent.click(within(other).getByRole("button", { name: /Open in the paper/ }));
     // The reader shows the passage, then the card re-points.
     await waitFor(() => expect(useTranslationStore.getState().reveal?.markId).toBe("mk_3"));
     act(() => useTranslationStore.getState().revealed(useTranslationStore.getState().reveal!.n));
@@ -359,6 +362,43 @@ describe("the note card", () => {
     await waitFor(() => expect(screen.getByTestId("paper-ref-q3")).toHaveAttribute("data-target", "true"));
     expect(screen.getByTestId("paper-ref-q1")).not.toHaveAttribute("data-target");
     reveal.mockRestore();
+  });
+
+  it("a jump from the card puts focus on the clicked reference's source chip; opening from the paper does not", async () => {
+    seed();
+    await openCard();
+    const first = await screen.findByTestId("paper-ref-q1");
+    await new Promise((r) => setTimeout(r, 120));
+    // Opened from a click on the paper: focus is left where it was.
+    expect(first.contains(document.activeElement)).toBe(false);
+    const other = screen.getByTestId("paper-ref-q3");
+    const chip = within(other).getByRole("button", { name: /Open in the paper/ });
+    fireEvent.click(chip);
+    await waitFor(() => expect(useTranslationStore.getState().reveal?.markId).toBe("mk_3"));
+    act(() => useTranslationStore.getState().revealed(useTranslationStore.getState().reveal!.n));
+    await waitFor(() => expect(useMarkNavStore.getState().card?.markId).toBe("mk_3"));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(screen.getByTestId("paper-ref-q3")).getByRole("button", { name: /Open in the paper/ }),
+      ),
+    );
+  });
+
+  it("rings its reference as the notes pane does, on opening and on each re-point", async () => {
+    // A ring an earlier test left (they outlive their card) ends first.
+    await waitFor(() => expect(isRinged("q1") || isRinged("q3")).toBe(false), { timeout: FLASH_MS + 1000 });
+    seed();
+    await openCard();
+    await screen.findByTestId("paper-ref-q1");
+    // The pane's ring (lib/notes/reveal): a stylesheet rule keyed by the block id.
+    await waitFor(() => expect(isRinged("q1")).toBe(true));
+    expect(document.getElementById("ph-note-rings")?.textContent).toContain('data-id="q1"');
+    expect(isRinged("q3")).toBe(false);
+    // For the pane's time, then gone.
+    await waitFor(() => expect(isRinged("q1")).toBe(false), { timeout: FLASH_MS + 1000 });
+    act(() => useMarkNavStore.getState().openCard(3, "mk_3"));
+    await waitFor(() => expect(isRinged("q3")).toBe(true));
+    expect(screen.getByTestId("paper-ref-q3")).toHaveAttribute("data-target", "true");
   });
 
   it("deletes the mark from its trash, with Undo (no confirmation after)", async () => {
@@ -456,11 +496,37 @@ describe("a mark whose translated words are gone", () => {
       [true, "日本語"],
     ] as const) {
       act(() => void useTranslationStore.setState({ enabledByPaper: { 3: on }, language }));
-      expect(within(card).getByTestId("note-card-changed")).toHaveTextContent("The translation has changed. The original is shown now.");
+      expect(within(card).getByTestId("note-card-changed")).toHaveTextContent(
+        "The translation has changed; this mark isn't on the paper for now",
+      );
       const offer = within(card).getByTestId("note-card-translation").closest<HTMLElement>("[data-state]")!;
       expect(offer.dataset.state).toBe("closed");
       expect(offer.hasAttribute("inert")).toBe(true);
     }
+  });
+
+  it("offers to mark it on the new translation, in the same box (tr-many)", async () => {
+    seed([changed(), mark("mk_3", "q3")]);
+    const card = await openCard();
+    const notice = within(card).getByTestId("note-card-changed");
+    expect(within(card).queryByTestId("tr-move-notice")).toBeNull();
+    fireEvent.click(within(notice).getByRole("button", { name: "Mark it on the new translation" }));
+    expect(useTrManyStore.getState().move).toMatchObject({ paperId: 3, markId: "mk_1" });
+    expect(useMarkNavStore.getState().card).toBeNull();
+  });
+
+  it("a mark moved onto the new translation shows only its block, no old/new notice (tr-replace)", async () => {
+    const moved = mark("mk_1", "q1", {
+      lang: "繁體中文",
+      view: "html",
+      pieces: [{ quote: "舊的字", tr_now: { quote: "新的字", tr_start: 0, tr_end: 3, tr_prefix: "", tr_suffix: "" } }],
+    });
+    seed([moved, mark("mk_3", "q3")]);
+    const card = await openCard();
+    expect(within(card).queryByTestId("tr-move-notice")).toBeNull();
+    expect(within(card).queryByText("What you marked")).toBeNull();
+    expect(within(card).queryByRole("button", { name: "Mark other words" })).toBeNull();
+    expect(within(card).queryByTestId("note-card-changed")?.closest<HTMLElement>("[data-state]")?.dataset.state).not.toBe("open");
   });
 
   it("doesn't say the original is shown when a reader has looked and it isn't in the paper", async () => {
@@ -561,7 +627,10 @@ describe("the note card, fix round 1", () => {
     await new Promise((r) => setTimeout(r, 1400));
     expect(useMarkNavStore.getState().card?.markId).toBe("mk_3");
     const reveal = vi.spyOn(useTranslationStore.getState(), "requestReveal");
-    fireEvent.click(within(screen.getByTestId("note-card-offscreen")).getByRole("button", { name: /Show/ }));
+    // Its action is the same source chip as its references.
+    const chip = within(screen.getByTestId("note-card-offscreen")).getByRole("button", { name: /Open in the paper/ });
+    expect(chip.className).toContain("rounded-full");
+    fireEvent.click(chip);
     await waitFor(() => expect(reveal).toHaveBeenCalledWith(3, "mk_3", { fallback: true }));
     // Drawn now: it points at it.
     anchorTop.mk_3 = 230;
@@ -1003,7 +1072,9 @@ describe("a mark filed in another paper's note (H5b.1 drag to note)", () => {
     const openAt = vi.fn();
     useNotesPaneStore.setState({ openAt });
     await openCard();
-    fireEvent.click(screen.getByRole("button", { name: "Open in LoRA note" }));
+    // The title already names the note: the button reads as on any card.
+    expect(screen.queryByRole("button", { name: "Open in LoRA note" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open in Notes" }));
     expect(openAt).toHaveBeenCalledWith({ kind: "paper", id: 4, noteId: 8, blockId: "q1" });
   });
 
@@ -1128,5 +1199,68 @@ describe("Escape in the note card", () => {
     document.removeEventListener("keydown", other);
     expect(other).toHaveBeenCalledTimes(1);
     expect(isOpen()).toBe(true);
+  });
+});
+
+describe("while its mark's range is edited on the paper (board item tr-replace)", () => {
+  afterEach(() => useTrManyStore.setState({ move: null, typing: 0 }));
+
+  it("steps aside (kept, out of reach) and comes back as it was, the focus where it last was", async () => {
+    seed();
+    const card = await openCard();
+    const close = within(card).getByRole("button", { name: "Close" });
+    act(() => close.focus());
+    // Quiet knobs only: the card stays as it is.
+    act(() => useTrManyStore.getState().requestMove(3, "mk_1", null, null, null, { quiet: true }));
+    expect(card.dataset.state).toBe("open");
+    const n = useTrManyStore.getState().move!.n;
+    act(() => useTrManyStore.getState().wakeMove(n, true));
+    expect(card.dataset.state).toBe("closed");
+    expect(card.hasAttribute("data-suspended")).toBe(true);
+    expect(card.hasAttribute("inert")).toBe(true);
+    expect(useMarkNavStore.getState().card).not.toBeNull();
+    // A click outside while it is aside belongs to the edit.
+    act(() => {
+      document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(useMarkNavStore.getState().card).not.toBeNull();
+    act(() => useTrManyStore.getState().endMove(n));
+    expect(card.dataset.state).toBe("open");
+    expect(card.hasAttribute("data-suspended")).toBe(false);
+    expect(document.activeElement).toBe(close);
+  });
+
+  it("typing in its note tells the knobs to step aside", async () => {
+    seed();
+    const card = await openCard();
+    const before = useTrManyStore.getState().typing;
+    const editable = await waitFor(() => {
+      const el = card.querySelector<HTMLElement>("[contenteditable='true']");
+      if (!el) throw new Error("no editor yet");
+      return el;
+    });
+    fireEvent.input(editable);
+    expect(useTrManyStore.getState().typing).toBe(before + 1);
+  });
+});
+
+describe("over or under a text mark, the card clears its knobs (board item tr-replace)", () => {
+  it("leaves the 24px above the start and below the end free", async () => {
+    seed();
+    // No gutter beside the reader: the card goes over or under the mark.
+    const wide = rect(40, 0, 1000, 700);
+    const off = registerMarkAnchors(3, {
+      kind: "pdf",
+      viewport: () => wide,
+      find: () => ({ rects: [rect(300, 20, 300, 18)], viewport: wide }),
+    });
+    useCanvasStore.setState({ readerView: { paperId: 3, kind: "pdf" } });
+    const card = await openCard();
+    await waitFor(() => expect(card.dataset.side).toMatch(/below|above/));
+    const top = parseFloat(card.style.top);
+    if (card.dataset.side === "below") expect(top).toBeGreaterThanOrEqual(300 + 18 + 24);
+    else expect(top + card.offsetHeight).toBeLessThanOrEqual(300 - 24);
+    off();
   });
 });
