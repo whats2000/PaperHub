@@ -7,6 +7,7 @@ edits the app, and checks the new response comes back."""
 
 from __future__ import annotations
 
+import os
 import socket
 import subprocess
 import sys
@@ -66,6 +67,10 @@ def test_an_edited_file_is_served_after_the_reload(tmp_path: Path) -> None:
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        # Each edit keeps the file's size and can land in the same second as
+        # the last one, so a cached .pyc would still match and serve the old
+        # code. Real edits are not that close; the test turns the cache off.
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
     )
     try:
         assert _wait_for(port, "v1", 30) == "v1"
